@@ -1,0 +1,10 @@
+feat: full native UI with SiteManager scraper
+
+Replace WebView with native SwiftUI app:
+- HomeView: Netflix-style hero + horizontal rows + category chips
+- MovieDetailView: poster header + play/download buttons
+- NativePlayerView: AVPlayer with position tracking
+- IframePlayerView: fallback for embedded players
+- SearchView: native search with grid results
+- SiteManager: hidden WKWebView extracts data from site
+- Skeleton loading states, Cloudflare bypass via real WKWebView

@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 
+// Offline player for downloaded files (from DownloadsView)
 struct PlayerView: View {
     let item: DownloadItem
     @Environment(\.dismiss) var dismiss
@@ -11,63 +12,30 @@ struct PlayerView: View {
             Color.black.ignoresSafeArea()
             VideoPlayer(player: vm.player)
                 .ignoresSafeArea()
-        }
-        .onAppear {
-            vm.setup(item: item)
-        }
-        .onDisappear {
-            vm.saveProgress(for: item)
-            vm.player.pause()
+            VStack {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding()
+                    }
+                    Spacer()
+                }
+                Spacer()
+            }
         }
         .statusBar(hidden: true)
-    }
-}
-
-final class PlayerViewModel: ObservableObject {
-    let player = AVPlayer()
-    private var item: DownloadItem?
-    private var timeObserver: Any?
-
-    func setup(item: DownloadItem) {
-        self.item = item
-        guard let localURL = DownloadManager.shared.localURL(for: item) else { return }
-
-        let avItem = AVPlayerItem(url: localURL)
-        player.replaceCurrentItem(with: avItem)
-
-        let entry = WatchHistoryManager.shared.entry(for: item.pageURL)
-        let resume = entry?.currentTime ?? 0
-        if resume > 5 {
-            player.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
+        .onAppear {
+            guard let url = DownloadManager.shared.localURL(for: item) else { return }
+            vm.player.replaceCurrentItem(with: AVPlayerItem(url: url))
+            if let entry = WatchHistoryManager.shared.entry(for: item.pageURL),
+               entry.currentTime > 5 {
+                vm.player.seek(to: CMTime(seconds: entry.currentTime, preferredTimescale: 600))
+            }
+            vm.player.play()
+            vm.startTracking(pageURL: item.pageURL, title: item.title, videoURL: item.videoURL)
         }
-        player.play()
-
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 10, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            self?.periodicSave(for: item, time: time.seconds)
-        }
-    }
-
-    private func periodicSave(for item: DownloadItem, time: Double) {
-        guard let duration = player.currentItem?.duration.seconds, duration > 0 else { return }
-        WatchHistoryManager.shared.update(
-            pageURL: item.pageURL, title: item.title,
-            videoURL: item.videoURL, currentTime: time, duration: duration
-        )
-    }
-
-    func saveProgress(for item: DownloadItem) {
-        let time = player.currentTime().seconds
-        guard let duration = player.currentItem?.duration.seconds, duration > 0 else { return }
-        WatchHistoryManager.shared.update(
-            pageURL: item.pageURL, title: item.title,
-            videoURL: item.videoURL, currentTime: time, duration: duration
-        )
-        if let obs = timeObserver {
-            player.removeTimeObserver(obs)
-            timeObserver = nil
-        }
+        .onDisappear { vm.stopTracking() }
     }
 }

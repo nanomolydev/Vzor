@@ -6,8 +6,8 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            BrowserView()
-                .tabItem { Label("Кино", systemImage: "play.circle.fill") }
+            HomeView()
+                .tabItem { Label("Главная", systemImage: "house.fill") }
                 .tag(0)
 
             DownloadsView()
@@ -19,8 +19,7 @@ struct MainTabView: View {
                 .tabItem { Label("История", systemImage: "clock.fill") }
                 .tag(2)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .openURL)) { _ in
-            tab = 0
-        }
+        .tint(.blue)
+        .onReceive(NotificationCenter.default.publisher(for: .openURL)) { _ in tab = 0 }
     }
 }

@@ -22,8 +22,8 @@ final class BrowserCoordinator: NSObject, ObservableObject, WKNavigationDelegate
     @Published var hasVideo: Bool = false
 
     weak var webView: WKWebView?
-    private var progressTimer: Timer?
     private var currentPageURL: String = ""
+    private var resumedPages: Set<String> = []
 
     static let jsInjection = """
 (function() {
@@ -47,6 +47,8 @@ final class BrowserCoordinator: NSObject, ObservableObject, WKNavigationDelegate
         v.addEventListener('play', function() {
             var src = v.currentSrc || v.src;
             if (src) reportVideo(src, document.title);
+            if (v.duration > 0) post('progress', { t: v.currentTime, d: v.duration, url: src });
+            if (timer) clearInterval(timer);
             timer = setInterval(function() {
                 if (!v.paused && v.duration > 0)
                     post('progress', { t: v.currentTime, d: v.duration, url: v.currentSrc || v.src,
@@ -132,8 +134,8 @@ final class BrowserCoordinator: NSObject, ObservableObject, WKNavigationDelegate
         switch message.name {
         case "videoDetected":
             if let url = body["url"] as? String {
-                let title = body["title"] as? String ?? pageTitle
-                let page = body["pageUrl"] as? String ?? currentPageURL
+                let title = pageTitle
+                let page = currentPageURL
                 DispatchQueue.main.async {
                     if self.detectedVideo == nil || self.detectedVideo?.url != url {
                         self.detectedVideo = DetectedVideo(url: url, pageURL: page, title: title)
@@ -142,11 +144,20 @@ final class BrowserCoordinator: NSObject, ObservableObject, WKNavigationDelegate
                 }
             }
         case "progress":
-            if let t = body["t"] as? Double, let d = body["d"] as? Double,
-               let page = body["page"] as? String, let title = body["title"] as? String {
-                let vurl = body["url"] as? String
-                WatchHistoryManager.shared.update(pageURL: page, title: title,
-                                                  videoURL: vurl, currentTime: t, duration: d)
+            if let t = body["t"] as? Double, let d = body["d"] as? Double, !currentPageURL.isEmpty {
+                let page = currentPageURL
+                if !resumedPages.contains(page) {
+                    resumedPages.insert(page)
+                    if let saved = WatchHistoryManager.shared.entry(for: page),
+                       saved.currentTime > 10, t < 5, saved.currentTime < d - 30 {
+                        let js = "document.querySelectorAll('video').forEach(function(v){v.currentTime=\(saved.currentTime);});"
+                        webView?.evaluateJavaScript(js, in: message.frameInfo, in: .page, completionHandler: nil)
+                        return
+                    }
+                }
+                WatchHistoryManager.shared.update(pageURL: page, title: pageTitle,
+                                                  videoURL: body["url"] as? String,
+                                                  currentTime: t, duration: d)
             }
         case "qualities":
             if let q = body["qualities"] as? [String: String] {
@@ -164,6 +175,7 @@ final class BrowserCoordinator: NSObject, ObservableObject, WKNavigationDelegate
         hasVideo = false
         detectedVideo = nil
         currentPageURL = webView.url?.absoluteString ?? ""
+        resumedPages.remove(currentPageURL)
     }
 
     func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
@@ -281,7 +293,7 @@ struct BrowserView: View {
                     }
                     .padding(.bottom, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .animation(.spring(duration: 0.35), value: coordinator.hasVideo)
+                    .animation(.spring(), value: coordinator.hasVideo)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -316,6 +328,9 @@ struct BrowserView: View {
                     }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openURL)) { note in
+            if let url = note.userInfo?["url"] as? URL { coordinator.load(url: url) }
         }
         .sheet(isPresented: $showDownload) {
             if let v = coordinator.detectedVideo {

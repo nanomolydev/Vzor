@@ -19,34 +19,51 @@ jobs:
       - name: Select Xcode 15
         run: sudo xcode-select -s /Applications/Xcode_15.2.app/Contents/Developer
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Cache XcodeGen binary
+        id: cache-xcodegen
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/bin/xcodegen
+          key: xcodegen-2.42.0
+
+      - name: Install XcodeGen (binary, skip brew)
+        if: steps.cache-xcodegen.outputs.cache-hit != 'true'
+        run: |
+          curl -L https://github.com/yonaskolb/XcodeGen/releases/download/2.42.0/xcodegen.zip -o xg.zip
+          unzip -q xg.zip
+          sudo mv xcodegen /usr/local/bin/xcodegen
+          rm -f xg.zip
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build app (iphoneos)
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: ${{ runner.os }}-dd-${{ hashFiles('KinoGo/**/*.swift', 'project.yml', 'KinoGo/Info.plist') }}
+          restore-keys: ${{ runner.os }}-dd-
+
+      - name: Build app
         run: |
           xcodebuild build \
             -scheme KinoGo \
             -sdk iphoneos \
             -configuration Release \
+            -derivedDataPath DerivedData \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            CONFIGURATION_BUILD_DIR="$PWD/build/app" 2>&1 | tail -50
+            CONFIGURATION_BUILD_DIR="$PWD/build/app" \
+            2>&1 | grep -E "error:|warning:|Build succeeded|Build FAILED|Compiling" || true
 
       - name: Package IPA
         run: |
           mkdir -p build/Payload
           cp -r build/app/KinoGo.app build/Payload/KinoGo.app
           cd build && zip -r ../KinoGo-unsigned.ipa Payload/ && cd ..
-          echo "IPA size: $(du -sh KinoGo-unsigned.ipa | cut -f1)"
-
-      - name: Get version
-        id: version
-        run: echo "tag=v$(date +'%Y.%m.%d')-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          echo "IPA: $(du -sh KinoGo-unsigned.ipa | cut -f1)"
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -55,20 +72,20 @@ jobs:
           name: "KinoGo 1.0.0"
           body: |
             ## Установка через LiveContainer / AltStore / Feather
-            1. Добавь источник: `https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps.json`
-            2. Или скачай IPA ниже и установи через Sideloadly / AltStore
+            Добавь источник: `https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps.json`
+
+            Или скачай IPA ниже и установи через Sideloadly / AltStore.
 
             ## Возможности
             - Браузер kinogo-films.vip (Cloudflare обходится автоматически)
-            - Автоматическое определение видео и кнопка Скачать
-            - Переключение качества перед загрузкой
-            - Фоновые загрузки с паузой/продолжением
+            - Автоопределение видео + кнопка Скачать с выбором качества
+            - Фоновые загрузки с паузой и возобновлением
             - Оффлайн плеер с запоминанием позиции
-            - История просмотров, продолжение с места остановки
+            - История просмотров с продолжением
           files: KinoGo-unsigned.ipa
           make_latest: true
 
-      - name: Upload artifact (backup)
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: KinoGo-unsigned-ipa

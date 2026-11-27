@@ -2,13 +2,13 @@ import Foundation
 import WebKit
 import Combine
 
-// MARK: - JS snippets
+// MARK: - JS extraction scripts (raw strings - no Swift escaping needed)
 
-private let kExtractCards = """
+private let kExtractCards = #"""
 (function(){
     var r=[],seen={};
     var pats=['article','.short','.news-item','.film-item','.movie-item',
-               '.full-box','.item','.card','.poster-item','.video-item'];
+              '.full-box','.item','.card','.poster-item','.video-item'];
     var items=[];
     for(var i=0;i<pats.length;i++){
         var q=document.querySelectorAll(pats[i]);
@@ -37,9 +37,9 @@ private let kExtractCards = """
     });
     return JSON.stringify(r);
 })()
-"""
+"""#
 
-private let kExtractNav = """
+private let kExtractNav = #"""
 (function(){
     var r=[],seen={};
     var navEls=document.querySelectorAll('nav a,#nav a,.menu a,.top-menu a,.navigation a,.main-menu a');
@@ -53,9 +53,9 @@ private let kExtractNav = """
     });
     return JSON.stringify(r.slice(0,30));
 })()
-"""
+"""#
 
-private let kExtractDetail = """
+private let kExtractDetail = #"""
 (function(){
     var d={};
     var h=document.querySelector('h1,.full-title,.movie-title,.film-title');
@@ -64,7 +64,7 @@ private let kExtractDetail = """
     d.desc=desc?desc.textContent.trim().slice(0,600):'';
     var img=document.querySelector('.full-poster img,.poster img,.movie-poster img,[class*="poster"] img');
     d.poster=img?(img.src||img.getAttribute('data-src')||''):'';
-    var yr=(document.body.textContent.match(/(19|20)\\d{2}/)||[])[0]||'';
+    var yr=(document.body.textContent.match(/(19|20)\d{2}/)||[])[0]||'';
     d.year=yr;
     var rat=document.querySelector('.imdb,.rating,.mark,[class*="rating"],[class*="imdb"]');
     d.rating=rat?rat.textContent.trim():'';
@@ -72,9 +72,9 @@ private let kExtractDetail = """
     d.genre=gen?gen.textContent.trim().slice(0,80):'';
     return JSON.stringify(d);
 })()
-"""
+"""#
 
-private let kExtractVideo = """
+private let kExtractVideo = #"""
 (function(){
     var s=[],seen={};
     function add(url,q,stream){
@@ -101,24 +101,7 @@ private let kExtractVideo = """
     });
     return JSON.stringify(s);
 })()
-"""
-
-private let kSearch = """
-(function(q){
-    var r=[],seen={};
-    document.querySelectorAll('a[href]').forEach(function(a){
-        var url=a.href;
-        if(!url||seen[url]||url===location.href)return;
-        var text=(a.textContent||'').trim();
-        if(text.toLowerCase().indexOf(q.toLowerCase())<0)return;
-        seen[url]=1;
-        var img=a.querySelector('img');
-        var src=img?(img.src||img.getAttribute('data-src')||''):'';
-        r.push({url:url,title:text.slice(0,120),poster:src});
-    });
-    return JSON.stringify(r.slice(0,40));
-})
-"""
+"""#
 
 // MARK: - SiteManager
 
@@ -142,27 +125,28 @@ final class SiteManager: NSObject, ObservableObject {
         super.init()
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
-        loader = WKWebView(frame: CGRect(x: -1000, y: -1000, width: 375, height: 812), configuration: cfg)
+        loader = WKWebView(frame: CGRect(x: -1000, y: -1000, width: 375, height: 812),
+                           configuration: cfg)
         loader.navigationDelegate = self
         loader.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
     }
 
-    // MARK: Public API
+    // MARK: - Public API
 
     func loadHome() async {
         isLoading = true
         error = nil
         do {
             let base = URL(string: "https://kinogo-films.vip")!
-            let moviesJSON = try await run(js: kExtractCards, url: URLRequest(url: base))
-            let movies = parseMovies(moviesJSON)
-            let navJSON = try await run(js: kExtractNav, url: URLRequest(url: base))
-            categories = parseCategories(navJSON)
+            let mj = try await run(js: kExtractCards, url: URLRequest(url: base))
+            let movies = parseMovies(mj)
+            let nj = try await run(js: kExtractNav, url: URLRequest(url: base))
+            categories = parseCategories(nj)
 
             var newSections: [SiteSection] = []
-            let historyMovies = historySection()
-            if !historyMovies.isEmpty {
-                newSections.append(SiteSection(title: "Продолжить смотреть", movies: historyMovies))
+            let histMovies = historySection()
+            if !histMovies.isEmpty {
+                newSections.append(SiteSection(title: "Продолжить смотреть", movies: histMovies))
             }
             if !movies.isEmpty {
                 newSections.append(SiteSection(title: "Новинки", movies: movies))
@@ -183,7 +167,7 @@ final class SiteManager: NSObject, ObservableObject {
     func loadDetail(url: String) async throws -> Movie {
         guard let u = URL(string: url) else { throw SiteError.badURL }
         let json = try await run(js: kExtractDetail, url: URLRequest(url: u))
-        guard let data = json.data(using: .utf8),
+        guard let data = json.data(using: String.Encoding.utf8),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SiteError.parseError
         }
@@ -199,7 +183,7 @@ final class SiteManager: NSObject, ObservableObject {
     func loadVideoSources(url: String) async throws -> [VideoSource] {
         guard let u = URL(string: url) else { throw SiteError.badURL }
         let json = try await run(js: kExtractVideo, url: URLRequest(url: u))
-        guard let data = json.data(using: .utf8),
+        guard let data = json.data(using: String.Encoding.utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             return []
         }
@@ -213,16 +197,33 @@ final class SiteManager: NSObject, ObservableObject {
 
     func search(query: String) async throws -> [Movie] {
         let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-        let url = URL(string: "https://kinogo-films.vip/?do=search&subaction=search&story=\(encoded)")!
-        let js = kSearch + "('" + query.replacingOccurrences(of: "'", with: "\\'") + "')"
-        let json = try await run(js: js, url: URLRequest(url: url))
+        guard let u = URL(string: "https://kinogo-films.vip/?do=search&subaction=search&story=\(encoded)") else {
+            return []
+        }
+        let searchJS = #"""
+        (function(q){
+            var r=[],seen={};
+            document.querySelectorAll('a[href]').forEach(function(a){
+                var url=a.href;
+                if(!url||seen[url]||url===location.href)return;
+                var text=(a.closest('[class*="item"],[class*="card"],[class*="movie"]')?.querySelector('h1,h2,h3,[class*="title"]')?.textContent||a.textContent||'').trim();
+                if(!text||text.length<2)return;
+                seen[url]=1;
+                var img=a.closest('[class*="item"],[class*="card"]')?.querySelector('img')||a.querySelector('img');
+                var src=img?(img.src||img.getAttribute('data-src')||''):'';
+                r.push({url:url,title:text.slice(0,120),poster:src});
+            });
+            return JSON.stringify(r.slice(0,40));
+        })()
+        """#
+        let json = try await run(js: searchJS, url: URLRequest(url: u))
         return parseMovies(json)
     }
 
-    // MARK: Private
+    // MARK: - Private
 
     private func run(js: String, url: URLRequest) async throws -> String {
-        return try await withCheckedThrowingContinuation { cont in
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
             if executing {
                 queue.append((url, js, cont))
             } else {
@@ -260,13 +261,13 @@ final class SiteManager: NSObject, ObservableObject {
     }
 
     private func parseMovies(_ json: String) -> [Movie] {
-        guard let data = json.data(using: .utf8),
+        guard let data = json.data(using: String.Encoding.utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return arr.compactMap { Movie(dict: $0) }
     }
 
     private func parseCategories(_ json: String) -> [SiteCategory] {
-        guard let data = json.data(using: .utf8),
+        guard let data = json.data(using: String.Encoding.utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return arr.compactMap { d -> SiteCategory? in
             guard let name = d["name"] as? String, let url = d["url"] as? String else { return nil }
@@ -275,7 +276,7 @@ final class SiteManager: NSObject, ObservableObject {
     }
 
     private func historySection() -> [Movie] {
-        WatchHistoryManager.shared.entries.prefix(10).compactMap { entry in
+        WatchHistoryManager.shared.entries.prefix(10).map { entry in
             Movie(url: entry.pageURL, title: entry.title)
         }
     }
@@ -285,10 +286,10 @@ final class SiteManager: NSObject, ObservableObject {
 
 extension SiteManager: WKNavigationDelegate {
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in
-            webView.evaluateJavaScript("document.title") { [weak self] res, _ in
-                guard let self else { return }
-                let title = res as? String ?? ""
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            webView.evaluateJavaScript("document.title") { result, _ in
+                let title = result as? String ?? ""
                 if title.contains("Just a moment") || title.contains("Checking your browser") {
                     if self.cfRetries < 5 {
                         self.cfRetries += 1
@@ -302,7 +303,7 @@ extension SiteManager: WKNavigationDelegate {
                     }
                     return
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     self.runPendingJS()
                 }
             }
@@ -310,21 +311,23 @@ extension SiteManager: WKNavigationDelegate {
     }
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in
-            pendingCont?.resume(throwing: error)
-            pendingCont = nil
-            processQueue()
+        Task { @MainActor [weak self] in
+            self?.pendingCont?.resume(throwing: error)
+            self?.pendingCont = nil
+            self?.processQueue()
         }
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in
-            pendingCont?.resume(throwing: error)
-            pendingCont = nil
-            processQueue()
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.pendingCont?.resume(throwing: error)
+            self?.pendingCont = nil
+            self?.processQueue()
         }
     }
 }
+
+// MARK: - Errors
 
 enum SiteError: LocalizedError {
     case badURL, parseError, cloudflareBlock

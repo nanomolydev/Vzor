@@ -8,11 +8,18 @@ struct HistoryView: View {
         NavigationStack {
             Group {
                 if hm.entries.isEmpty {
-                    ContentUnavailableView(
-                        "История пуста",
-                        systemImage: "clock",
-                        description: Text("Здесь появятся просмотренные фильмы")
-                    )
+                    VStack(spacing: 16) {
+                        Spacer()
+                        Image(systemName: "clock")
+                            .font(.system(size: 56))
+                            .foregroundStyle(.secondary)
+                        Text("История пуста")
+                            .font(.title2.bold())
+                        Text("Здесь появятся просмотренные фильмы")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
                 } else {
                     List {
                         ForEach(hm.entries) { entry in

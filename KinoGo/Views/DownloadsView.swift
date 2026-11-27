@@ -8,11 +8,20 @@ struct DownloadsView: View {
         NavigationStack {
             Group {
                 if dm.downloads.isEmpty {
-                    ContentUnavailableView(
-                        "Нет загрузок",
-                        systemImage: "arrow.down.circle",
-                        description: Text("Открой фильм в браузере и нажми кнопку 'Скачать'")
-                    )
+                    VStack(spacing: 16) {
+                        Spacer()
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 56))
+                            .foregroundStyle(.secondary)
+                        Text("Нет загрузок")
+                            .font(.title2.bold())
+                        Text("Открой фильм в браузере и нажми кнопку \"Скачать\"")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                        Spacer()
+                    }
                 } else {
                     List {
                         ForEach(dm.downloads) { item in

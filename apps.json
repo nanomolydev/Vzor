@@ -1,0 +1,28 @@
+{
+  "name": "KinoGo",
+  "identifier": "com.kinogo.source",
+  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps.json",
+  "apps": [
+    {
+      "name": "KinoGo",
+      "bundleIdentifier": "com.kinogo.app",
+      "developerName": "KinoGo",
+      "subtitle": "Фильмы и сериалы онлайн",
+      "localizedDescription": "Смотри фильмы и сериалы с kinogo-films.vip. Скачивай видео для просмотра без интернета, переключай качество, история просмотров с продолжением.",
+      "iconURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/icon.png",
+      "tintColor": "1a73e8",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-11-28",
+          "localizedDescription": "Первый релиз",
+          "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/v1.0.0/KinoGo-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "16.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

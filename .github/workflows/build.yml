@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-13
@@ -32,19 +35,40 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            CONFIGURATION_BUILD_DIR="$PWD/build/app" \
-            | xcpretty || true
+            CONFIGURATION_BUILD_DIR="$PWD/build/app" 2>&1 | tail -50
 
       - name: Package IPA
         run: |
           mkdir -p build/Payload
           cp -r build/app/KinoGo.app build/Payload/KinoGo.app
-          cd build
-          zip -r ../KinoGo-unsigned.ipa Payload/
-          cd ..
+          cd build && zip -r ../KinoGo-unsigned.ipa Payload/ && cd ..
           echo "IPA size: $(du -sh KinoGo-unsigned.ipa | cut -f1)"
 
-      - name: Upload IPA artifact
+      - name: Get version
+        id: version
+        run: echo "tag=v$(date +'%Y.%m.%d')-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "KinoGo 1.0.0"
+          body: |
+            ## Установка через LiveContainer / AltStore / Feather
+            1. Добавь источник: `https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps.json`
+            2. Или скачай IPA ниже и установи через Sideloadly / AltStore
+
+            ## Возможности
+            - Браузер kinogo-films.vip (Cloudflare обходится автоматически)
+            - Автоматическое определение видео и кнопка Скачать
+            - Переключение качества перед загрузкой
+            - Фоновые загрузки с паузой/продолжением
+            - Оффлайн плеер с запоминанием позиции
+            - История просмотров, продолжение с места остановки
+          files: KinoGo-unsigned.ipa
+          make_latest: true
+
+      - name: Upload artifact (backup)
         uses: actions/upload-artifact@v4
         with:
           name: KinoGo-unsigned-ipa

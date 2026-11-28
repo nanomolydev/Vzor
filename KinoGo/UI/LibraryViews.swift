@@ -1,0 +1,247 @@
+import SwiftUI
+import WebKit
+
+struct DownloadsView: View {
+    @ObservedObject private var downloads = DownloadCenter.shared
+    @State private var playback: Playback?
+
+    struct MediaGroup: Identifiable {
+        let media: MediaItem
+        let items: [DownloadItem]
+        var id: String { media.url }
+    }
+
+    private var groups: [MediaGroup] {
+        var order: [String] = []
+        var map: [String: [DownloadItem]] = [:]
+        for item in downloads.items.sorted(by: { $0.added > $1.added }) {
+            if map[item.media.url] == nil { order.append(item.media.url) }
+            map[item.media.url, default: []].append(item)
+        }
+        return order.compactMap { url -> MediaGroup? in
+            guard let items = map[url], let first = items.first else { return nil }
+            let sorted = items.sorted {
+                $0.episode.season != $1.episode.season
+                    ? $0.episode.season < $1.episode.season
+                    : (Int($0.episode.number) ?? 0) < (Int($1.episode.number) ?? 0)
+            }
+            return MediaGroup(media: first.media, items: sorted)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if downloads.items.isEmpty {
+                VStack(spacing: 14) {
+                    Image(systemName: "arrow.down.circle").font(.system(size: 54)).foregroundStyle(Theme.secondary)
+                    Text("Здесь будут скачанные фильмы и серии").font(.headline)
+                    Text("Открой фильм и нажми кнопку загрузки, а у сериала выбери нужные серии")
+                        .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white)
+                .padding(32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(groups) { group in
+                        Section {
+                            ForEach(group.items) { item in
+                                DownloadRow(item: item)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { open(item, in: group.items) }
+                                    .swipeActions {
+                                        Button(role: .destructive) { downloads.delete(item.id) } label: {
+                                            Label("Удалить", systemImage: "trash")
+                                        }
+                                    }
+                            }
+                        } header: {
+                            HStack(spacing: 10) {
+                                RemoteImage(group.media.poster, group.media.thumb)
+                                    .frame(width: 34, height: 51)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                                Text(group.media.title).font(.headline).foregroundStyle(.white).textCase(nil)
+                                Spacer()
+                                NavigationLink(value: group.media) {
+                                    Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
+                                }
+                            }
+                        }
+                        .listRowBackground(Theme.card)
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .background(Theme.bg)
+        .navigationTitle("Загрузки")
+        .fullScreenCover(item: $playback) { PlayerView(playback: $0) }
+    }
+
+    private func open(_ item: DownloadItem, in items: [DownloadItem]) {
+        guard item.state == .done else { return }
+        let done = items.filter { $0.state == .done }
+        let eps = done.map(\.episode)
+        playback = Playback(media: item.media, episodes: eps, start: eps.firstIndex(of: item.episode) ?? 0)
+    }
+}
+
+struct DownloadRow: View {
+    let item: DownloadItem
+    @ObservedObject private var downloads = DownloadCenter.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.episode.isMovie ? "Фильм" : item.episode.longLabel).font(.subheadline.weight(.semibold))
+                Text(item.detailText).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                switch item.state {
+                case .downloading, .paused:
+                    HStack(spacing: 8) {
+                        ProgressView(value: item.progress).tint(item.state == .paused ? .gray : Theme.accent)
+                        Text("\(Int(item.progress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+                    }
+                    if item.state == .paused { Text("На паузе").font(.caption2).foregroundStyle(Theme.secondary) }
+                case .queued:
+                    Text("В очереди").font(.caption).foregroundStyle(Theme.secondary)
+                case .failed:
+                    Text(item.errorText ?? "Ошибка").font(.caption).foregroundStyle(.red).lineLimit(2)
+                case .done:
+                    Text("Готово к просмотру офлайн").font(.caption).foregroundStyle(.green)
+                }
+            }
+            Spacer()
+            switch item.state {
+            case .downloading:
+                Button { downloads.pause(item.id) } label: { Image(systemName: "pause.circle.fill").font(.title) }
+            case .paused, .failed:
+                Button { downloads.resume(item.id) } label: {
+                    Image(systemName: item.state == .failed ? "arrow.clockwise.circle.fill" : "play.circle.fill").font(.title)
+                }
+            case .queued:
+                ProgressView().tint(.white)
+            case .done:
+                Image(systemName: "play.circle.fill").font(.title).foregroundStyle(Theme.accent)
+            }
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.white)
+        .padding(.vertical, 4)
+    }
+}
+
+struct HistoryView: View {
+    @ObservedObject private var history = WatchHistory.shared
+    @State private var confirmClear = false
+
+    var body: some View {
+        List {
+            ForEach(history.entries) { entry in
+                NavigationLink(value: entry.media) {
+                    HStack(spacing: 12) {
+                        RemoteImage(entry.media.poster, entry.media.thumb)
+                            .frame(width: 54, height: 81)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(entry.media.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            if !entry.episode.isMovie {
+                                Text(entry.episode.longLabel).font(.caption).foregroundStyle(Theme.secondary)
+                            }
+                            ProgressView(value: entry.progress).tint(Theme.accent)
+                            Text(entry.updated.formatted(.relative(presentation: .named)))
+                                .font(.caption2).foregroundStyle(Theme.secondary)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                }
+                .listRowBackground(Theme.card)
+            }
+            .onDelete { idx in idx.map { history.entries[$0] }.forEach(history.remove) }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
+        .navigationTitle("История")
+        .toolbar {
+            if !history.entries.isEmpty {
+                Button("Очистить") { confirmClear = true }.foregroundStyle(.red)
+            }
+        }
+        .confirmationDialog("Очистить историю просмотров?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Очистить", role: .destructive) { history.clear() }
+        }
+    }
+}
+
+struct WebPlayerSheet: View {
+    let tab: PlayerTab
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            EmbedWebView(url: tab.url)
+                .ignoresSafeArea(edges: .bottom)
+                .background(Color.black)
+                .navigationTitle(tab.source == "trailer" ? "Трейлер" : "Плеер \(tab.name)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+        }
+    }
+}
+
+struct EmbedWebView: UIViewRepresentable {
+    let url: String
+
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        if let u = URL(string: url) {
+            var req = URLRequest(url: u)
+            req.setValue(SiteClient.base + "/", forHTTPHeaderField: "Referer")
+            wv.load(req)
+        }
+        return wv
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+struct LoaderHost: UIViewRepresentable {
+    let loaders: [PageLoader]
+    let verifying: PageLoader?
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        v.isUserInteractionEnabled = false
+        v.alpha = 0.01
+        v.clipsToBounds = true
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) {
+        for l in loaders where l !== verifying && l.webView.superview == nil {
+            l.webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            v.addSubview(l.webView)
+        }
+    }
+}
+
+struct VerificationView: UIViewRepresentable {
+    let loader: PageLoader
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .black
+        loader.webView.removeFromSuperview()
+        loader.webView.translatesAutoresizingMaskIntoConstraints = true
+        loader.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        loader.webView.frame = v.bounds
+        v.addSubview(loader.webView)
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}

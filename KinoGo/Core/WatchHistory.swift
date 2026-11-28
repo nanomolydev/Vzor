@@ -1,0 +1,70 @@
+import Foundation
+
+struct WatchEntry: Codable, Identifiable, Hashable {
+    var media: MediaItem
+    var episode: Episode
+    var position: Double
+    var duration: Double
+    var updated: Date
+
+    var id: String { media.url }
+    var progress: Double { duration > 0 ? min(position / duration, 1) : 0 }
+    var remaining: String { formatMinutes(max(0, duration - position)) }
+}
+
+struct EpisodeProgress: Codable, Hashable {
+    var position: Double
+    var duration: Double
+    var fraction: Double { duration > 0 ? min(position / duration, 1) : 0 }
+    var watched: Bool { duration > 0 && position / duration > 0.92 }
+}
+
+@MainActor
+final class WatchHistory: ObservableObject {
+    static let shared = WatchHistory()
+
+    @Published private(set) var entries: [WatchEntry]
+    @Published private(set) var progress: [String: EpisodeProgress]
+    private var lastSave = Date.distantPast
+
+    private init() {
+        entries = DiskStore.load([WatchEntry].self, "history") ?? []
+        progress = DiskStore.load([String: EpisodeProgress].self, "progress") ?? [:]
+    }
+
+    static func key(_ mediaURL: String, _ ep: Episode) -> String { mediaURL + "#" + ep.id }
+
+    func record(media: MediaItem, episode: Episode, position: Double, duration: Double, force: Bool = false) {
+        guard duration > 30, position.isFinite, position > 3 else { return }
+        progress[Self.key(media.url, episode)] = EpisodeProgress(position: position, duration: duration)
+        let entry = WatchEntry(media: media, episode: episode, position: position, duration: duration, updated: Date())
+        entries.removeAll { $0.media.url == media.url }
+        entries.insert(entry, at: 0)
+        if entries.count > 300 { entries.removeLast(entries.count - 300) }
+        if force || Date().timeIntervalSince(lastSave) > 15 { save() }
+    }
+
+    func progress(_ mediaURL: String, _ ep: Episode) -> EpisodeProgress? {
+        progress[Self.key(mediaURL, ep)]
+    }
+
+    func entry(_ mediaURL: String) -> WatchEntry? { entries.first { $0.media.url == mediaURL } }
+
+    func remove(_ entry: WatchEntry) {
+        entries.removeAll { $0.id == entry.id }
+        progress = progress.filter { !$0.key.hasPrefix(entry.media.url + "#") }
+        save()
+    }
+
+    func clear() {
+        entries = []
+        progress = [:]
+        save()
+    }
+
+    func save() {
+        lastSave = Date()
+        DiskStore.save(entries, "history")
+        DiskStore.save(progress, "progress")
+    }
+}

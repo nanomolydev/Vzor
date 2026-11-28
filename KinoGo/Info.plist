@@ -47,9 +47,5 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>Используется для захвата видео</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Используется для записи звука</string>
 </dict>
 </plist>

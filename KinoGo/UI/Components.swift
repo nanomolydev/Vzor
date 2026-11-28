@@ -144,6 +144,7 @@ extension View {
             .navigationDestination(for: SiteCategory.self) { MediaGridView(source: .category($0)) }
             .navigationDestination(for: HistoryRoute.self) { _ in HistoryView() }
             .navigationDestination(for: DiagnosticsRoute.self) { _ in DiagnosticsView() }
+            .navigationDestination(for: AccountRoute.self) { _ in AccountView() }
     }
 }
 

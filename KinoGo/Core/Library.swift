@@ -91,6 +91,7 @@ final class Library: ObservableObject {
     func set(_ media: MediaItem, _ status: WatchStatus?) {
         guard let status else {
             entries[media.url] = nil
+            Tombstones.mark("l:" + media.url)
             save()
             return
         }
@@ -131,5 +132,13 @@ final class Library: ObservableObject {
         e.kind = MediaKind.of(e.media)
     }
 
-    private func save() { DiskStore.save(entries, "library") }
+    func replace(_ value: [String: LibraryEntry]) {
+        entries = value
+        DiskStore.save(entries, "library")
+    }
+
+    private func save() {
+        DiskStore.save(entries, "library")
+        Account.shared.scheduleSync()
+    }
 }

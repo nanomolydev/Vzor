@@ -14,9 +14,9 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.3.0",
+          "version": "1.4.0",
           "date": "2026-11-28",
-          "localizedDescription": "Вкладка «Моё»: статусы просмотра, фильтры по типам, отметки серий, статистика",
+          "localizedDescription": "Аккаунт: история, места остановки и «Моё» синхронизируются между устройствами",
           "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/v1.0.0/KinoGo-unsigned.ipa",
           "size": 862645,
           "minOSVersion": "17.0"

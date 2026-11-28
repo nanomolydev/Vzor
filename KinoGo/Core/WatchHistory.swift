@@ -15,6 +15,7 @@ struct WatchEntry: Codable, Identifiable, Hashable {
 struct EpisodeProgress: Codable, Hashable {
     var position: Double
     var duration: Double
+    var updated: Date?
     var fraction: Double { duration > 0 ? min(position / duration, 1) : 0 }
     var watched: Bool { duration > 0 && position / duration > 0.92 }
 }
@@ -36,7 +37,7 @@ final class WatchHistory: ObservableObject {
 
     func record(media: MediaItem, episode: Episode, position: Double, duration: Double, force: Bool = false) {
         guard duration > 30, position.isFinite, position > 3 else { return }
-        progress[Self.key(media.url, episode)] = EpisodeProgress(position: position, duration: duration)
+        progress[Self.key(media.url, episode)] = EpisodeProgress(position: position, duration: duration, updated: Date())
         let entry = WatchEntry(media: media, episode: episode, position: position, duration: duration, updated: Date())
         entries.removeAll { $0.media.url == media.url }
         entries.insert(entry, at: 0)
@@ -55,9 +56,10 @@ final class WatchHistory: ObservableObject {
             let key = Self.key(media.url, ep)
             if watched {
                 let d = ep.duration > 0 ? ep.duration : 1
-                progress[key] = EpisodeProgress(position: d, duration: d)
+                progress[key] = EpisodeProgress(position: d, duration: d, updated: Date())
             } else {
                 progress[key] = nil
+                Tombstones.mark("p:" + key)
             }
         }
         save()
@@ -74,19 +76,31 @@ final class WatchHistory: ObservableObject {
 
     func remove(_ entry: WatchEntry) {
         entries.removeAll { $0.id == entry.id }
+        Tombstones.mark("h:" + entry.id)
+        for key in progress.keys where key.hasPrefix(entry.media.url + "#") { Tombstones.mark("p:" + key) }
         progress = progress.filter { !$0.key.hasPrefix(entry.media.url + "#") }
         save()
     }
 
     func clear() {
+        entries.forEach { Tombstones.mark("h:" + $0.id) }
+        progress.keys.forEach { Tombstones.mark("p:" + $0) }
         entries = []
         progress = [:]
         save()
+    }
+
+    func replace(entries newEntries: [WatchEntry], progress newProgress: [String: EpisodeProgress]) {
+        entries = newEntries
+        progress = newProgress
+        DiskStore.save(entries, "history2")
+        DiskStore.save(progress, "progress2")
     }
 
     func save() {
         lastSave = Date()
         DiskStore.save(entries, "history2")
         DiskStore.save(progress, "progress2")
+        Account.shared.scheduleSync()
     }
 }

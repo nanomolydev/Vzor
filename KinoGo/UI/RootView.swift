@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @ObservedObject private var site = SiteClient.shared
     @ObservedObject private var downloads = DownloadCenter.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
@@ -19,6 +20,9 @@ struct RootView: View {
                 .badge(downloads.activeCount)
         }
         .tint(Theme.accent)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active || phase == .background { Task { await Account.shared.syncNow() } }
+        }
         .background(alignment: .topLeading) {
             LoaderHost(loaders: site.loaders, verifying: site.verifying)
                 .frame(width: 1, height: 1)

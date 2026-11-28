@@ -48,6 +48,7 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @ObservedObject private var library = Library.shared
     @ObservedObject private var history = WatchHistory.shared
+    @ObservedObject private var account = Account.shared
     @AppStorage("library.status") private var statusRaw = "all"
     @AppStorage("library.kind") private var kindRaw = "all"
     @AppStorage("library.sort") private var sortRaw = LibrarySort.updated.rawValue
@@ -124,6 +125,11 @@ struct LibraryView: View {
         .navigationTitle("Моё")
         .searchable(text: $query, prompt: "Найти в моём списке")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink(value: AccountRoute()) {
+                    Image(systemName: account.session == nil ? "person.crop.circle.badge.plus" : "person.crop.circle.fill")
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NavigationLink(value: HistoryRoute()) { Image(systemName: "clock.arrow.circlepath") }
                 Menu {

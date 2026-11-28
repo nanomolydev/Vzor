@@ -61,14 +61,14 @@ final class DetailModel: ObservableObject {
     }
 
     func loadStream() async {
-        guard let embed = detail?.collapsURL else {
+        guard let detail, detail.collapsURL != nil || detail.kinotonURL != nil else {
             streamError = SiteError.noStream.localizedDescription
             return
         }
         streamLoading = true
         streamError = nil
         do {
-            let s = try await CollapsClient.load(embed: embed)
+            let s = try await StreamResolver.load(detail)
             stream = s
             if case .series(let seasons) = s {
                 let last = WatchHistory.shared.entry(item.url)?.episode.season
@@ -471,44 +471,75 @@ struct DownloadSheet: View {
     let request: DownloadRequest
     let onDone: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var qualities: [StreamQuality] = []
-    @State private var quality: StreamQuality?
-    @State private var audioIndex = 0
-    @State private var loading = true
+    @State private var provider: Provider?
+    @State private var dubName: String?
+    @State private var height: Int?
+    @State private var sizes: [String: Int64] = [:]
 
-    private var audio: [String] { request.episodes.first?.audio ?? [] }
+    private var first: Episode? { request.episodes.first }
+
+    private var providers: [Provider] {
+        (first?.sources ?? []).filter { s in
+            s.provider == .collaps ? s.download != nil : s.dubs.contains { $0.variants.contains { $0.mp4 != nil } }
+        }.map(\.provider)
+    }
+
+    private var source: EpisodeSource? { first?.sources.first { $0.provider == provider } }
+    private var dub: Dub? { source?.dubs.first { $0.name == dubName } ?? source?.dubs.first }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text(request.episodes.count == 1
-                         ? (request.episodes[0].isMovie ? request.media.title : "\(request.media.title), \(request.episodes[0].longLabel)")
-                         : "\(request.media.title): \(request.episodes.count) серий")
-                        .font(.headline)
-                }
-                Section("Качество") {
-                    if loading {
-                        HStack { ProgressView(); Text("Проверяю доступные качества").foregroundStyle(.secondary) }
-                    }
-                    ForEach(qualities) { q in
-                        choiceRow(q.label, selected: quality == q) { quality = q }
-                    }
-                    if !loading && qualities.isEmpty {
-                        choiceRow("Авто", selected: true) {}
+                    Text(title).font(.headline)
+                    if request.episodes.count > 1, let size = sizes[sizeKey(height)] {
+                        Text("Примерно \(formatBytes(size * Int64(request.episodes.count))) на все серии")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if audio.count > 1 {
-                    Section("Озвучка") {
-                        ForEach(Array(audio.enumerated()), id: \.offset) { i, name in
-                            choiceRow(name, selected: audioIndex == i) { audioIndex = i }
+                if providers.isEmpty {
+                    Section { Text("Для этого видео нет файла для скачивания").foregroundStyle(.secondary) }
+                }
+                if providers.count > 1 {
+                    Section("Источник") {
+                        Picker("Источник", selection: Binding(get: { provider ?? providers[0] }, set: { select($0) })) {
+                            ForEach(providers, id: \.self) { Text($0.title).tag($0) }
                         }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                if provider == .kinoton, let source {
+                    Section("Качество") {
+                        ForEach(dub?.variants.filter { $0.mp4 != nil } ?? []) { v in
+                            choiceRow(v.label, detail: sizes[sizeKey(v.height)].map(formatBytes), selected: height == v.height) {
+                                height = v.height
+                            }
+                        }
+                    }
+                    if source.dubs.count > 1 {
+                        Section("Озвучка") {
+                            ForEach(source.dubs) { d in
+                                choiceRow(d.name, detail: nil, selected: dub?.name == d.name) {
+                                    dubName = d.name
+                                    Task { await loadSizes() }
+                                }
+                            }
+                        }
+                    }
+                } else if provider == .collaps {
+                    Section("Качество") {
+                        choiceRow("Лучшее доступное", detail: sizes[sizeKey(nil)].map(formatBytes), selected: true) {}
+                        Text("Озвучка: основная дорожка. Для выбора качества и озвучки переключи источник на KINOGO, если он есть.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 Section {
                     Button {
+                        guard let provider else { return }
                         DownloadCenter.shared.enqueue(media: request.media, episodes: request.episodes,
-                                                      quality: quality, audioIndex: audioIndex)
+                                                      choice: DownloadChoice(provider: provider,
+                                                                             dubName: provider == .kinoton ? dub?.name : nil,
+                                                                             height: provider == .kinoton ? height : nil))
                         onDone()
                         dismiss()
                     } label: {
@@ -518,7 +549,7 @@ struct DownloadSheet: View {
                             .frame(maxWidth: .infinity)
                     }
                     .tint(Theme.accent)
-                    .disabled(loading)
+                    .disabled(provider == nil)
                 }
             }
             .navigationTitle("Загрузка")
@@ -528,19 +559,52 @@ struct DownloadSheet: View {
             }
         }
         .task {
-            if let first = request.episodes.first {
-                qualities = await HLS.qualities(first.hls)
-                quality = qualities.first
-            }
-            loading = false
+            let preferred: Provider? = providers.contains(.kinoton) ? Provider.kinoton : providers.first
+            if provider == nil, let preferred { select(preferred) }
         }
     }
 
-    private func choiceRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private var title: String {
+        guard let first else { return request.media.title }
+        if request.episodes.count > 1 { return "\(request.media.title): \(request.episodes.count) серий" }
+        return first.isMovie ? request.media.title : "\(request.media.title), \(first.longLabel)"
+    }
+
+    private func select(_ p: Provider) {
+        provider = p
+        if p == .kinoton {
+            dubName = dub?.name
+            height = height.flatMap { h in dub?.variants.first { $0.height <= h }?.height } ?? dub?.variants.first { $0.mp4 != nil }?.height
+        }
+        Task { await loadSizes() }
+    }
+
+    private func sizeKey(_ h: Int?) -> String { "\(provider?.rawValue ?? "")|\(dub?.name ?? "")|\(h ?? 0)" }
+
+    private func loadSizes() async {
+        guard let source, let provider else { return }
+        if provider == .collaps {
+            if let d = source.download, sizes[sizeKey(nil)] == nil, let n = await Net.contentLength(d, .collaps) {
+                sizes[sizeKey(nil)] = n
+            }
+            return
+        }
+        guard let dub else { return }
+        await withTaskGroup(of: (Int, Int64?).self) { group in
+            for v in dub.variants {
+                guard let mp4 = v.mp4, sizes[sizeKey(v.height)] == nil else { continue }
+                group.addTask { (v.height, await Net.contentLength(mp4, .kinoton)) }
+            }
+            for await (h, n) in group { if let n { sizes[sizeKey(h)] = n } }
+        }
+    }
+
+    private func choiceRow(_ title: String, detail: String?, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 Text(title).foregroundStyle(.primary)
                 Spacer()
+                if let detail { Text(detail).foregroundStyle(.secondary).font(.subheadline) }
                 if selected { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
             }
         }

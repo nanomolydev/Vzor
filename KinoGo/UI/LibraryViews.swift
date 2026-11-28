@@ -43,6 +43,16 @@ struct DownloadsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
+                    Section {
+                        HStack {
+                            Label("Загружено \(formatBytes(downloads.usedBytes))", systemImage: "internaldrive")
+                            Spacer()
+                            if let free = downloads.freeBytes { Text("свободно \(formatBytes(free))").foregroundStyle(Theme.secondary) }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.white)
+                    }
+                    .listRowBackground(Theme.card)
                     ForEach(groups) { group in
                         Section {
                             ForEach(group.items) { item in
@@ -60,8 +70,20 @@ struct DownloadsView: View {
                                 RemoteImage(group.media.poster, group.media.thumb)
                                     .frame(width: 34, height: 51)
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
-                                Text(group.media.title).font(.headline).foregroundStyle(.white).textCase(nil)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(group.media.title).font(.headline).foregroundStyle(.white)
+                                    Text("\(group.items.count) шт. · \(formatBytes(group.items.reduce(0) { $0 + max($1.total, $1.written) }))")
+                                        .font(.caption).foregroundStyle(Theme.secondary)
+                                }
+                                .textCase(nil)
                                 Spacer()
+                                Menu {
+                                    Button("Поставить всё на паузу") { group.items.forEach { downloads.pause($0.id) } }
+                                    Button("Продолжить всё") { group.items.forEach { downloads.resume($0.id) } }
+                                    Button("Удалить всё", role: .destructive) { downloads.deleteAll(mediaURL: group.media.url) }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Theme.secondary)
+                                }
                                 NavigationLink(value: group.media) {
                                     Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
                                 }
@@ -89,44 +111,70 @@ struct DownloadsView: View {
 struct DownloadRow: View {
     let item: DownloadItem
     @ObservedObject private var downloads = DownloadCenter.shared
+    @State private var confirmDelete = false
+
+    private var speed: Double? { downloads.speeds[item.id] }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.episode.isMovie ? "Фильм" : item.episode.longLabel).font(.subheadline.weight(.semibold))
-                Text(item.detailText).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(item.label).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                 switch item.state {
                 case .downloading, .paused:
-                    HStack(spacing: 8) {
-                        ProgressView(value: item.progress).tint(item.state == .paused ? .gray : Theme.accent)
-                        Text("\(Int(item.progress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
-                    }
-                    if item.state == .paused { Text("На паузе").font(.caption2).foregroundStyle(Theme.secondary) }
+                    ProgressView(value: item.progress).tint(item.state == .paused ? .gray : Theme.accent)
+                    Text(progressLine).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary).lineLimit(1)
                 case .queued:
-                    Text("В очереди").font(.caption).foregroundStyle(Theme.secondary)
+                    Text(item.written > 0 ? "В очереди · \(formatBytes(item.written)) скачано" : "В очереди")
+                        .font(.caption).foregroundStyle(Theme.secondary)
                 case .failed:
                     Text(item.errorText ?? "Ошибка").font(.caption).foregroundStyle(.red).lineLimit(2)
                 case .done:
-                    Text("Готово к просмотру офлайн").font(.caption).foregroundStyle(.green)
+                    Text("Готово · \(formatBytes(item.total)) · можно смотреть без интернета")
+                        .font(.caption).foregroundStyle(.green).lineLimit(1)
                 }
             }
-            Spacer()
+            Spacer(minLength: 4)
             switch item.state {
-            case .downloading:
+            case .downloading, .queued:
                 Button { downloads.pause(item.id) } label: { Image(systemName: "pause.circle.fill").font(.title) }
             case .paused, .failed:
                 Button { downloads.resume(item.id) } label: {
                     Image(systemName: item.state == .failed ? "arrow.clockwise.circle.fill" : "play.circle.fill").font(.title)
                 }
-            case .queued:
-                ProgressView().tint(.white)
             case .done:
                 Image(systemName: "play.circle.fill").font(.title).foregroundStyle(Theme.accent)
+            }
+            Button { confirmDelete = true } label: {
+                Image(systemName: "trash.circle.fill").font(.title).foregroundStyle(.white.opacity(0.35), .red.opacity(0.9))
             }
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.white)
         .padding(.vertical, 4)
+        .confirmationDialog(item.state == .done ? "Удалить скачанный файл?" : "Отменить загрузку и удалить скачанное?",
+                            isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) { downloads.delete(item.id) }
+        }
+    }
+
+    private var progressLine: String {
+        var parts: [String] = []
+        if item.total > 0 {
+            parts.append("\(formatBytes(item.written)) из \(formatBytes(item.total))")
+            parts.append("\(Int(item.progress * 100))%")
+        } else {
+            parts.append(formatBytes(item.written))
+        }
+        if item.state == .paused {
+            parts.append("пауза")
+        } else if let speed, speed > 0 {
+            parts.append("\(formatBytes(Int64(speed)))/с")
+            if item.total > item.written {
+                parts.append("осталось \(formatMinutes(Double(item.total - item.written) / speed))")
+            }
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

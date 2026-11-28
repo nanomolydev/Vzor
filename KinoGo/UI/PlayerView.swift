@@ -20,6 +20,9 @@ final class PlayerModel: ObservableObject {
     @Published var quality: StreamQuality?
     @Published var audioChoices: [AudioChoice] = []
     @Published var audioIndex = 0
+    @Published var providers: [Provider] = []
+    @Published var provider: Provider?
+    @Published var status: String?
     @Published var error: String?
     @Published var offline = false
     var pip: AVPictureInPictureController?
@@ -30,10 +33,17 @@ final class PlayerModel: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var lastRecord = Date.distantPast
     private var audioGroup: AVMediaSelectionGroup?
+    private var candidates: [EpisodeSource] = []
+    private var candidateIndex = 0
+    private var loadToken = UUID()
+    private var preferredProvider: Provider?
+    private var preferredDub: String?
+    private var preferredHeight: Int?
     private var closed = false
 
     var episode: Episode { episodes[index] }
     var hasNext: Bool { index + 1 < episodes.count }
+    private var current: EpisodeSource? { candidates.indices.contains(candidateIndex) ? candidates[candidateIndex] : nil }
 
     init(playback: Playback) {
         media = playback.media
@@ -54,19 +64,79 @@ final class PlayerModel: ObservableObject {
         load(resume: true)
     }
 
-    func load(resume: Bool) {
+    func load(resume: Bool, at position: Double? = nil, forced: Provider? = nil) {
+        let token = UUID()
+        loadToken = token
         let ep = episode
         error = nil
-        time = 0
-        duration = ep.duration
         qualities = []
         audioChoices = []
         buffering = true
-        let local = DownloadCenter.shared.localFile(media.url, ep)
-        offline = local != nil
-        guard let url = local ?? URL(string: ep.hls) else { error = "Неверная ссылка на видео"; return }
-        let item = AVPlayerItem(asset: Net.asset(url))
-        applyQuality(item)
+        time = position ?? 0
+        duration = ep.duration
+        var seek = position
+        if seek == nil, resume, let p = WatchHistory.shared.progress(media.url, ep), !p.watched, p.position > 10 {
+            seek = p.position
+        }
+
+        if forced == nil, let local = DownloadCenter.shared.localFile(media.url, ep) {
+            offline = true
+            provider = nil
+            providers = ep.sources.map(\.provider)
+            candidates = []
+            status = nil
+            play(local, nil, seek: seek)
+            return
+        }
+        offline = false
+        status = "Подбираю лучший плеер…"
+        Task {
+            var order: [EpisodeSource]
+            if let forced, let s = ep.sources.first(where: { $0.provider == forced }) {
+                order = [s] + ep.sources.filter { $0.provider != forced }
+            } else {
+                let ranked = await StreamResolver.rank(ep.sources, prefer: preferredProvider).map { ep.sources[$0.index] }
+                order = ranked + ep.sources.filter { s in !ranked.contains { $0.provider == s.provider } }
+            }
+            guard loadToken == token, !closed else { return }
+            providers = ep.sources.map(\.provider)
+            candidates = order
+            status = nil
+            startCandidate(0, seek: seek)
+        }
+    }
+
+    private func startCandidate(_ i: Int, seek: Double?) {
+        guard candidates.indices.contains(i) else {
+            error = SiteError.noStream.localizedDescription
+            return
+        }
+        candidateIndex = i
+        let source = candidates[i]
+        provider = source.provider
+        switch source.provider {
+        case .collaps:
+            guard let hls = source.hls, let url = URL(string: hls) else { return startCandidate(i + 1, seek: seek) }
+            quality = preferredHeight.map { StreamQuality(height: $0, bandwidth: 0) }
+            play(url, .collaps, seek: seek)
+        case .kinoton:
+            let di = source.dubs.firstIndex { $0.name == preferredDub } ?? 0
+            guard source.dubs.indices.contains(di) else { return startCandidate(i + 1, seek: seek) }
+            let dub = source.dubs[di]
+            let variant = preferredHeight.flatMap { h in dub.variants.first { $0.height <= h } } ?? dub.variants.first
+            guard let variant, let url = URL(string: variant.hls) else { return startCandidate(i + 1, seek: seek) }
+            qualities = dub.variants.map { StreamQuality(height: $0.height, bandwidth: 0) }
+            quality = StreamQuality(height: variant.height, bandwidth: 0)
+            audioChoices = source.dubs.enumerated().map { AudioChoice(id: $0.offset, name: $0.element.name) }
+            audioIndex = di
+            play(url, .kinoton, seek: seek)
+        }
+    }
+
+    private func play(_ url: URL, _ provider: Provider?, seek: Double?) {
+        let token = loadToken
+        let item = AVPlayerItem(asset: Net.asset(url, provider))
+        if provider == .collaps { applyQuality(item) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item,
                                                              queue: .main) { [weak self] _ in
@@ -75,33 +145,36 @@ final class PlayerModel: ObservableObject {
         itemObservation = item.observe(\.status) { [weak self] it, _ in
             let failed = it.status == .failed
             let message = it.error?.localizedDescription
-            Task { @MainActor in if failed { self?.error = message ?? "Не удалось открыть видео" } }
+            Task { @MainActor in if failed { self?.itemFailed(token, message) } }
         }
         player.replaceCurrentItem(with: item)
-        if resume, let p = WatchHistory.shared.progress(media.url, ep), !p.watched, p.position > 10 {
-            player.seek(to: CMTime(seconds: p.position, preferredTimescale: 600))
-        }
+        if let seek { player.seek(to: CMTime(seconds: seek, preferredTimescale: 600)) }
         player.play()
-        Task { await loadTracks(item, url) }
+        if provider == .collaps { Task { await loadCollapsTracks(item, url) } }
     }
 
-    private func loadTracks(_ item: AVPlayerItem, _ url: URL) async {
-        if !url.isFileURL {
-            let q = await HLS.qualities(url.absoluteString)
-            if player.currentItem === item { qualities = q }
+    private func itemFailed(_ token: UUID, _ message: String?) {
+        guard token == loadToken, !closed else { return }
+        if !offline, candidateIndex + 1 < candidates.count {
+            startCandidate(candidateIndex + 1, seek: time > 1 ? time : nil)
+        } else {
+            error = message ?? "Не удалось открыть видео"
         }
+    }
+
+    private func loadCollapsTracks(_ item: AVPlayerItem, _ url: URL) async {
+        let q = await HLS.qualities(url.absoluteString, .collaps)
+        guard player.currentItem === item else { return }
+        qualities = q
         guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
               player.currentItem === item else { return }
         audioGroup = group
-        let names = episode.audio
+        let names = current?.audioNames ?? []
         audioChoices = group.options.enumerated().compactMap { i, o in
             guard o.isPlayable else { return nil }
             return AudioChoice(id: i, name: names.count == group.options.count ? names[i] : o.displayName)
         }
-        if audioIndex > 0, audioChoices.contains(where: { $0.id == audioIndex }) {
-            item.select(group.options[audioIndex], in: group)
-        } else if let cur = item.currentMediaSelection.selectedMediaOption(in: group),
-                  let i = group.options.firstIndex(of: cur) {
+        if let cur = item.currentMediaSelection.selectedMediaOption(in: group), let i = group.options.firstIndex(of: cur) {
             audioIndex = i
         }
     }
@@ -109,7 +182,7 @@ final class PlayerModel: ObservableObject {
     private func applyQuality(_ item: AVPlayerItem) {
         if let q = quality {
             item.preferredMaximumResolution = CGSize(width: 10000, height: q.height)
-            item.preferredPeakBitRate = Double(q.bandwidth) * 1.25
+            item.preferredPeakBitRate = 0
         } else {
             item.preferredMaximumResolution = .zero
             item.preferredPeakBitRate = 0
@@ -117,14 +190,29 @@ final class PlayerModel: ObservableObject {
     }
 
     func setQuality(_ q: StreamQuality?) {
-        quality = q
-        if let item = player.currentItem { applyQuality(item) }
+        preferredHeight = q?.height
+        if provider == .kinoton {
+            startCandidate(candidateIndex, seek: time)
+        } else {
+            quality = q
+            if let item = player.currentItem { applyQuality(item) }
+        }
     }
 
     func setAudio(_ id: Int) {
+        if provider == .kinoton, let source = current, source.dubs.indices.contains(id) {
+            preferredDub = source.dubs[id].name
+            startCandidate(candidateIndex, seek: time)
+            return
+        }
         guard let group = audioGroup, group.options.indices.contains(id), let item = player.currentItem else { return }
         item.select(group.options[id], in: group)
         audioIndex = id
+    }
+
+    func setProvider(_ p: Provider) {
+        preferredProvider = p
+        load(resume: false, at: time, forced: p)
     }
 
     private func tick(_ t: Double) {
@@ -231,13 +319,18 @@ struct PlayerView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { toggleControls() }
             if model.buffering && model.error == nil {
-                ProgressView().tint(.white).scaleEffect(1.5).allowsHitTesting(false)
+                VStack(spacing: 12) {
+                    ProgressView().tint(.white).scaleEffect(1.5)
+                    if let status = model.status { Text(status).font(.subheadline).foregroundStyle(.white.opacity(0.8)) }
+                }
+                .allowsHitTesting(false)
             }
             if let error = model.error {
                 VStack(spacing: 14) {
                     Text(error).multilineTextAlignment(.center)
                     HStack {
-                        Button("Повторить") { model.load(resume: true) }.buttonStyle(.borderedProminent).tint(Theme.accent)
+                        Button("Повторить") { model.load(resume: true, at: model.time > 1 ? model.time : nil) }
+                            .buttonStyle(.borderedProminent).tint(Theme.accent)
                         Button("Закрыть") { dismiss() }.buttonStyle(.bordered)
                     }
                 }
@@ -292,10 +385,20 @@ struct PlayerView: View {
                 HStack(spacing: 6) {
                     if !model.episode.isMovie { Text(model.episode.longLabel) }
                     if model.offline { Text("· офлайн").foregroundStyle(.green) }
+                    if let p = model.provider { Text("· \(p.title)") }
                 }
                 .font(.caption).foregroundStyle(.white.opacity(0.75))
             }
             Spacer()
+            if model.providers.count > 1 {
+                Menu {
+                    ForEach(model.providers, id: \.self) { p in
+                        Button { model.setProvider(p) } label: {
+                            if p == model.provider { Label(p.title, systemImage: "checkmark") } else { Text(p.title) }
+                        }
+                    }
+                } label: { Image(systemName: "server.rack").font(.title3) }
+            }
             if model.audioChoices.count > 1 {
                 Menu {
                     ForEach(model.audioChoices) { a in

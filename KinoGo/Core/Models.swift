@@ -43,7 +43,8 @@ struct MediaDetail: Hashable, Codable {
     var related: [MediaItem]
 
     var collapsURL: String? { players.first { $0.source == "collapse" }?.url }
-    var webPlayers: [PlayerTab] { players.filter { $0.source != "collapse" } }
+    var kinotonURL: String? { players.first { $0.source == "kinoton" }?.url }
+    var webPlayers: [PlayerTab] { players.filter { $0.source != "collapse" && $0.source != "kinoton" } + players.filter { $0.source == "kinoton" } }
 }
 
 struct PageData: Codable {
@@ -59,25 +60,49 @@ struct SiteCategory: Identifiable, Hashable {
     var id: String { path }
 }
 
-struct Subtitle: Codable, Hashable {
+enum Provider: String, Codable, Hashable {
+    case collaps, kinoton
+
+    var title: String { self == .collaps ? "CCDN" : "KINOGO" }
+    var referer: String { self == .collaps ? "https://api.datavex.ws/" : "https://player.kinoton.cc/" }
+}
+
+struct StreamVariant: Codable, Hashable, Identifiable {
+    var height: Int
+    var hls: String
+    var mp4: String?
+    var id: Int { height }
+    var label: String { "\(height)p" }
+}
+
+struct Dub: Codable, Hashable, Identifiable {
     var name: String
-    var url: String
+    var variants: [StreamVariant]
+    var id: String { name }
+}
+
+struct EpisodeSource: Codable, Hashable {
+    var provider: Provider
+    var embed: String
+    var hls: String?
+    var download: String?
+    var audioNames: [String]
+    var dubs: [Dub]
 }
 
 struct Episode: Identifiable, Hashable, Codable {
     var season: Int
     var number: String
     var title: String
-    var hls: String
     var duration: Double
     var poster: String?
-    var audio: [String]
-    var subtitles: [Subtitle]
+    var sources: [EpisodeSource]
 
     var id: String { "\(season)-\(number)" }
     var isMovie: Bool { season == 0 }
     var shortLabel: String { isMovie ? "Фильм" : "S\(season) E\(number)" }
     var longLabel: String { isMovie ? title : "\(season) сезон, \(number) серия" }
+    var sortKey: Int { season * 100_000 + (Int(number) ?? 0) }
 }
 
 struct Season: Identifiable, Hashable {
@@ -105,7 +130,7 @@ enum SiteError: LocalizedError {
         switch self {
         case .badURL: return "Неверная ссылка"
         case .timeout: return "Сайт долго не отвечает. Проверь интернет и попробуй ещё раз."
-        case .noStream: return "Для этого фильма нет встроенного плеера"
+        case .noStream: return "Ни один плеер сейчас не отдаёт видео"
         case .blocked: return "Сайт не пропускает запрос"
         }
     }
@@ -195,6 +220,10 @@ func formatTime(_ s: Double) -> String {
     let t = Int(s)
     let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+}
+
+func formatBytes(_ b: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: b, countStyle: .file)
 }
 
 func formatMinutes(_ s: Double) -> String {

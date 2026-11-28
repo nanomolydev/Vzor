@@ -84,9 +84,9 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 16) {
                 stats
                 chips(options: [("all", "Все")] + WatchStatus.allCases.map { ($0.rawValue, $0.title) },
-                      selection: $statusRaw) { library.entries.values.filter { e in matches(e, status: $0) }.count }
+                      selection: $statusRaw) { key in library.entries.values.filter { matches($0, status: key) }.count }
                 chips(options: [("all", "Все типы")] + MediaKind.allCases.map { ($0.rawValue, $0.title) },
-                      selection: $kindRaw) { library.entries.values.filter { e in matches(e, kind: $0) }.count }
+                      selection: $kindRaw) { key in library.entries.values.filter { matches($0, kind: key) }.count }
 
                 if filtered.isEmpty {
                     VStack(spacing: 10) {

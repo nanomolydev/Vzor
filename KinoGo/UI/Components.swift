@@ -145,6 +145,7 @@ extension View {
             .navigationDestination(for: HistoryRoute.self) { _ in HistoryView() }
             .navigationDestination(for: DiagnosticsRoute.self) { _ in DiagnosticsView() }
             .navigationDestination(for: AccountRoute.self) { _ in AccountView() }
+            .navigationDestination(for: TransferRoute.self) { _ in TransferView() }
     }
 }
 

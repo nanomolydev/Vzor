@@ -21,6 +21,7 @@ struct DownloadItem: Codable, Identifiable, Hashable {
     var fileName: String
     var errorText: String?
     var added: Date
+    var transferURL: String?
 
     var progress: Double { total > 0 ? min(Double(written) / Double(total), 1) : 0 }
 
@@ -28,7 +29,7 @@ struct DownloadItem: Codable, Identifiable, Hashable {
         var parts: [String] = []
         if let h = choice.height { parts.append("\(h)p") }
         if let d = choice.dubName { parts.append(d) }
-        parts.append(choice.provider.title)
+        parts.append(transferURL == nil ? choice.provider.title : "по Wi-Fi")
         return parts.joined(separator: " · ")
     }
 
@@ -61,6 +62,7 @@ final class DownloadCenter: NSObject, ObservableObject {
     @Published private(set) var speeds: [String: Double] = [:]
 
     private var session: URLSession!
+    private var localSession: URLSession!
     private var tasks: [String: URLSessionDownloadTask] = [:]
     private var resolved: [String: (url: URL, date: Date)] = [:]
     private var retries: [String: Int] = [:]
@@ -82,6 +84,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         cfg.sessionSendsLaunchEvents = true
         cfg.httpMaximumConnectionsPerHost = 4
         session = URLSession(configuration: cfg, delegate: self, delegateQueue: .main)
+        localSession = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         session.getAllTasks { tasks in
             let found = tasks.compactMap { t -> (String, URLSessionDownloadTask)? in
                 guard let d = t.taskDescription, let id = d.components(separatedBy: "\n").first,
@@ -144,12 +147,37 @@ final class DownloadCenter: NSObject, ObservableObject {
         pump()
     }
 
+    func enqueueTransfer(_ files: [RemoteFile], base: String, pin: String) {
+        for f in files {
+            let id = f.item.id
+            if let existing = items.first(where: { $0.id == id }), existing.state == .done { continue }
+            if let i = index(id) {
+                tasks[id]?.cancel()
+                tasks[id] = nil
+                items.remove(at: i)
+            }
+            var item = f.item
+            item.state = .queued
+            item.written = 0
+            item.total = f.size
+            item.fileName = UUID().uuidString + ".mp4"
+            item.errorText = nil
+            item.added = Date()
+            item.transferURL = "\(base)/file/\(f.index)?pin=\(pin)"
+            items.append(item)
+        }
+        Diag.log("transfer", "receive-enqueue", ["count": files.count])
+        save()
+        pump()
+    }
+
     func pause(_ id: String) {
         guard let i = index(id), items[i].state == .downloading || items[i].state == .queued else { return }
         items[i].state = .paused
-        if items[i].choice.provider != .collaps { items[i].written = Self.partSize(items[i].fileName) }
+        let whole = items[i].choice.provider == .collaps && items[i].transferURL == nil
+        if !whole { items[i].written = Self.partSize(items[i].fileName) }
         speeds[id] = nil
-        if items[i].choice.provider == .collaps, let task = tasks[id] {
+        if whole, let task = tasks[id] {
             let file = Self.resumeURL(id)
             task.cancel(byProducingResumeData: { data in if let data { try? data.write(to: file) } })
         } else {
@@ -214,9 +242,11 @@ final class DownloadCenter: NSObject, ObservableObject {
     private func nextChunk(_ id: String) async {
         guard let i = index(id), items[i].state == .downloading else { return }
         let item = items[i]
-        let offset = item.choice.provider == .collaps ? 0 : Self.partSize(item.fileName)
-        if item.choice.provider != .collaps, item.total > 0, offset >= item.total { return complete(id) }
-        var url = resolved[id].flatMap { Date().timeIntervalSince($0.date) < 1800 ? $0.url : nil }
+        let whole = item.choice.provider == .collaps && item.transferURL == nil
+        let offset = whole ? 0 : Self.partSize(item.fileName)
+        if !whole, item.total > 0, offset >= item.total { return complete(id) }
+        var url = item.transferURL.flatMap(URL.init(string:))
+            ?? resolved[id].flatMap { Date().timeIntervalSince($0.date) < 1800 ? $0.url : nil }
         if url == nil {
             url = await resolve(item)
             if let url { resolved[id] = (url, Date()) }
@@ -228,7 +258,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         var req = URLRequest(url: url)
         Net.headers(item.choice.provider).forEach { req.setValue($1, forHTTPHeaderField: $0) }
         let task: URLSessionDownloadTask
-        if item.choice.provider == .collaps {
+        if whole {
             if let data = try? Data(contentsOf: Self.resumeURL(id)) {
                 try? FileManager.default.removeItem(at: Self.resumeURL(id))
                 task = session.downloadTask(withResumeData: data)
@@ -242,7 +272,7 @@ final class DownloadCenter: NSObject, ObservableObject {
             return
         }
         req.setValue("bytes=\(offset)-\(offset + Self.chunkSize - 1)", forHTTPHeaderField: "Range")
-        task = session.downloadTask(with: req)
+        task = (item.transferURL == nil ? session : localSession).downloadTask(with: req)
         task.taskDescription = [id, item.fileName, String(offset)].joined(separator: "\n")
         tasks[id] = task
         task.resume()
@@ -359,6 +389,9 @@ final class DownloadCenter: NSObject, ObservableObject {
         let n = (retries[id] ?? 0) + 1
         retries[id] = n
         Diag.log("download", "http-error", ["provider": items[i].choice.provider.rawValue, "status": status, "retry": n])
+        if items[i].transferURL != nil {
+            return fail(id, status == 401 ? "Код устарел: другой телефон перезапустил раздачу" : "Другой телефон перестал раздавать (код \(status))")
+        }
         if n <= 3 {
             let delays: [UInt64] = status == 429 ? [30, 90, 180] : [5, 20, 60]
             let wait = delays[min(n - 1, delays.count - 1)]
@@ -375,7 +408,9 @@ final class DownloadCenter: NSObject, ObservableObject {
     private func transportError(_ id: String, message: String, resumeData: Data? = nil) {
         tasks[id] = nil
         guard let i = index(id), items[i].state == .downloading else { return }
-        if let resumeData, items[i].choice.provider == .collaps { try? resumeData.write(to: Self.resumeURL(id)) }
+        if let resumeData, items[i].choice.provider == .collaps, items[i].transferURL == nil {
+            try? resumeData.write(to: Self.resumeURL(id))
+        }
         fail(id, message)
     }
 

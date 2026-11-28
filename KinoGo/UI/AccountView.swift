@@ -35,6 +35,9 @@ struct AccountView: View {
                         }
                     }
                     .disabled(account.syncing)
+                    if let summary = account.cloudSummary {
+                        Text(summary).font(.footnote).foregroundStyle(.green)
+                    }
                     Text("История, места остановки, отметки серий и вкладка «Моё» сохраняются в аккаунте сами. Войди с этой почтой на другом телефоне, и всё подтянется.")
                         .font(.footnote).foregroundStyle(Theme.secondary)
                 }

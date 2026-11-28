@@ -29,7 +29,11 @@ final class WatchHistory: ObservableObject {
     private var lastSave = Date.distantPast
 
     private init() {
-        entries = DiskStore.load([WatchEntry].self, "history2") ?? []
+        entries = (DiskStore.load([WatchEntry].self, "history2") ?? []).map { e in
+            var e = e
+            e.episode.sources = []
+            return e
+        }
         progress = DiskStore.load([String: EpisodeProgress].self, "progress2") ?? [:]
     }
 
@@ -37,6 +41,8 @@ final class WatchHistory: ObservableObject {
 
     func record(media: MediaItem, episode: Episode, position: Double, duration: Double, force: Bool = false) {
         guard duration > 30, position.isFinite, position > 3 else { return }
+        var episode = episode
+        episode.sources = []
         progress[Self.key(media.url, episode)] = EpisodeProgress(position: position, duration: duration, updated: Date())
         let entry = WatchEntry(media: media, episode: episode, position: position, duration: duration, updated: Date())
         entries.removeAll { $0.media.url == media.url }

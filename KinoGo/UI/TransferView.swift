@@ -241,3 +241,84 @@ private struct RemoteCatalogSheet: View {
         }
     }
 }
+
+struct SendRequest: Identifiable {
+    let id = UUID()
+    let items: [DownloadItem]
+}
+
+struct SendToDeviceSheet: View {
+    let request: SendRequest
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var browser = TransferBrowser()
+    @State private var sending: String?
+    @State private var sent: String?
+    @State private var error: String?
+
+    private var total: Int64 { request.items.reduce(0) { $0 + $1.total } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(request.items.count == 1
+                         ? "\(request.items[0].media.title) · \(formatBytes(total))"
+                         : "\(request.items.count) файлов · \(formatBytes(total))")
+                        .font(.headline)
+                }
+                Section {
+                    if browser.peers.isEmpty {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("Ищу телефоны рядом… На другом телефоне просто открой KinoGo.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(browser.peers) { peer in
+                        Button {
+                            send(to: peer)
+                        } label: {
+                            HStack {
+                                Image(systemName: "iphone.radiowaves.left.and.right").foregroundStyle(Theme.accent)
+                                Text(peer.name).foregroundStyle(.primary)
+                                Spacer()
+                                if sending == peer.name { ProgressView() }
+                                if sent == peer.name { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                            }
+                        }
+                        .disabled(sending != nil)
+                    }
+                } header: {
+                    Text("Телефоны в этой Wi-Fi сети")
+                } footer: {
+                    Text("На другом телефоне появится запрос «Принять». Пока идёт передача, держи KinoGo открытым на обоих телефонах. Если телефон не находится, выключи VPN на время передачи.")
+                }
+                if let sent {
+                    Section { Text("Отправлено на «\(sent)». Подтверди приём на другом телефоне.").foregroundStyle(.green) }
+                }
+                if let error = error ?? browser.error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("Отправить на телефон")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+        }
+        .onAppear { browser.start() }
+        .onDisappear { browser.stop() }
+    }
+
+    private func send(to peer: TransferPeer) {
+        sending = peer.name
+        error = nil
+        Task {
+            do {
+                try await TransferServer.shared.send(request.items, to: peer)
+                sent = peer.name
+            } catch {
+                self.error = error.localizedDescription
+            }
+            sending = nil
+        }
+    }
+}

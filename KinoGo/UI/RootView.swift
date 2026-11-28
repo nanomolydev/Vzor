@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @ObservedObject private var site = SiteClient.shared
     @ObservedObject private var downloads = DownloadCenter.shared
+    @ObservedObject private var transfer = TransferServer.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -20,12 +21,34 @@ struct RootView: View {
                 .badge(downloads.activeCount)
         }
         .tint(Theme.accent)
+        .alert(transfer.incoming.map { "«\($0.sender)» хочет отправить \($0.files.count) файл(ов), \(formatBytes($0.totalBytes))" } ?? "",
+               isPresented: Binding(get: { transfer.incoming != nil }, set: { if !$0 { transfer.incoming = nil } })) {
+            Button("Принять") { transfer.accept() }
+            Button("Отклонить", role: .cancel) { transfer.incoming = nil }
+        } message: {
+            Text(transfer.incoming.map { offer in
+                let titles = Array(Set(offer.files.map(\.item.media.title))).sorted().prefix(3).joined(separator: ", ")
+                return titles + ". Файлы появятся во вкладке «Загрузки»."
+            } ?? "")
+        }
+        .task {
+            TransferServer.shared.startInbox()
+            Account.shared.startPeriodicSync()
+            await Account.shared.syncNow()
+        }
         .onOpenURL { url in
             guard url.isFileURL else { return }
             Task { _ = await DownloadCenter.shared.importFiles([url]) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active || phase == .background { Task { await Account.shared.syncNow() } }
+            if phase == .active {
+                Account.shared.startPeriodicSync()
+                TransferServer.shared.startInbox()
+            } else if phase == .background {
+                Account.shared.stopPeriodicSync()
+                TransferServer.shared.stopInbox()
+            }
         }
         .background(alignment: .topLeading) {
             LoaderHost(loaders: site.loaders, verifying: site.verifying)

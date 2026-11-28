@@ -103,8 +103,22 @@ final class Account: ObservableObject {
     @Published private(set) var lastSync: Date?
     @Published var error: String?
     @Published var info: String?
+    @Published private(set) var cloudSummary: String?
 
     private var pending: Task<Void, Never>?
+    private var ticker: Timer?
+
+    func startPeriodicSync() {
+        ticker?.invalidate()
+        ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            Task { @MainActor in await Account.shared.syncNow() }
+        }
+    }
+
+    func stopPeriodicSync() {
+        ticker?.invalidate()
+        ticker = nil
+    }
 
     private init() {
         if let data = Keychain.load("session") { session = try? JSONDecoder().decode(AuthSession.self, from: data) }
@@ -146,7 +160,12 @@ final class Account: ObservableObject {
             let remote = try await fetchRemote(token: token, userID: session.userID)
             let local = SyncPayload(history: WatchHistory.shared.entries, progress: WatchHistory.shared.progress,
                                     library: Library.shared.entries, tombstones: Tombstones.all)
-            let merged = remote.map { SyncPayload.merge(local, $0) } ?? local
+            var merged = remote.map { SyncPayload.merge(local, $0) } ?? local
+            merged.history = merged.history.map { e in
+                var e = e
+                e.episode.sources = []
+                return e
+            }
             WatchHistory.shared.replace(entries: merged.history, progress: merged.progress)
             Library.shared.replace(merged.library)
             Tombstones.replace(merged.tombstones)
@@ -154,6 +173,8 @@ final class Account: ObservableObject {
             lastSync = Date()
             UserDefaults.standard.set(lastSync, forKey: "account.lastSync")
             error = nil
+            let watched = merged.progress.values.filter(\.watched).count
+            cloudSummary = "В облаке: \(merged.library.count) в «Моё», \(merged.history.count) в истории, \(watched) просмотренных серий"
             Diag.log("account", "synced", ["history": merged.history.count, "library": merged.library.count,
                                            "progress": merged.progress.count])
         } catch {
@@ -216,8 +237,14 @@ final class Account: ObservableObject {
                                            body: nil, token: token)
         guard (200..<300).contains(status) else { throw AccountError.server(status, String(decoding: data, as: UTF8.self)) }
         guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              let obj = rows.first?["data"], JSONSerialization.isValidJSONObject(obj) else { return nil }
-        return try? JSONDecoder().decode(SyncPayload.self, from: JSONSerialization.data(withJSONObject: obj))
+              let obj = rows.first?["data"], let dict = obj as? [String: Any], !dict.isEmpty,
+              JSONSerialization.isValidJSONObject(obj) else { return nil }
+        do {
+            return try JSONDecoder().decode(SyncPayload.self, from: JSONSerialization.data(withJSONObject: obj))
+        } catch {
+            Diag.log("account", "remote-decode-failed", ["error": "\(error)".prefix(300).description, "bytes": data.count])
+            throw AccountError.server(0, "не удалось прочитать данные из облака, они не перезаписаны")
+        }
     }
 
     private func upload(_ payload: SyncPayload, token: String, userID: String) async throws {
@@ -226,6 +253,7 @@ final class Account: ObservableObject {
                                       "updated_at": ISO8601DateFormatter().string(from: Date())]]
         let (data, status) = try await raw("/rest/v1/user_data?on_conflict=user_id", method: "POST", body: body,
                                            token: token, extra: ["Prefer": "resolution=merge-duplicates,return=minimal"])
+        Diag.log("account", "upload", ["status": status, "bytes": (try? JSONSerialization.data(withJSONObject: body).count) ?? 0])
         guard (200..<300).contains(status) else { throw AccountError.server(status, String(decoding: data, as: UTF8.self)) }
     }
 

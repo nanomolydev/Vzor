@@ -2,6 +2,22 @@ import Foundation
 import Network
 import UIKit
 
+struct TransferOffer: Codable, Identifiable {
+    var id = UUID()
+    var sender: String
+    var port: Int
+    var pin: String
+    var files: [RemoteFile]
+    var host: String?
+
+    var base: String? {
+        guard let host else { return nil }
+        let h = host.contains(":") ? "[\(host)]" : host
+        return "http://\(h):\(port)"
+    }
+    var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
+}
+
 struct RemoteFile: Codable, Identifiable, Hashable {
     var index: Int
     var item: DownloadItem
@@ -45,6 +61,8 @@ final class TransferServer: ObservableObject {
     @Published private(set) var sentBytes: Int64 = 0
     @Published private(set) var activeConnections = 0
     @Published var error: String?
+    @Published var incoming: TransferOffer?
+    @Published private(set) var port: Int = 0
 
     private var listener: NWListener?
     private let catalog = ShareCatalog()
@@ -52,11 +70,18 @@ final class TransferServer: ObservableObject {
     private let queue = DispatchQueue(label: "kinogo.transfer.server", attributes: .concurrent)
     private var ticker: Timer?
 
-    func start() {
-        guard !running else { return }
+    static var deviceName: String {
+        if let n = UserDefaults.standard.string(forKey: "transfer.name") { return n }
+        let n = "\(UIDevice.current.name) · \(String(format: "%02d", Int.random(in: 10...99)))"
+        UserDefaults.standard.set(n, forKey: "transfer.name")
+        return n
+    }
+
+    func startInbox() {
+        guard listener == nil else { return }
         error = nil
-        pin = String(format: "%04d", Int.random(in: 0...9999))
-        name = "\(UIDevice.current.name) · \(String(format: "%02d", Int.random(in: 10...99)))"
+        if pin.isEmpty { pin = String(format: "%04d", Int.random(in: 0...9999)) }
+        name = Self.deviceName
         refreshCatalog()
         do {
             let params = NWParameters.tcp
@@ -67,32 +92,80 @@ final class TransferServer: ObservableObject {
             l.newConnectionHandler = { conn in
                 HTTPPeer(conn: conn, pin: pin, catalog: catalog, counter: counter, queue: queue).start()
             }
-            l.stateUpdateHandler = { [weak self] state in
-                if case .failed(let e) = state {
+            l.stateUpdateHandler = { [weak self, weak l] state in
+                switch state {
+                case .ready:
+                    let p = Int(l?.port?.rawValue ?? 0)
+                    Task { @MainActor in self?.port = p }
+                case .failed(let e):
                     let message = e.localizedDescription
-                    Task { @MainActor in self?.error = message; self?.stop() }
+                    Task { @MainActor in self?.error = message; self?.stopInbox() }
+                default:
+                    break
                 }
             }
             l.start(queue: queue)
             listener = l
-            running = true
-            UIApplication.shared.isIdleTimerDisabled = true
             ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.tick() }
             }
-            Diag.log("transfer", "share-start", ["files": catalog.list().count])
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    func stop() {
+    func stopInbox() {
         listener?.cancel()
         listener = nil
+        port = 0
         running = false
         ticker?.invalidate()
         ticker = nil
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func start() {
+        startInbox()
+        refreshCatalog()
+        running = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        Diag.log("transfer", "share-start", ["files": catalog.list().count])
+    }
+
+    func stop() {
+        running = false
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func send(_ items: [DownloadItem], to peer: TransferPeer) async throws {
+        startInbox()
+        refreshCatalog()
+        for _ in 0..<20 where port == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard port > 0 else { throw TransferError.notReady }
+        let ids = Set(items.map(\.id))
+        let files = catalog.list().filter { ids.contains($0.item.id) }
+        guard !files.isEmpty else { throw TransferError.nothing }
+        let base = try await TransferBrowser.resolve(peer)
+        var req = URLRequest(url: URL(string: base + "/offer")!, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(TransferOffer(sender: name, port: port, pin: pin, files: files))
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw TransferError.rejected }
+        UIApplication.shared.isIdleTimerDisabled = true
+        Diag.log("transfer", "offer-sent", ["files": files.count])
+    }
+
+    fileprivate func received(_ offer: TransferOffer) {
+        guard incoming == nil else { return }
+        incoming = offer
+        Diag.log("transfer", "offer-received", ["files": offer.files.count, "from": offer.sender])
+    }
+
+    func accept() {
+        guard let offer = incoming, let base = offer.base else { incoming = nil; return }
+        DownloadCenter.shared.enqueueTransfer(offer.files, base: base, pin: offer.pin)
+        incoming = nil
     }
 
     var fileCount: Int { catalog.list().count }
@@ -155,7 +228,18 @@ private final class HTTPPeer: @unchecked Sendable {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 16 << 10) { [self] data, _, done, error in
             if let data { buffer.append(data) }
             if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                respond(String(decoding: buffer[..<end.lowerBound], as: UTF8.self))
+                let head = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
+                let length = head.components(separatedBy: "\r\n")
+                    .first { $0.lowercased().hasPrefix("content-length:") }
+                    .flatMap { Int($0.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) ?? "") } ?? 0
+                let body = buffer[end.upperBound...]
+                if body.count >= length {
+                    respond(head, body: Data(body.prefix(length)))
+                } else if done || error != nil || length > 4 << 20 {
+                    conn.cancel()
+                } else {
+                    readRequest()
+                }
             } else if done || error != nil || buffer.count > 64 << 10 {
                 conn.cancel()
             } else {
@@ -164,10 +248,21 @@ private final class HTTPPeer: @unchecked Sendable {
         }
     }
 
-    private func respond(_ head: String) {
+    private func respond(_ head: String, body: Data) {
         let lines = head.components(separatedBy: "\r\n")
         let parts = (lines.first ?? "").split(separator: " ")
         guard parts.count >= 2, let comps = URLComponents(string: String(parts[1])) else { return send(400, "bad request") }
+        if parts[0] == "POST" && comps.path == "/offer" {
+            guard var offer = try? JSONDecoder().decode(TransferOffer.self, from: body) else { return send(400, "bad offer") }
+            if case .hostPort(let host, _)? = conn.currentPath?.remoteEndpoint {
+                var h = "\(host)"
+                if let pct = h.firstIndex(of: "%") { h = String(h[..<pct]) }
+                offer.host = h
+            }
+            let received = offer
+            Task { @MainActor in TransferServer.shared.received(received) }
+            return send(200, "ok")
+        }
         guard comps.queryItems?.first(where: { $0.name == "pin" })?.value == pin else { return send(401, "wrong pin") }
         var headers: [String: String] = [:]
         for l in lines.dropFirst() {
@@ -334,6 +429,14 @@ private final class OnceBox: @unchecked Sendable {
 }
 
 enum TransferError: LocalizedError {
-    case wrongPin
-    var errorDescription: String? { "Неверный код. Посмотри код на экране другого телефона." }
+    case wrongPin, notReady, nothing, rejected
+
+    var errorDescription: String? {
+        switch self {
+        case .wrongPin: return "Неверный код. Посмотри код на экране другого телефона."
+        case .notReady: return "Не удалось включить передачу. Проверь доступ к локальной сети в Настройках."
+        case .nothing: return "Нечего отправлять: выбери скачанные файлы"
+        case .rejected: return "Другой телефон не принял запрос. Открой на нём KinoGo."
+        }
+    }
 }

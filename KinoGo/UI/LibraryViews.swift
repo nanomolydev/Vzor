@@ -21,6 +21,7 @@ struct DownloadsView: View {
     @ObservedObject private var downloads = DownloadCenter.shared
     @State private var playback: Playback?
     @State private var share: SharePayload?
+    @State private var sendRequest: SendRequest?
     @State private var importing = false
     @State private var importStatus: String?
 
@@ -83,13 +84,18 @@ struct DownloadsView: View {
                                             Label("Удалить", systemImage: "trash")
                                         }
                                         if item.state == .done {
-                                            Button { send([item]) } label: { Label("Отправить", systemImage: "square.and.arrow.up") }
-                                                .tint(.blue)
+                                            Button { sendRequest = SendRequest(items: [item]) } label: {
+                                                Label("На телефон", systemImage: "iphone.radiowaves.left.and.right")
+                                            }
+                                            .tint(Theme.accent)
                                         }
                                     }
                                     .contextMenu {
                                         if item.state == .done {
-                                            Button("Отправить (AirDrop, Telegram…)", systemImage: "square.and.arrow.up") { send([item]) }
+                                            Button("Отправить на телефон рядом", systemImage: "iphone.radiowaves.left.and.right") {
+                                                sendRequest = SendRequest(items: [item])
+                                            }
+                                            Button("Отправить через AirDrop, Telegram…", systemImage: "square.and.arrow.up") { send([item]) }
                                         }
                                         Button("Удалить", systemImage: "trash", role: .destructive) { downloads.delete(item.id) }
                                     }
@@ -108,7 +114,10 @@ struct DownloadsView: View {
                                 Spacer()
                                 Menu {
                                     if group.items.contains(where: { $0.state == .done }) {
-                                        Button("Отправить всё (AirDrop…)", systemImage: "square.and.arrow.up") {
+                                        Button("Отправить всё на телефон рядом", systemImage: "iphone.radiowaves.left.and.right") {
+                                            sendRequest = SendRequest(items: group.items.filter { $0.state == .done })
+                                        }
+                                        Button("Отправить всё через AirDrop…", systemImage: "square.and.arrow.up") {
                                             send(group.items.filter { $0.state == .done })
                                         }
                                     }
@@ -144,6 +153,7 @@ struct DownloadsView: View {
         }
         .fullScreenCover(item: $playback) { PlayerView(playback: $0) }
         .sheet(item: $share) { ActivityView(items: $0.urls).ignoresSafeArea() }
+        .sheet(item: $sendRequest) { SendToDeviceSheet(request: $0) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.mpeg4Movie, .quickTimeMovie, .movie],
                       allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }

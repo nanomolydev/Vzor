@@ -437,8 +437,8 @@ enum StreamResolver {
             guard let hls = source.hls else { return nil }
             return await HLS.qualities(hls, .collaps).first?.height
         case .kinoton:
-            guard let best = source.dubs.first?.variants.first else { return nil }
-            return await Net.reachable(best.hls, .kinoton) ? best.height : nil
+            guard let dub = source.dubs.first else { return nil }
+            return await KinotonProbe.sustainableHeight(dub)
         }
     }
 
@@ -453,15 +453,111 @@ enum StreamResolver {
                     return (i, h)
                 }
             }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 4_500_000_000)
+                return (-1, nil)
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 14_000_000_000)
+                return (-2, nil)
+            }
             var out: [(Int, Int?)] = []
-            for await r in group { out.append(r) }
+            var pending = sources.count
+            for await r in group {
+                if r.0 == -2 { break }
+                if r.0 == -1 {
+                    if out.contains(where: { $0.1 != nil }) { break }
+                    continue
+                }
+                out.append(r)
+                pending -= 1
+                if pending == 0 { break }
+            }
+            group.cancelAll()
             return out
         }
         return results.compactMap { r in r.1.map { (index: r.0, height: $0) } }
             .sorted { a, b in
+                let pa = ProviderHealth.shared.penalized(sources[a.index].provider)
+                let pb = ProviderHealth.shared.penalized(sources[b.index].provider)
+                if pa != pb { return !pa }
                 if a.height != b.height { return a.height > b.height }
-                return sources[a.index].provider == prefer
+                if sources[a.index].provider == prefer { return true }
+                if sources[b.index].provider == prefer { return false }
+                return sources[a.index].provider == .collaps
             }
+    }
+}
+
+final class ProviderHealth: @unchecked Sendable {
+    static let shared = ProviderHealth()
+    private let lock = NSLock()
+    private var failures: [Provider: Date] = [:]
+    private var kinotonBitrate480: Double = 900_000
+
+    func penalize(_ p: Provider) { lock.lock(); failures[p] = Date(); lock.unlock() }
+    func clear(_ p: Provider) { lock.lock(); failures[p] = nil; lock.unlock() }
+
+    func penalized(_ p: Provider) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let d = failures[p] else { return false }
+        return Date().timeIntervalSince(d) < 20 * 60
+    }
+
+    var bitrate480: Double {
+        get { lock.lock(); defer { lock.unlock() }; return kinotonBitrate480 }
+        set { lock.lock(); kinotonBitrate480 = newValue; lock.unlock() }
+    }
+
+    func estimatedBitrate(_ height: Int) -> Double {
+        bitrate480 * pow(Double(height) / 480.0, 2)
+    }
+}
+
+enum KinotonProbe {
+    static func sustainableHeight(_ dub: Dub) async -> Int? {
+        guard let test = dub.variants.first(where: { $0.height <= 480 }) ?? dub.variants.last,
+              let url = URL(string: test.hls) else { return nil }
+        let started = Date()
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        Net.headers(.kinoton).forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        guard let manifest = try? await URLSession.shared.data(for: req),
+              (manifest.1 as? HTTPURLResponse)?.statusCode == 200 else {
+            Diag.log("kinoton", "probe-manifest-failed", ["ms": Diag.ms(since: started)])
+            return nil
+        }
+        let lines = String(decoding: manifest.0, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+        guard let infIndex = lines.firstIndex(where: { $0.hasPrefix("#EXTINF:") }),
+              let segLine = lines[(infIndex + 1)...].first(where: { !$0.hasPrefix("#") && !$0.isEmpty }),
+              let segURL = URL(string: segLine, relativeTo: manifest.1.url ?? url)?.absoluteURL else { return nil }
+        let segSeconds = Double(lines[infIndex].dropFirst(8).split(separator: ",").first ?? "") ?? 6
+        var segReq = URLRequest(url: segURL, timeoutInterval: 8)
+        Net.headers(.kinoton).forEach { segReq.setValue($1, forHTTPHeaderField: $0) }
+        let segStart = Date()
+        guard let seg = try? await URLSession.shared.data(for: segReq),
+              (seg.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
+              seg.0.count > 20_000 else {
+            Diag.log("kinoton", "probe-segment-failed", ["ms": Diag.ms(since: segStart), "host": segURL.host ?? ""])
+            return nil
+        }
+        let dt = max(Date().timeIntervalSince(segStart), 0.05)
+        let segBitrate = Double(seg.0.count) * 8 / segSeconds
+        let throughput = Double(seg.0.count) * 8 / dt
+        ProviderHealth.shared.bitrate480 = segBitrate * pow(480.0 / Double(test.height), 2)
+        let height = dub.variants.first { ProviderHealth.shared.estimatedBitrate($0.height) * 1.4 <= throughput }?.height
+        Diag.log("kinoton", "probe", ["testHeight": test.height, "segKB": seg.0.count / 1024,
+                                      "segMbps": (segBitrate / 1e5).rounded() / 10, "netMbps": (throughput / 1e5).rounded() / 10,
+                                      "chosen": height ?? 0, "ms": Diag.ms(since: started)])
+        return height
+    }
+
+    static func masterPlaylist(_ dub: Dub) -> String {
+        var out = "#EXTM3U\n#EXT-X-VERSION:3\n"
+        for v in dub.variants.sorted(by: { $0.height < $1.height }) {
+            let bw = Int(ProviderHealth.shared.estimatedBitrate(v.height) * 1.2)
+            out += "#EXT-X-STREAM-INF:BANDWIDTH=\(bw),RESOLUTION=\(v.height * 16 / 9)x\(v.height)\n\(v.hls)\n"
+        }
+        return out
     }
 }
 

@@ -147,9 +147,14 @@ final class DownloadCenter: NSObject, ObservableObject {
     func pause(_ id: String) {
         guard let i = index(id), items[i].state == .downloading || items[i].state == .queued else { return }
         items[i].state = .paused
-        items[i].written = Self.partSize(items[i].fileName)
+        if items[i].choice.provider != .collaps { items[i].written = Self.partSize(items[i].fileName) }
         speeds[id] = nil
-        tasks[id]?.cancel()
+        if items[i].choice.provider == .collaps, let task = tasks[id] {
+            let file = Self.resumeURL(id)
+            task.cancel(byProducingResumeData: { data in if let data { try? data.write(to: file) } })
+        } else {
+            tasks[id]?.cancel()
+        }
         tasks[id] = nil
         save()
         pump()
@@ -174,6 +179,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         resolved[id] = nil
         try? FileManager.default.removeItem(at: DownloadCenter.folder.appendingPathComponent(name))
         try? FileManager.default.removeItem(at: DownloadCenter.partURL(name))
+        try? FileManager.default.removeItem(at: Self.resumeURL(id))
         save()
         pump()
     }
@@ -183,6 +189,18 @@ final class DownloadCenter: NSObject, ObservableObject {
     }
 
     private func index(_ id: String) -> Int? { items.firstIndex { $0.id == id } }
+
+    private static var resumeFolder: URL {
+        let d = DiskStore.dir.appendingPathComponent("Resume", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    private static func resumeURL(_ id: String) -> URL {
+        let name = Data(id.utf8).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        return resumeFolder.appendingPathComponent(String(name.suffix(120)) + ".resume")
+    }
 
     private func pump() {
         var running = items.filter { $0.state == .downloading }.count
@@ -196,8 +214,8 @@ final class DownloadCenter: NSObject, ObservableObject {
     private func nextChunk(_ id: String) async {
         guard let i = index(id), items[i].state == .downloading else { return }
         let item = items[i]
-        let offset = Self.partSize(item.fileName)
-        if item.total > 0, offset >= item.total { return complete(id) }
+        let offset = item.choice.provider == .collaps ? 0 : Self.partSize(item.fileName)
+        if item.choice.provider != .collaps, item.total > 0, offset >= item.total { return complete(id) }
         var url = resolved[id].flatMap { Date().timeIntervalSince($0.date) < 1800 ? $0.url : nil }
         if url == nil {
             url = await resolve(item)
@@ -209,8 +227,22 @@ final class DownloadCenter: NSObject, ObservableObject {
         guard let j = index(id), items[j].state == .downloading, tasks[id] == nil else { return }
         var req = URLRequest(url: url)
         Net.headers(item.choice.provider).forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        let task: URLSessionDownloadTask
+        if item.choice.provider == .collaps {
+            if let data = try? Data(contentsOf: Self.resumeURL(id)) {
+                try? FileManager.default.removeItem(at: Self.resumeURL(id))
+                task = session.downloadTask(withResumeData: data)
+            } else {
+                try? FileManager.default.removeItem(at: Self.partURL(item.fileName))
+                task = session.downloadTask(with: req)
+            }
+            task.taskDescription = [id, item.fileName, "0"].joined(separator: "\n")
+            tasks[id] = task
+            task.resume()
+            return
+        }
         req.setValue("bytes=\(offset)-\(offset + Self.chunkSize - 1)", forHTTPHeaderField: "Range")
-        let task = session.downloadTask(with: req)
+        task = session.downloadTask(with: req)
         task.taskDescription = [id, item.fileName, String(offset)].joined(separator: "\n")
         tasks[id] = task
         task.resume()
@@ -328,15 +360,22 @@ final class DownloadCenter: NSObject, ObservableObject {
         retries[id] = n
         Diag.log("download", "http-error", ["provider": items[i].choice.provider.rawValue, "status": status, "retry": n])
         if n <= 3 {
-            Task { await nextChunk(id) }
+            let delays: [UInt64] = status == 429 ? [30, 90, 180] : [5, 20, 60]
+            let wait = delays[min(n - 1, delays.count - 1)]
+            items[i].errorText = status == 429 ? "Сервер просит подождать, повторю через \(wait) с" : nil
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                await self?.nextChunk(id)
+            }
         } else {
             fail(id, "Сервер не отдаёт файл (код \(status)). Нажми «Повторить» позже или выбери другой источник.")
         }
     }
 
-    private func transportError(_ id: String, message: String) {
+    private func transportError(_ id: String, message: String, resumeData: Data? = nil) {
         tasks[id] = nil
         guard let i = index(id), items[i].state == .downloading else { return }
+        if let resumeData, items[i].choice.provider == .collaps { try? resumeData.write(to: Self.resumeURL(id)) }
         fail(id, message)
     }
 
@@ -369,7 +408,17 @@ extension DownloadCenter: URLSessionDownloadDelegate {
             Task { @MainActor in self.chunkRejected(p.id, status: status) }
             return
         }
-        if status != 416 {
+        if status == 200 && p.offset == 0 {
+            let part = DownloadCenter.partURL(p.file)
+            try? FileManager.default.removeItem(at: part)
+            do {
+                try FileManager.default.moveItem(at: location, to: part)
+            } catch {
+                let message = error.localizedDescription
+                Task { @MainActor in self.transportError(p.id, message: message) }
+                return
+            }
+        } else if status != 416 {
             let part = DownloadCenter.partURL(p.file)
             if status == 200 { try? FileManager.default.removeItem(at: part) }
             if !FileManager.default.fileExists(atPath: part.path) { FileManager.default.createFile(atPath: part.path, contents: nil) }
@@ -390,8 +439,9 @@ extension DownloadCenter: URLSessionDownloadDelegate {
         guard let error, let p = Self.parts(task) else { return }
         let ns = error as NSError
         if ns.code == NSURLErrorCancelled { return }
+        let resume = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         let message = ns.code == NSURLErrorNotConnectedToInternet ? "Нет интернета. Нажми «Повторить»." : ns.localizedDescription
-        Task { @MainActor in self.transportError(p.id, message: message) }
+        Task { @MainActor in self.transportError(p.id, message: message, resumeData: resume) }
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

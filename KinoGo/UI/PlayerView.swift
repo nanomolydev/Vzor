@@ -1,6 +1,26 @@
 import SwiftUI
 import AVKit
 
+final class MasterPlaylistLoader: NSObject, AVAssetResourceLoaderDelegate {
+    static let scheme = "kgmaster"
+    private let body: Data
+
+    init(_ playlist: String) { body = Data(playlist.utf8) }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        guard loadingRequest.request.url?.scheme == Self.scheme else { return false }
+        if let info = loadingRequest.contentInformationRequest {
+            info.contentType = "public.m3u-playlist"
+            info.contentLength = Int64(body.count)
+            info.isByteRangeAccessSupported = false
+        }
+        loadingRequest.dataRequest?.respond(with: body)
+        loadingRequest.finishLoading()
+        return true
+    }
+}
+
 struct AudioChoice: Identifiable, Hashable {
     let id: Int
     let name: String
@@ -40,6 +60,9 @@ final class PlayerModel: ObservableObject {
     private var preferredDub: String?
     private var preferredHeight: Int?
     private var closed = false
+    private var masterLoader: MasterPlaylistLoader?
+    private var currentAttempt = UUID()
+    private var kinotonDirectFallback = false
     private var startedAt = Date()
     private var reportedStart = false
 
@@ -131,19 +154,45 @@ final class PlayerModel: ObservableObject {
             let di = source.dubs.firstIndex { $0.name == preferredDub } ?? 0
             guard source.dubs.indices.contains(di) else { return startCandidate(i + 1, seek: seek) }
             let dub = source.dubs[di]
-            let variant = preferredHeight.flatMap { h in dub.variants.first { $0.height <= h } } ?? dub.variants.first
-            guard let variant, let url = URL(string: variant.hls) else { return startCandidate(i + 1, seek: seek) }
             qualities = dub.variants.map { StreamQuality(height: $0.height, bandwidth: 0) }
-            quality = StreamQuality(height: variant.height, bandwidth: 0)
             audioChoices = source.dubs.enumerated().map { AudioChoice(id: $0.offset, name: $0.element.name) }
             audioIndex = di
+            if preferredHeight == nil && !kinotonDirectFallback && dub.variants.count > 1 {
+                quality = nil
+                let loader = MasterPlaylistLoader(KinotonProbe.masterPlaylist(dub))
+                masterLoader = loader
+                let asset = AVURLAsset(url: URL(string: "\(MasterPlaylistLoader.scheme)://kinoton/master.m3u8")!,
+                                       options: ["AVURLAssetHTTPHeaderFieldsKey": Net.headers(.kinoton)])
+                asset.resourceLoader.setDelegate(loader, queue: .main)
+                play(asset: asset, .kinoton, seek: seek)
+                return
+            }
+            let cap = preferredHeight ?? (kinotonDirectFallback ? 480 : Int.max)
+            let variant = dub.variants.first { $0.height <= cap } ?? dub.variants.last
+            guard let variant, let url = URL(string: variant.hls) else { return startCandidate(i + 1, seek: seek) }
+            quality = StreamQuality(height: variant.height, bandwidth: 0)
             play(url, .kinoton, seek: seek)
         }
     }
 
     private func play(_ url: URL, _ provider: Provider?, seek: Double?) {
+        play(asset: Net.asset(url, provider), provider, seek: seek, sourceURL: url)
+    }
+
+    private func play(asset: AVURLAsset, _ provider: Provider?, seek: Double?, sourceURL: URL? = nil) {
         let token = loadToken
-        let item = AVPlayerItem(asset: Net.asset(url, provider))
+        let attempt = UUID()
+        currentAttempt = attempt
+        if provider != nil {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self, self.currentAttempt == attempt, !self.reportedStart, !self.closed, self.error == nil else { return }
+                Diag.log("player", "start-timeout", ["provider": provider?.rawValue ?? ""])
+                self.itemFailed(token, "Источник слишком долго не отвечает")
+            }
+        }
+        let url = sourceURL ?? asset.url
+        let item = AVPlayerItem(asset: asset)
         if provider == .collaps { applyQuality(item) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item,
@@ -165,6 +214,7 @@ final class PlayerModel: ObservableObject {
         guard !reportedStart else { return }
         reportedStart = true
         Library.shared.startedWatching(media)
+        if let provider { ProviderHealth.shared.clear(provider) }
         let item = player.currentItem
         let access = item?.accessLog()?.events.last
         Diag.log("player", "playing", ["provider": provider?.rawValue ?? "offline", "ms": Diag.ms(since: startedAt),
@@ -176,6 +226,14 @@ final class PlayerModel: ObservableObject {
         guard token == loadToken, !closed else { return }
         let err = player.currentItem?.error as NSError?
         let log = player.currentItem?.errorLog()?.events.last
+        if let provider, provider == .kinoton, !kinotonDirectFallback, masterLoader != nil, !reportedStart {
+            Diag.log("player", "kinoton-master-failed", ["error": message ?? ""])
+            kinotonDirectFallback = true
+            masterLoader = nil
+            startCandidate(candidateIndex, seek: time > 1 ? time : nil)
+            return
+        }
+        if let provider { ProviderHealth.shared.penalize(provider) }
         Diag.log("player", "item-failed", ["provider": provider?.rawValue ?? "offline", "error": message ?? "",
                                            "domain": err?.domain ?? "", "code": err?.code ?? 0,
                                            "logStatus": log?.errorStatusCode ?? 0, "logComment": log?.errorComment ?? "",
@@ -239,6 +297,7 @@ final class PlayerModel: ObservableObject {
 
     func setProvider(_ p: Provider) {
         preferredProvider = p
+        kinotonDirectFallback = false
         load(resume: false, at: time, forced: p)
     }
 
@@ -260,6 +319,7 @@ final class PlayerModel: ObservableObject {
     func go(to i: Int) {
         guard episodes.indices.contains(i) else { return }
         saveProgress()
+        kinotonDirectFallback = false
         index = i
         load(resume: true)
     }

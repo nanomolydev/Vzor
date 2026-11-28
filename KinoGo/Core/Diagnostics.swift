@@ -8,6 +8,7 @@ enum Diag {
     private static let maxSamples = 80
     private static let monitor = NWPathMonitor()
     private static var started = false
+    private static var lastNet = ""
 
     private static var dir: URL {
         let d = DiskStore.dir.appendingPathComponent("Diagnostics", isDirectory: true)
@@ -27,7 +28,10 @@ enum Diag {
         queue.async {
             guard !started else { return }
             started = true
-            monitor.pathUpdateHandler = { path in log("net", describe(path)) }
+            monitor.pathUpdateHandler = { path in
+                let d = describe(path)
+                if d != lastNet { lastNet = d; log("net", d) }
+            }
             monitor.start(queue: queue)
         }
         let info = Bundle.main.infoDictionary

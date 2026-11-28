@@ -12,6 +12,8 @@ struct RootView: View {
                 .tabItem { Label("Каталог", systemImage: "square.grid.2x2.fill") }
             NavigationStack { SearchView().kinoDestinations() }
                 .tabItem { Label("Поиск", systemImage: "magnifyingglass") }
+            NavigationStack { LibraryView().kinoDestinations() }
+                .tabItem { Label("Моё", systemImage: "books.vertical.fill") }
             NavigationStack { DownloadsView().kinoDestinations() }
                 .tabItem { Label("Загрузки", systemImage: "arrow.down.circle.fill") }
                 .badge(downloads.activeCount)

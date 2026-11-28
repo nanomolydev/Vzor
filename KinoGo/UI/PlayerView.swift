@@ -164,6 +164,7 @@ final class PlayerModel: ObservableObject {
     private func reportPlaying() {
         guard !reportedStart else { return }
         reportedStart = true
+        Library.shared.startedWatching(media)
         let item = player.currentItem
         let access = item?.accessLog()?.events.last
         Diag.log("player", "playing", ["provider": provider?.rawValue ?? "offline", "ms": Diag.ms(since: startedAt),
@@ -253,7 +254,7 @@ final class PlayerModel: ObservableObject {
 
     private func ended() {
         WatchHistory.shared.record(media: media, episode: episode, position: duration, duration: duration, force: true)
-        if hasNext { go(to: index + 1) }
+        if hasNext { go(to: index + 1) } else { Library.shared.finished(media) }
     }
 
     func go(to i: Int) {

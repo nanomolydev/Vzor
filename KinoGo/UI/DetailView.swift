@@ -70,6 +70,7 @@ final class DetailModel: ObservableObject {
         do {
             let s = try await StreamResolver.load(detail)
             stream = s
+            Library.shared.refresh(media, totalEpisodes: s.episodes.first?.isMovie == true ? nil : s.episodes.count)
             if case .series(let seasons) = s {
                 let last = WatchHistory.shared.entry(item.url)?.episode.season
                 season = seasons.first { $0.number == last }?.number ?? seasons.first?.number ?? 1
@@ -224,6 +225,7 @@ struct DetailView: View {
                     }
                 }
             }
+            LibraryStatusMenu(media: model.media)
             if let e = model.streamError, model.stream == nil, model.detail != nil {
                 Text(e + (model.detail?.webPlayers.isEmpty == false ? ". Можно открыть другой плеер через «…»" : ""))
                     .font(.footnote).foregroundStyle(Theme.secondary)
@@ -324,6 +326,24 @@ struct DetailView: View {
                     EpisodeRow(media: model.media, episode: ep, selecting: selecting, isSelected: selected.contains(ep.id),
                                onDownload: { downloadRequest = DownloadRequest(media: model.media, episodes: [ep]) })
                         .contentShape(Rectangle())
+                        .contextMenu {
+                            let watched = history.progress(model.item.url, ep)?.watched == true
+                            Button(watched ? "Снять отметку" : "Отметить просмотренной",
+                                   systemImage: watched ? "eye.slash" : "eye") {
+                                history.setWatched(model.media, [ep], !watched)
+                            }
+                            Button("Отметить весь сезон просмотренным", systemImage: "checkmark.circle") {
+                                history.setWatched(model.media, model.seasonEpisodes, true)
+                            }
+                            Button("Отметить всё до этой серии", systemImage: "text.badge.checkmark") {
+                                if let i = model.allEpisodes.firstIndex(of: ep) {
+                                    history.setWatched(model.media, Array(model.allEpisodes[...i]), true)
+                                }
+                            }
+                            Button("Снять отметки сезона", systemImage: "arrow.uturn.backward") {
+                                history.setWatched(model.media, model.seasonEpisodes, false)
+                            }
+                        }
                         .onTapGesture {
                             if selecting {
                                 if selected.contains(ep.id) { selected.remove(ep.id) } else { selected.insert(ep.id) }

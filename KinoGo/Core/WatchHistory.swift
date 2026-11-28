@@ -50,6 +50,28 @@ final class WatchHistory: ObservableObject {
 
     func entry(_ mediaURL: String) -> WatchEntry? { entries.first { $0.media.url == mediaURL } }
 
+    func setWatched(_ media: MediaItem, _ episodes: [Episode], _ watched: Bool) {
+        for ep in episodes {
+            let key = Self.key(media.url, ep)
+            if watched {
+                let d = ep.duration > 0 ? ep.duration : 1
+                progress[key] = EpisodeProgress(position: d, duration: d)
+            } else {
+                progress[key] = nil
+            }
+        }
+        save()
+    }
+
+    func watchedCount(_ mediaURL: String) -> Int {
+        progress.filter { $0.key.hasPrefix(mediaURL + "#") && $0.value.watched }.count
+    }
+
+    func watchedSeconds(_ mediaURL: String? = nil) -> Double {
+        progress.filter { mediaURL == nil || $0.key.hasPrefix(mediaURL! + "#") }
+            .reduce(0) { $0 + ($1.value.duration > 1 ? min($1.value.position, $1.value.duration) : 0) }
+    }
+
     func remove(_ entry: WatchEntry) {
         entries.removeAll { $0.id == entry.id }
         progress = progress.filter { !$0.key.hasPrefix(entry.media.url + "#") }

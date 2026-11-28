@@ -14,9 +14,9 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.2.0",
+          "version": "1.3.0",
           "date": "2026-11-28",
-          "localizedDescription": "Докачка после паузы, подробная статистика загрузок, диагностика плееров",
+          "localizedDescription": "Вкладка «Моё»: статусы просмотра, фильтры по типам, отметки серий, статистика",
           "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/v1.0.0/KinoGo-unsigned.ipa",
           "size": 778011,
           "minOSVersion": "17.0"

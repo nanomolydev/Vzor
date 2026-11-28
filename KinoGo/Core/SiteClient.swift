@@ -135,6 +135,7 @@ final class PageLoader: NSObject, WKNavigationDelegate {
 
     private func waitForChallenge() {
         guard verifyTask == nil else { return }
+        Diag.log("site", "challenge", ["url": webView.url?.absoluteString ?? ""])
         verifyTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard let self, !Task.isCancelled, self.cont != nil else { return }
@@ -201,7 +202,15 @@ final class SiteClient: ObservableObject {
         guard let url = URL(string: urlString) else { throw SiteError.badURL }
         let loader = await acquire()
         defer { release(loader) }
-        let json = try await loader.fetch(url)
+        let started = Date()
+        let json: String
+        do {
+            json = try await loader.fetch(url)
+        } catch {
+            Diag.log("site", "page-failed", ["path": url.path, "error": error.localizedDescription, "ms": Diag.ms(since: started)])
+            throw error
+        }
+        Diag.log("site", "page", ["path": url.path, "bytes": json.count, "ms": Diag.ms(since: started)])
         let page = try JSONDecoder().decode(PageData.self, from: Data(json.utf8))
         cache[urlString] = (Date(), page)
         return page
@@ -233,6 +242,7 @@ final class SiteClient: ObservableObject {
     }
 
     func requestVerification(_ l: PageLoader) {
+        Diag.log("site", "verification-shown")
         if verifying == nil { verifying = l }
     }
 

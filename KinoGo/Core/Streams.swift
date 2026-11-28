@@ -19,9 +19,23 @@ enum Net {
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue(ua, forHTTPHeaderField: "User-Agent")
         req.setValue(referer, forHTTPHeaderField: "Referer")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw SiteError.blocked }
-        return String(decoding: data, as: UTF8.self)
+        let started = Date()
+        let result: (Data, URLResponse)
+        do {
+            result = try await URLSession.shared.data(for: req)
+        } catch {
+            Diag.log("http", "error", ["host": url.host ?? "", "error": (error as NSError).localizedDescription,
+                                        "code": (error as NSError).code, "ms": Diag.ms(since: started)])
+            throw error
+        }
+        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        let text = String(decoding: result.0, as: UTF8.self)
+        Diag.log("http", "get", ["host": url.host ?? "", "status": status, "bytes": result.0.count, "ms": Diag.ms(since: started)])
+        guard status == 200 else {
+            Diag.sample("http-\(url.host ?? "")-\(status)", text, limit: 3000)
+            throw SiteError.blocked
+        }
+        return text
     }
 
     static func reachable(_ urlString: String, _ provider: Provider) async -> Bool {
@@ -95,7 +109,21 @@ enum Text2 {
 
 enum CollapsClient {
     static func load(embed: String) async throws -> [Episode] {
-        try parse(try await Net.html(embed), embed: embed)
+        let html = try await Net.html(embed)
+        do {
+            let eps = try parse(html, embed: embed)
+            let first = eps.first?.sources.first
+            Diag.log("collaps", "parsed", ["embed": embed, "episodes": eps.count, "movie": eps.first?.isMovie ?? false,
+                                           "audio": first?.audioNames ?? [], "download": first?.download != nil,
+                                           "tokenFound": token(in: html) != nil])
+            let call = html.range(of: "makePlayer({").map { String(html[$0.lowerBound...]) } ?? ""
+            Diag.sample("collaps-\(embed.split(separator: "/").last ?? "")", String(call.prefix(6000)))
+            return eps
+        } catch {
+            Diag.log("collaps", "parse-failed", ["embed": embed, "bytes": html.count])
+            Diag.sample("collaps-failed-\(embed.split(separator: "/").last ?? "")", html, limit: 8000)
+            throw error
+        }
     }
 
     static func parse(_ html: String, embed: String) throws -> [Episode] {
@@ -132,7 +160,7 @@ enum CollapsClient {
         return comps.url?.absoluteString ?? url
     }
 
-    private static func token(in html: String) -> String? {
+    static func token(in html: String) -> String? {
         guard let name = Text2.first(#"o\[k\]\+='&'\+(\w+)"#, in: html) else { return nil }
         return Text2.matches(NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*"([^"]+)""#, in: html).last?.first
     }
@@ -282,11 +310,21 @@ enum IPv4HTTP {
 enum KinotonClient {
     static func load(embed: String) async throws -> [Episode] {
         let html: String
-        if let url = URL(string: embed),
-           let v4 = try? await IPv4HTTP.get(url, headers: ["User-Agent": Net.ua, "Referer": "https://kinogo-films.vip/"]),
-           v4.contains("window.options") {
-            html = v4
+        let started = Date()
+        var v4error = ""
+        var fetched: String?
+        if let url = URL(string: embed) {
+            do {
+                fetched = try await IPv4HTTP.get(url, headers: ["User-Agent": Net.ua, "Referer": "https://kinogo-films.vip/"])
+            } catch {
+                v4error = (error as NSError).localizedDescription
+            }
+        }
+        if let fetched, fetched.contains("window.options") {
+            html = fetched
+            Diag.log("kinoton", "ipv4-fetch", ["ok": true, "bytes": fetched.count, "ms": Diag.ms(since: started)])
         } else {
+            Diag.log("kinoton", "ipv4-fetch", ["ok": false, "error": v4error, "ms": Diag.ms(since: started)])
             html = try await Net.html(embed)
         }
         guard let opts = Text2.block(in: html, after: "window.options =", open: "{", close: "}"),
@@ -304,6 +342,8 @@ enum KinotonClient {
             guard !dubs.isEmpty else { throw SiteError.noStream }
             let duration = list.compactMap { $0["duration"] as? Double }.first ?? 0
             let source = EpisodeSource(provider: .kinoton, embed: embed, hls: nil, download: nil, audioNames: [], dubs: dubs)
+            Diag.log("kinoton", "parsed", ["embed": embed, "movie": true, "dubs": dubs.map(\.name),
+                                           "heights": dubs.first?.variants.map(\.height) ?? []])
             return [Episode(season: 0, number: "1", title: "", duration: duration, poster: nil, sources: [source])]
         }
 
@@ -321,6 +361,9 @@ enum KinotonClient {
                                       poster: nil, sources: [source]))
             }
         }
+        let dubs = result.first?.sources.first?.dubs ?? []
+        Diag.log("kinoton", "parsed", ["embed": embed, "movie": false, "episodes": result.count, "dubs": dubs.map(\.name),
+                                       "heights": dubs.first?.variants.map(\.height) ?? []])
         return result
     }
 
@@ -401,7 +444,15 @@ enum StreamResolver {
 
     static func rank(_ sources: [EpisodeSource], prefer: Provider?) async -> [(index: Int, height: Int)] {
         let results = await withTaskGroup(of: (Int, Int?).self) { group -> [(Int, Int?)] in
-            for (i, s) in sources.enumerated() { group.addTask { (i, await bestHeight(s)) } }
+            for (i, s) in sources.enumerated() {
+                group.addTask {
+                    let started = Date()
+                    let h = await bestHeight(s)
+                    Diag.log("source", "probe", ["provider": s.provider.rawValue, "ok": h != nil, "height": h ?? 0,
+                                                 "ms": Diag.ms(since: started)])
+                    return (i, h)
+                }
+            }
             var out: [(Int, Int?)] = []
             for await r in group { out.append(r) }
             return out
@@ -427,7 +478,12 @@ enum HLS {
         var req = URLRequest(url: url, timeoutInterval: 8)
         Net.headers(provider).forEach { req.setValue($1, forHTTPHeaderField: $0) }
         guard let resp = try? await URLSession.shared.data(for: req),
-              (resp.1 as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+              (resp.1 as? HTTPURLResponse)?.statusCode == 200 else {
+            Diag.log("hls", "master-failed", ["provider": provider.rawValue, "host": url.host ?? ""])
+            return []
+        }
+        Diag.sample("master-\(provider.rawValue)-\(url.path.split(separator: "/").suffix(2).joined(separator: "_"))",
+                    String(decoding: resp.0, as: UTF8.self), limit: 6000)
         var best: [Int: Int] = [:]
         for line in String(decoding: resp.0, as: UTF8.self).split(whereSeparator: \.isNewline)
         where line.hasPrefix("#EXT-X-STREAM-INF") {

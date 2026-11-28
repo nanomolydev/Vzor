@@ -97,6 +97,9 @@ struct DownloadsView: View {
         }
         .background(Theme.bg)
         .navigationTitle("Загрузки")
+        .toolbar {
+            NavigationLink(value: DiagnosticsRoute()) { Image(systemName: "gearshape") }
+        }
         .fullScreenCover(item: $playback) { PlayerView(playback: $0) }
     }
 

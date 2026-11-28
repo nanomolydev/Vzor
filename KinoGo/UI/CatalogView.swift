@@ -24,6 +24,9 @@ struct CatalogView: View {
         }
         .background(Theme.bg)
         .navigationTitle("Каталог")
+        .toolbar {
+            NavigationLink(value: DiagnosticsRoute()) { Image(systemName: "gearshape") }
+        }
     }
 }
 

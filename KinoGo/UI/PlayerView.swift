@@ -40,6 +40,8 @@ final class PlayerModel: ObservableObject {
     private var preferredDub: String?
     private var preferredHeight: Int?
     private var closed = false
+    private var startedAt = Date()
+    private var reportedStart = false
 
     var episode: Episode { episodes[index] }
     var hasNext: Bool { index + 1 < episodes.count }
@@ -59,6 +61,7 @@ final class PlayerModel: ObservableObject {
             Task { @MainActor in
                 self?.playing = status == .playing
                 self?.buffering = status == .waitingToPlayAtSpecifiedRate
+                if status == .playing { self?.reportPlaying() }
             }
         }
         load(resume: true)
@@ -109,11 +112,16 @@ final class PlayerModel: ObservableObject {
     private func startCandidate(_ i: Int, seek: Double?) {
         guard candidates.indices.contains(i) else {
             error = SiteError.noStream.localizedDescription
+            Diag.log("player", "no-source", ["media": media.title, "episode": episode.id, "tried": candidates.map(\.provider.rawValue)])
             return
         }
         candidateIndex = i
         let source = candidates[i]
         provider = source.provider
+        startedAt = Date()
+        reportedStart = false
+        Diag.log("player", "start", ["media": media.title, "episode": episode.id, "provider": source.provider.rawValue,
+                                     "candidate": i, "dub": preferredDub ?? "", "height": preferredHeight ?? 0])
         switch source.provider {
         case .collaps:
             guard let hls = source.hls, let url = URL(string: hls) else { return startCandidate(i + 1, seek: seek) }
@@ -153,8 +161,24 @@ final class PlayerModel: ObservableObject {
         if provider == .collaps { Task { await loadCollapsTracks(item, url) } }
     }
 
+    private func reportPlaying() {
+        guard !reportedStart else { return }
+        reportedStart = true
+        let item = player.currentItem
+        let access = item?.accessLog()?.events.last
+        Diag.log("player", "playing", ["provider": provider?.rawValue ?? "offline", "ms": Diag.ms(since: startedAt),
+                                       "bitrate": Int(access?.indicatedBitrate ?? 0), "host": access?.uri.flatMap { URL(string: $0)?.host } ?? "",
+                                       "size": item.map { "\(Int($0.presentationSize.width))x\(Int($0.presentationSize.height))" } ?? ""])
+    }
+
     private func itemFailed(_ token: UUID, _ message: String?) {
         guard token == loadToken, !closed else { return }
+        let err = player.currentItem?.error as NSError?
+        let log = player.currentItem?.errorLog()?.events.last
+        Diag.log("player", "item-failed", ["provider": provider?.rawValue ?? "offline", "error": message ?? "",
+                                           "domain": err?.domain ?? "", "code": err?.code ?? 0,
+                                           "logStatus": log?.errorStatusCode ?? 0, "logComment": log?.errorComment ?? "",
+                                           "logHost": log?.uri.flatMap { URL(string: $0)?.host } ?? ""])
         if !offline, candidateIndex + 1 < candidates.count {
             startCandidate(candidateIndex + 1, seek: time > 1 ? time : nil)
         } else {
@@ -170,6 +194,8 @@ final class PlayerModel: ObservableObject {
               player.currentItem === item else { return }
         audioGroup = group
         let names = current?.audioNames ?? []
+        Diag.log("collaps", "audio-tracks", ["names": names,
+                                             "hls": group.options.map { "\($0.displayName)|\($0.extendedLanguageTag ?? "")|\($0.isPlayable)" }])
         audioChoices = group.options.enumerated().compactMap { i, o in
             guard o.isPlayable else { return nil }
             return AudioChoice(id: i, name: names.count == group.options.count ? names[i] : o.displayName)

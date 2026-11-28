@@ -143,6 +143,7 @@ extension View {
         navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
             .navigationDestination(for: SiteCategory.self) { MediaGridView(source: .category($0)) }
             .navigationDestination(for: HistoryRoute.self) { _ in HistoryView() }
+            .navigationDestination(for: DiagnosticsRoute.self) { _ in DiagnosticsView() }
     }
 }
 

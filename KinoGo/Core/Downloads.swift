@@ -42,6 +42,7 @@ struct DownloadItem: Codable, Identifiable, Hashable {
 final class DownloadCenter: NSObject, ObservableObject {
     static let shared = DownloadCenter()
     static var backgroundCompletion: (() -> Void)?
+    nonisolated static let chunkSize: Int64 = 24 << 20
 
     nonisolated static var folder: URL {
         let d = DiskStore.dir.appendingPathComponent("Downloads", isDirectory: true)
@@ -49,10 +50,11 @@ final class DownloadCenter: NSObject, ObservableObject {
         return d
     }
 
-    private static var resumeFolder: URL {
-        let d = DiskStore.dir.appendingPathComponent("Resume", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
+    nonisolated static func partURL(_ fileName: String) -> URL { folder.appendingPathComponent(fileName + ".part") }
+
+    nonisolated static func partSize(_ fileName: String) -> Int64 {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: partURL(fileName).path)
+        return (attrs?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
     @Published private(set) var items: [DownloadItem]
@@ -60,7 +62,8 @@ final class DownloadCenter: NSObject, ObservableObject {
 
     private var session: URLSession!
     private var tasks: [String: URLSessionDownloadTask] = [:]
-    private var pausing: Set<String> = []
+    private var resolved: [String: (url: URL, date: Date)] = [:]
+    private var retries: [String: Int] = [:]
     private var samples: [String: (bytes: Int64, time: Date)] = [:]
     private var lastCommit: [String: Date] = [:]
     private var lastSave = Date.distantPast
@@ -71,6 +74,9 @@ final class DownloadCenter: NSObject, ObservableObject {
     private override init() {
         items = DiskStore.load([DownloadItem].self, "downloads2") ?? []
         super.init()
+        for i in items.indices where items[i].state != .done {
+            items[i].written = Self.partSize(items[i].fileName)
+        }
         let cfg = URLSessionConfiguration.background(withIdentifier: "com.kinogo.app.mp4")
         cfg.isDiscretionary = false
         cfg.sessionSendsLaunchEvents = true
@@ -88,7 +94,7 @@ final class DownloadCenter: NSObject, ObservableObject {
 
     private func reattach(_ found: [(String, URLSessionDownloadTask)]) {
         for (id, task) in found {
-            if let i = index(id), items[i].state == .downloading || items[i].state == .queued {
+            if let i = index(id), items[i].state == .downloading || items[i].state == .queued, tasks[id] == nil {
                 tasks[id] = task
                 items[i].state = .downloading
             } else {
@@ -114,7 +120,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         return items.first { $0.id == id }?.localURL
     }
 
-    var usedBytes: Int64 { items.filter { $0.state == .done }.reduce(0) { $0 + $1.total } }
+    var usedBytes: Int64 { items.reduce(0) { $0 + ($1.state == .done ? $1.total : $1.written) } }
 
     var freeBytes: Int64? {
         let values = try? URL(fileURLWithPath: NSHomeDirectory())
@@ -125,36 +131,26 @@ final class DownloadCenter: NSObject, ObservableObject {
     func enqueue(media: MediaItem, episodes: [Episode], choice: DownloadChoice) {
         for ep in episodes {
             let id = Self.makeID(media, ep)
-            if let existing = items.first(where: { $0.id == id }), existing.state != .failed { continue }
-            removeFiles(id)
-            items.removeAll { $0.id == id }
+            if let existing = items.first(where: { $0.id == id }) {
+                if existing.state == .failed || existing.state == .paused { resume(id) }
+                continue
+            }
             items.append(DownloadItem(id: id, media: media, episode: ep, choice: choice, state: .queued, written: 0,
                                       total: 0, fileName: UUID().uuidString + ".mp4", errorText: nil, added: Date()))
         }
+        Diag.log("download", "enqueue", ["media": media.title, "count": episodes.count, "provider": choice.provider.rawValue,
+                                          "dub": choice.dubName ?? "", "height": choice.height ?? 0])
         save()
         pump()
     }
 
     func pause(_ id: String) {
-        guard let i = index(id) else { return }
-        if items[i].state == .queued {
-            items[i].state = .paused
-            save()
-            return
-        }
-        guard items[i].state == .downloading else { return }
+        guard let i = index(id), items[i].state == .downloading || items[i].state == .queued else { return }
         items[i].state = .paused
+        items[i].written = Self.partSize(items[i].fileName)
         speeds[id] = nil
-        if let task = tasks[id] {
-            pausing.insert(id)
-            task.cancel(byProducingResumeData: { data in
-                Task { @MainActor in
-                    if let data { try? data.write(to: DownloadCenter.resumeURL(id)) }
-                    self.pausing.remove(id)
-                }
-            })
-            tasks[id] = nil
-        }
+        tasks[id]?.cancel()
+        tasks[id] = nil
         save()
         pump()
     }
@@ -163,20 +159,21 @@ final class DownloadCenter: NSObject, ObservableObject {
         guard let i = index(id), items[i].state == .paused || items[i].state == .failed else { return }
         items[i].state = .queued
         items[i].errorText = nil
+        retries[id] = 0
         save()
         pump()
     }
 
     func delete(_ id: String) {
         guard let i = index(id) else { return }
-        pausing.insert(id)
+        let name = items[i].fileName
+        items.remove(at: i)
         tasks[id]?.cancel()
         tasks[id] = nil
         speeds[id] = nil
-        let file = DownloadCenter.folder.appendingPathComponent(items[i].fileName)
-        try? FileManager.default.removeItem(at: file)
-        removeFiles(id)
-        items.remove(at: i)
+        resolved[id] = nil
+        try? FileManager.default.removeItem(at: DownloadCenter.folder.appendingPathComponent(name))
+        try? FileManager.default.removeItem(at: DownloadCenter.partURL(name))
         save()
         pump()
     }
@@ -187,52 +184,40 @@ final class DownloadCenter: NSObject, ObservableObject {
 
     private func index(_ id: String) -> Int? { items.firstIndex { $0.id == id } }
 
-    private static func resumeURL(_ id: String) -> URL {
-        let name = Data(id.utf8).base64EncodedString()
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
-        return resumeFolder.appendingPathComponent(String(name.suffix(120)) + ".resume")
-    }
-
-    private func removeFiles(_ id: String) {
-        try? FileManager.default.removeItem(at: Self.resumeURL(id))
-    }
-
     private func pump() {
         var running = items.filter { $0.state == .downloading }.count
         for item in items where item.state == .queued && running < maxActive {
             running += 1
             if let i = index(item.id) { items[i].state = .downloading }
-            Task { await start(item) }
+            Task { await nextChunk(item.id) }
         }
     }
 
-    private func start(_ item: DownloadItem) async {
-        let id = item.id
-        let resumeFile = Self.resumeURL(id)
-        let description = id + "\n" + item.fileName
-        if let data = try? Data(contentsOf: resumeFile) {
-            try? FileManager.default.removeItem(at: resumeFile)
-            let task = session.downloadTask(withResumeData: data)
-            launch(task, id: id, description: description)
-            return
+    private func nextChunk(_ id: String) async {
+        guard let i = index(id), items[i].state == .downloading else { return }
+        let item = items[i]
+        let offset = Self.partSize(item.fileName)
+        if item.total > 0, offset >= item.total { return complete(id) }
+        var url = resolved[id].flatMap { Date().timeIntervalSince($0.date) < 1800 ? $0.url : nil }
+        if url == nil {
+            url = await resolve(item)
+            if let url { resolved[id] = (url, Date()) }
         }
-        guard let url = await resolve(item) else {
+        guard let url else {
             return fail(id, "Не удалось получить ссылку на файл. Попробуй позже или выбери другой источник.")
         }
+        guard let j = index(id), items[j].state == .downloading, tasks[id] == nil else { return }
         var req = URLRequest(url: url)
         Net.headers(item.choice.provider).forEach { req.setValue($1, forHTTPHeaderField: $0) }
-        launch(session.downloadTask(with: req), id: id, description: description)
-    }
-
-    private func launch(_ task: URLSessionDownloadTask, id: String, description: String) {
-        guard let i = index(id), items[i].state == .downloading else { task.cancel(); return }
-        task.taskDescription = description
+        req.setValue("bytes=\(offset)-\(offset + Self.chunkSize - 1)", forHTTPHeaderField: "Range")
+        let task = session.downloadTask(with: req)
+        task.taskDescription = [id, item.fileName, String(offset)].joined(separator: "\n")
         tasks[id] = task
-        samples[id] = nil
         task.resume()
     }
 
     private func resolve(_ item: DownloadItem) async -> URL? {
+        let started = Date()
         let stored = item.episode.sources.first { $0.provider == item.choice.provider }
         var source = stored
         if let embed = stored?.embed {
@@ -244,25 +229,59 @@ final class DownloadCenter: NSObject, ObservableObject {
                 source = s
             }
         }
-        guard let source else { return nil }
-        switch source.provider {
-        case .collaps:
-            return source.download.flatMap(URL.init(string:))
-        case .kinoton:
-            let dub = source.dubs.first { $0.name == item.choice.dubName } ?? source.dubs.first
-            guard let variants = dub?.variants.filter({ $0.mp4 != nil }), !variants.isEmpty else { return nil }
-            let target = item.choice.height ?? variants[0].height
-            let v = variants.first { $0.height <= target } ?? variants.last
-            return v?.mp4.flatMap(URL.init(string:))
+        var result: URL?
+        if let source {
+            switch source.provider {
+            case .collaps:
+                result = source.download.flatMap(URL.init(string:))
+            case .kinoton:
+                let dub = source.dubs.first { $0.name == item.choice.dubName } ?? source.dubs.first
+                let variants = dub?.variants.filter { $0.mp4 != nil } ?? []
+                let target = item.choice.height ?? variants.first?.height ?? 0
+                let v = variants.first { $0.height <= target } ?? variants.last
+                result = v?.mp4.flatMap(URL.init(string:))
+            }
         }
+        Diag.log("download", "resolve", ["provider": item.choice.provider.rawValue, "ok": result != nil,
+                                          "host": result?.host ?? "", "ms": Diag.ms(since: started)])
+        return result
     }
 
     private func fail(_ id: String, _ text: String) {
         guard let i = index(id) else { return }
         items[i].state = .failed
         items[i].errorText = text
+        items[i].written = Self.partSize(items[i].fileName)
         tasks[id] = nil
         speeds[id] = nil
+        Diag.log("download", "failed", ["provider": items[i].choice.provider.rawValue, "error": text])
+        save()
+        pump()
+    }
+
+    private func complete(_ id: String) {
+        guard let i = index(id) else { return }
+        let name = items[i].fileName
+        let dest = DownloadCenter.folder.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.moveItem(at: DownloadCenter.partURL(name), to: dest)
+        } catch {
+            return fail(id, error.localizedDescription)
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var d = dest
+        try? d.setResourceValues(values)
+        let size = ((try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        items[i].state = .done
+        items[i].written = size
+        items[i].total = size
+        items[i].errorText = nil
+        tasks[id] = nil
+        speeds[id] = nil
+        resolved[id] = nil
+        Diag.log("download", "done", ["provider": items[i].choice.provider.rawValue, "bytes": size])
         save()
         pump()
     }
@@ -273,7 +292,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         if let s = samples[id] {
             let dt = now.timeIntervalSince(s.time)
             if dt >= 1 {
-                let inst = Double(written - s.bytes) / dt
+                let inst = max(0, Double(written - s.bytes) / dt)
                 speeds[id] = speeds[id].map { $0 * 0.6 + inst * 0.4 } ?? inst
                 samples[id] = (written, now)
             }
@@ -288,22 +307,36 @@ final class DownloadCenter: NSObject, ObservableObject {
         if now.timeIntervalSince(lastSave) > 5 { save() }
     }
 
-    private func finished(_ id: String, size: Int64) {
-        guard let i = index(id) else { return }
-        items[i].state = .done
-        items[i].written = size
-        items[i].total = size
-        items[i].errorText = nil
+    private func chunkFinished(_ id: String, status: Int, total: Int64?) {
         tasks[id] = nil
-        speeds[id] = nil
-        save()
-        pump()
+        guard let i = index(id) else { return }
+        let size = Self.partSize(items[i].fileName)
+        items[i].written = size
+        if let total, total > 0 { items[i].total = total }
+        if status == 200 || status == 416 || (items[i].total > 0 && size >= items[i].total) {
+            return complete(id)
+        }
+        guard items[i].state == .downloading else { save(); return }
+        Task { await nextChunk(id) }
     }
 
-    private func completedWithError(_ id: String, message: String, resumeData: Data?) {
-        if pausing.contains(id) { return }
+    private func chunkRejected(_ id: String, status: Int) {
+        tasks[id] = nil
+        resolved[id] = nil
         guard let i = index(id), items[i].state == .downloading else { return }
-        if let resumeData { try? resumeData.write(to: Self.resumeURL(id)) }
+        let n = (retries[id] ?? 0) + 1
+        retries[id] = n
+        Diag.log("download", "http-error", ["provider": items[i].choice.provider.rawValue, "status": status, "retry": n])
+        if n <= 3 {
+            Task { await nextChunk(id) }
+        } else {
+            fail(id, "Сервер не отдаёт файл (код \(status)). Нажми «Повторить» позже или выбери другой источник.")
+        }
+    }
+
+    private func transportError(_ id: String, message: String) {
+        tasks[id] = nil
+        guard let i = index(id), items[i].state == .downloading else { return }
         fail(id, message)
     }
 
@@ -314,44 +347,51 @@ final class DownloadCenter: NSObject, ObservableObject {
 }
 
 extension DownloadCenter: URLSessionDownloadDelegate {
+    private nonisolated static func parts(_ task: URLSessionTask) -> (id: String, file: String, offset: Int64)? {
+        guard let p = task.taskDescription?.components(separatedBy: "\n"), p.count == 3, let off = Int64(p[2]) else { return nil }
+        return (p[0], p[1], off)
+    }
+
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                                 totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let id = downloadTask.taskDescription?.components(separatedBy: "\n").first else { return }
-        Task { @MainActor in self.progress(id, written: totalBytesWritten, total: totalBytesExpectedToWrite) }
+        guard let p = Self.parts(downloadTask) else { return }
+        let total = Self.totalSize(downloadTask.response) ?? 0
+        let written = p.offset + totalBytesWritten
+        Task { @MainActor in self.progress(p.id, written: written, total: total) }
     }
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let parts = downloadTask.taskDescription?.components(separatedBy: "\n"), parts.count == 2 else { return }
-        let id = parts[0]
-        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
-        guard (200..<300).contains(status) else {
-            try? FileManager.default.removeItem(at: location)
-            Task { @MainActor in self.completedWithError(id, message: "Ссылка устарела (код \(status)). Нажми «Повторить».", resumeData: nil) }
+        guard let p = Self.parts(downloadTask) else { return }
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        let total = Self.totalSize(downloadTask.response)
+        defer { try? FileManager.default.removeItem(at: location) }
+        guard status == 206 || status == 200 || status == 416 else {
+            Task { @MainActor in self.chunkRejected(p.id, status: status) }
             return
         }
-        let dest = DownloadCenter.folder.appendingPathComponent(parts[1])
-        try? FileManager.default.removeItem(at: dest)
-        do {
-            try FileManager.default.moveItem(at: location, to: dest)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var d = dest
-            try? d.setResourceValues(values)
-            let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
-            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-            Task { @MainActor in self.finished(id, size: size) }
-        } catch {
-            let message = error.localizedDescription
-            Task { @MainActor in self.completedWithError(id, message: message, resumeData: nil) }
+        if status != 416 {
+            let part = DownloadCenter.partURL(p.file)
+            if status == 200 { try? FileManager.default.removeItem(at: part) }
+            if !FileManager.default.fileExists(atPath: part.path) { FileManager.default.createFile(atPath: part.path, contents: nil) }
+            guard let chunk = try? Data(contentsOf: location, options: .mappedIfSafe),
+                  let h = try? FileHandle(forWritingTo: part) else {
+                Task { @MainActor in self.transportError(p.id, message: "Не удалось записать файл") }
+                return
+            }
+            let size = h.seekToEndOfFile()
+            if status == 206, size != UInt64(p.offset) { h.truncateFile(atOffset: UInt64(min(Int64(size), p.offset))) }
+            h.write(chunk)
+            try? h.close()
         }
+        Task { @MainActor in self.chunkFinished(p.id, status: status, total: total) }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, let id = task.taskDescription?.components(separatedBy: "\n").first else { return }
+        guard let error, let p = Self.parts(task) else { return }
         let ns = error as NSError
-        let resume = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        if ns.code == NSURLErrorCancelled { return }
         let message = ns.code == NSURLErrorNotConnectedToInternet ? "Нет интернета. Нажми «Повторить»." : ns.localizedDescription
-        Task { @MainActor in self.completedWithError(id, message: message, resumeData: resume) }
+        Task { @MainActor in self.transportError(p.id, message: message) }
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -359,5 +399,13 @@ extension DownloadCenter: URLSessionDownloadDelegate {
             DownloadCenter.backgroundCompletion?()
             DownloadCenter.backgroundCompletion = nil
         }
+    }
+
+    private nonisolated static func totalSize(_ response: URLResponse?) -> Int64? {
+        guard let http = response as? HTTPURLResponse else { return nil }
+        if let range = http.value(forHTTPHeaderField: "Content-Range"), let t = range.split(separator: "/").last, let n = Int64(t) {
+            return n
+        }
+        return http.statusCode == 200 && http.expectedContentLength > 0 ? http.expectedContentLength : nil
     }
 }

@@ -18,6 +18,8 @@ struct AuthSession: Codable {
 enum Keychain {
     private static let service = "com.kinogo.app.account"
 
+    private static func fallbackURL(_ key: String) -> URL { DiskStore.dir.appendingPathComponent(".\(key).bin") }
+
     static func save(_ data: Data, _ key: String) {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: key]
@@ -25,10 +27,17 @@ enum Keychain {
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        let status = SecItemAdd(add as CFDictionary, nil)
+        let verified = status == errSecSuccess && loadKeychain(key) == data
+        if verified {
+            try? FileManager.default.removeItem(at: fallbackURL(key))
+        } else {
+            try? data.write(to: fallbackURL(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        Diag.log("account", "session-stored", ["keychain": verified, "status": Int(status)])
     }
 
-    static func load(_ key: String) -> Data? {
+    private static func loadKeychain(_ key: String) -> Data? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: key, kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
@@ -36,10 +45,15 @@ enum Keychain {
         return SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
     }
 
+    static func load(_ key: String) -> Data? {
+        loadKeychain(key) ?? (try? Data(contentsOf: fallbackURL(key)))
+    }
+
     static func delete(_ key: String) {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: key]
         SecItemDelete(query as CFDictionary)
+        try? FileManager.default.removeItem(at: fallbackURL(key))
     }
 }
 
@@ -110,7 +124,7 @@ final class Account: ObservableObject {
 
     func startPeriodicSync() {
         ticker?.invalidate()
-        ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+        ticker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             Task { @MainActor in await Account.shared.syncNow() }
         }
     }
@@ -118,6 +132,7 @@ final class Account: ObservableObject {
     func stopPeriodicSync() {
         ticker?.invalidate()
         ticker = nil
+        RealtimeSync.shared.disconnect()
     }
 
     private init() {
@@ -135,6 +150,7 @@ final class Account: ObservableObject {
 
     func signOut() {
         pending?.cancel()
+        RealtimeSync.shared.disconnect()
         session = nil
         Keychain.delete("session")
         lastSync = nil
@@ -145,7 +161,7 @@ final class Account: ObservableObject {
         guard session != nil else { return }
         pending?.cancel()
         pending = Task {
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
             await syncNow()
         }
@@ -169,7 +185,14 @@ final class Account: ObservableObject {
             WatchHistory.shared.replace(entries: merged.history, progress: merged.progress)
             Library.shared.replace(merged.library)
             Tombstones.replace(merged.tombstones)
-            try await upload(merged, token: token, userID: session.userID)
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys]
+            let changed = remote.map { (try? enc.encode($0)) != (try? enc.encode(merged)) } ?? true
+            if changed {
+                try await upload(merged, token: token, userID: session.userID)
+                RealtimeSync.shared.notifyChanged()
+            }
+            RealtimeSync.shared.connect(userID: session.userID, token: token)
             lastSync = Date()
             UserDefaults.standard.set(lastSync, forKey: "account.lastSync")
             error = nil
@@ -297,6 +320,120 @@ enum AccountError: LocalizedError {
             if m.contains("password") { return "Пароль слишком простой: нужно минимум 6 символов" }
             if m.contains("rate limit") || code == 429 { return "Слишком много попыток, подожди минуту" }
             return msg.isEmpty ? "Ошибка сервера (\(code))" : "Ошибка сервера (\(code)): \(msg.prefix(120))"
+        }
+    }
+}
+
+@MainActor
+final class RealtimeSync {
+    static let shared = RealtimeSync()
+
+    private var socket: URLSessionWebSocketTask?
+    private var heartbeat: Timer?
+    private var userID: String?
+    private var topic = ""
+    private var ref = 0
+    private var joined = false
+    private var reconnectTask: Task<Void, Never>?
+
+    let deviceID: String = {
+        if let id = UserDefaults.standard.string(forKey: "sync.device") { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: "sync.device")
+        return id
+    }()
+
+    func connect(userID: String, token: String) {
+        if self.userID == userID, socket != nil { return }
+        disconnect()
+        let host = SupabaseConfig.url.replacingOccurrences(of: "https://", with: "wss://")
+        guard let url = URL(string: "\(host)/realtime/v1/websocket?apikey=\(SupabaseConfig.anonKey)&vsn=1.0.0") else { return }
+        self.userID = userID
+        topic = "realtime:kinogo-sync-\(userID)"
+        let ws = URLSession.shared.webSocketTask(with: url)
+        socket = ws
+        ws.resume()
+        send(["topic": topic, "event": "phx_join", "join_ref": "1",
+              "payload": ["config": ["broadcast": ["ack": false, "self": false], "presence": ["key": ""], "private": false],
+                          "access_token": token]])
+        heartbeat = Timer.scheduledTimer(withTimeInterval: 25, repeats: true) { _ in
+            Task { @MainActor in RealtimeSync.shared.send(["topic": "phoenix", "event": "heartbeat", "payload": [String: Any]()]) }
+        }
+        listen(ws)
+    }
+
+    func disconnect() {
+        reconnectTask?.cancel()
+        heartbeat?.invalidate()
+        heartbeat = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        userID = nil
+        joined = false
+    }
+
+    func notifyChanged() {
+        guard socket != nil else { return }
+        send(["topic": topic, "event": "broadcast", "join_ref": "1",
+              "payload": ["type": "broadcast", "event": "changed", "payload": ["device": deviceID]]])
+    }
+
+    private func send(_ message: [String: Any]) {
+        guard let socket else { return }
+        ref += 1
+        var m = message
+        m["ref"] = String(ref)
+        guard let data = try? JSONSerialization.data(withJSONObject: m), let text = String(data: data, encoding: .utf8) else { return }
+        socket.send(.string(text)) { _ in }
+    }
+
+    private func listen(_ ws: URLSessionWebSocketTask) {
+        ws.receive { result in
+            Task { @MainActor in
+                guard ws === RealtimeSync.shared.socket else { return }
+                switch result {
+                case .success(let message):
+                    if case .string(let text) = message { RealtimeSync.shared.handle(text) }
+                    RealtimeSync.shared.listen(ws)
+                case .failure(let error):
+                    Diag.log("account", "realtime-closed", ["error": error.localizedDescription])
+                    RealtimeSync.shared.scheduleReconnect()
+                }
+            }
+        }
+    }
+
+    private func handle(_ text: String) {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let event = obj["event"] as? String else { return }
+        let payload = obj["payload"] as? [String: Any]
+        switch event {
+        case "phx_reply":
+            if !joined, (payload?["status"] as? String) == "ok" {
+                joined = true
+                Diag.log("account", "realtime-joined")
+            } else if (payload?["status"] as? String) == "error" {
+                Diag.log("account", "realtime-error", ["response": "\(payload?["response"] ?? "")".prefix(200).description])
+            }
+        case "broadcast":
+            let inner = payload?["payload"] as? [String: Any]
+            if (payload?["event"] as? String) == "changed", (inner?["device"] as? String) != deviceID {
+                Diag.log("account", "realtime-changed")
+                Task { await Account.shared.syncNow() }
+            }
+        default:
+            break
+        }
+    }
+
+    private func scheduleReconnect() {
+        let uid = userID
+        disconnect()
+        guard uid != nil else { return }
+        reconnectTask = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            await Account.shared.syncNow()
         }
     }
 }

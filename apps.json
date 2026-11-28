@@ -14,9 +14,9 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.8.0",
+          "version": "1.9.0",
           "date": "2026-11-28",
-          "localizedDescription": "Отправка на телефон рядом прямо в приложении, исправлена синхронизация аккаунта",
+          "localizedDescription": "Мгновенная синхронизация между устройствами, вход не слетает в LiveContainer",
           "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/v1.0.0/KinoGo-unsigned.ipa",
           "size": 1138691,
           "minOSVersion": "17.0"

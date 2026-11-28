@@ -20,6 +20,10 @@ struct RootView: View {
                 .badge(downloads.activeCount)
         }
         .tint(Theme.accent)
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            Task { _ = await DownloadCenter.shared.importFiles([url]) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active || phase == .background { Task { await Account.shared.syncNow() } }
         }

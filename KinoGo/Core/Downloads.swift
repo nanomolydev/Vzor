@@ -22,6 +22,7 @@ struct DownloadItem: Codable, Identifiable, Hashable {
     var errorText: String?
     var added: Date
     var transferURL: String?
+    var imported: Bool?
 
     var progress: Double { total > 0 ? min(Double(written) / Double(total), 1) : 0 }
 
@@ -29,7 +30,7 @@ struct DownloadItem: Codable, Identifiable, Hashable {
         var parts: [String] = []
         if let h = choice.height { parts.append("\(h)p") }
         if let d = choice.dubName { parts.append(d) }
-        parts.append(transferURL == nil ? choice.provider.title : "по Wi-Fi")
+        parts.append(imported == true ? "AirDrop / Файлы" : (transferURL == nil ? choice.provider.title : "по Wi-Fi"))
         return parts.joined(separator: " · ")
     }
 
@@ -169,6 +170,85 @@ final class DownloadCenter: NSObject, ObservableObject {
         Diag.log("transfer", "receive-enqueue", ["count": files.count])
         save()
         pump()
+    }
+
+    nonisolated static func exportName(_ item: DownloadItem) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:~?*\"<>|")
+        let title = item.media.title.components(separatedBy: bad).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let slug = (URL(string: item.media.url)?.lastPathComponent ?? "local").replacingOccurrences(of: ".html", with: "")
+        let ep = item.episode.isMovie ? "" : " S\(item.episode.season)E\(item.episode.number)"
+        return "\(title.prefix(80))\(ep) kg~\(slug)~\(item.episode.id)~\(item.choice.provider.rawValue).mp4"
+    }
+
+    func exportFiles(_ list: [DownloadItem]) -> [URL] {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return list.compactMap { item in
+            guard let src = item.localURL else { return nil }
+            let dest = dir.appendingPathComponent(Self.exportName(item))
+            if (try? FileManager.default.linkItem(at: src, to: dest)) == nil {
+                guard (try? FileManager.default.copyItem(at: src, to: dest)) != nil else { return nil }
+            }
+            return dest
+        }
+    }
+
+    func importFiles(_ urls: [URL]) async -> Int {
+        var added = 0
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let fileName = UUID().uuidString + ".mp4"
+            let dest = Self.folder.appendingPathComponent(fileName)
+            let copied: Bool = await Task.detached {
+                (try? FileManager.default.copyItem(at: url, to: dest)) != nil
+            }.value
+            guard copied else { continue }
+            let size = ((try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            let (media, episode, provider) = Self.parseImport(url.lastPathComponent)
+            let id = Self.makeID(media, episode)
+            if let i = index(id) {
+                try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(items[i].fileName))
+                items.remove(at: i)
+            }
+            items.append(DownloadItem(id: id, media: media, episode: episode,
+                                      choice: DownloadChoice(provider: provider, dubName: nil, height: nil),
+                                      state: .done, written: size, total: size, fileName: fileName,
+                                      errorText: nil, added: Date(), transferURL: nil, imported: true))
+            added += 1
+            if media.url.hasPrefix(SiteClient.base), let detail = try? await SiteClient.shared.detail(media.url),
+               let i = index(id) {
+                if !detail.poster.isEmpty { items[i].media.poster = detail.poster }
+                if !detail.genre.isEmpty { items[i].media.genre = detail.genre }
+                if items[i].media.year.isEmpty { items[i].media.year = detail.year }
+            }
+        }
+        Diag.log("transfer", "import", ["files": urls.count, "added": added])
+        save()
+        return added
+    }
+
+    static func parseImport(_ name: String) -> (MediaItem, Episode, Provider) {
+        let base = (name as NSString).deletingPathExtension
+        if let r = base.range(of: " kg~") {
+            let title = String(base[..<r.lowerBound]).replacingOccurrences(of: #"\s+S\d+E\S+$"#, with: "", options: .regularExpression)
+            let parts = base[r.upperBound...].split(separator: "~").map(String.init)
+            if parts.count >= 2 {
+                let slug = parts[0]
+                let epParts = parts[1].split(separator: "-", maxSplits: 1).map(String.init)
+                let season = Int(epParts.first ?? "0") ?? 0
+                let number = epParts.count > 1 ? epParts[1] : "1"
+                let provider = parts.count > 2 ? (Provider(rawValue: parts[2]) ?? .kinoton) : .kinoton
+                let url = slug == "local" ? "local://\(UUID().uuidString)" : "\(SiteClient.base)/\(slug).html"
+                let media = MediaItem(url: url, title: title.isEmpty ? base : title, info: season > 0 ? "сериал" : "")
+                let ep = Episode(season: season, number: number, title: season == 0 ? title : "\(number) серия",
+                                 duration: 0, poster: nil, sources: [])
+                return (media, ep, provider)
+            }
+        }
+        let media = MediaItem(url: "local://\(UUID().uuidString)", title: base)
+        return (media, Episode(season: 0, number: "1", title: base, duration: 0, poster: nil, sources: []), .kinoton)
     }
 
     func pause(_ id: String) {

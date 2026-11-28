@@ -1,9 +1,28 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
+
+struct SharePayload: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+}
+
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
 
 struct DownloadsView: View {
     @ObservedObject private var downloads = DownloadCenter.shared
     @State private var playback: Playback?
+    @State private var share: SharePayload?
+    @State private var importing = false
+    @State private var importStatus: String?
 
     struct MediaGroup: Identifiable {
         let media: MediaItem
@@ -35,7 +54,7 @@ struct DownloadsView: View {
                 VStack(spacing: 14) {
                     Image(systemName: "arrow.down.circle").font(.system(size: 54)).foregroundStyle(Theme.secondary)
                     Text("Здесь будут скачанные фильмы и серии").font(.headline)
-                    Text("Открой фильм и нажми кнопку загрузки, а у сериала выбери нужные серии")
+                    Text("Открой фильм и нажми кнопку загрузки, а у сериала выбери нужные серии. Видео с другого телефона можно получить по Wi-Fi или через AirDrop: сохрани файл в «Файлы» и нажми кнопку импорта слева вверху.")
                         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(.white)
@@ -63,6 +82,16 @@ struct DownloadsView: View {
                                         Button(role: .destructive) { downloads.delete(item.id) } label: {
                                             Label("Удалить", systemImage: "trash")
                                         }
+                                        if item.state == .done {
+                                            Button { send([item]) } label: { Label("Отправить", systemImage: "square.and.arrow.up") }
+                                                .tint(.blue)
+                                        }
+                                    }
+                                    .contextMenu {
+                                        if item.state == .done {
+                                            Button("Отправить (AirDrop, Telegram…)", systemImage: "square.and.arrow.up") { send([item]) }
+                                        }
+                                        Button("Удалить", systemImage: "trash", role: .destructive) { downloads.delete(item.id) }
                                     }
                             }
                         } header: {
@@ -78,14 +107,21 @@ struct DownloadsView: View {
                                 .textCase(nil)
                                 Spacer()
                                 Menu {
+                                    if group.items.contains(where: { $0.state == .done }) {
+                                        Button("Отправить всё (AirDrop…)", systemImage: "square.and.arrow.up") {
+                                            send(group.items.filter { $0.state == .done })
+                                        }
+                                    }
                                     Button("Поставить всё на паузу") { group.items.forEach { downloads.pause($0.id) } }
                                     Button("Продолжить всё") { group.items.forEach { downloads.resume($0.id) } }
                                     Button("Удалить всё", role: .destructive) { downloads.deleteAll(mediaURL: group.media.url) }
                                 } label: {
                                     Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Theme.secondary)
                                 }
-                                NavigationLink(value: group.media) {
-                                    Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
+                                if group.media.url.hasPrefix(SiteClient.base) {
+                                    NavigationLink(value: group.media) {
+                                        Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
+                                    }
                                 }
                             }
                         }
@@ -98,12 +134,41 @@ struct DownloadsView: View {
         .background(Theme.bg)
         .navigationTitle("Загрузки")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { importing = true } label: { Image(systemName: "square.and.arrow.down") }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NavigationLink(value: TransferRoute()) { Image(systemName: "wifi") }
                 NavigationLink(value: DiagnosticsRoute()) { Image(systemName: "gearshape") }
             }
         }
         .fullScreenCover(item: $playback) { PlayerView(playback: $0) }
+        .sheet(item: $share) { ActivityView(items: $0.urls).ignoresSafeArea() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.mpeg4Movie, .quickTimeMovie, .movie],
+                      allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result, !urls.isEmpty else { return }
+            importStatus = "Импортирую \(urls.count)…"
+            Task {
+                let n = await downloads.importFiles(urls)
+                importStatus = n > 0 ? "Добавлено: \(n)" : "Не удалось импортировать"
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                importStatus = nil
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let importStatus {
+                Text(importStatus)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 20)
+            }
+        }
+    }
+
+    private func send(_ items: [DownloadItem]) {
+        let urls = downloads.exportFiles(items)
+        if !urls.isEmpty { share = SharePayload(urls: urls) }
     }
 
     private func open(_ item: DownloadItem, in items: [DownloadItem]) {

@@ -19,12 +19,18 @@ enum FeedbackKind {
 class FeedbackSender {
   static const _maxDiag = 300000;
 
+  static DateTime? _lastSent;
+
   static Future<void> send({
     required FeedbackKind kind,
     required String message,
     String contact = '',
     bool attachDiagnostics = false,
   }) async {
+    final last = _lastSent;
+    if (last != null && DateTime.now().difference(last).inSeconds < 60) {
+      throw Exception('Подожди минуту перед следующим сообщением.');
+    }
     final info = await PackageInfo.fromPlatform();
     String? diag;
     if (attachDiagnostics) {
@@ -54,9 +60,17 @@ class FeedbackSender {
       if (resp.statusCode == 404 || body.contains('42P01')) {
         throw Exception('Приём сообщений ещё не настроен. Попробуй позже.');
       }
+      if (body.contains('rate_limited')) {
+        String? hint;
+        try {
+          hint = (jsonDecode(body) as Map)['hint'] as String?;
+        } catch (_) {}
+        throw Exception(hint ?? 'Слишком много сообщений. Попробуй позже.');
+      }
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         throw Exception('Не удалось отправить (${resp.statusCode}). Попробуй позже.');
       }
+      _lastSent = DateTime.now();
     } on SocketException {
       throw Exception('Нет интернета. Попробуй позже.');
     } finally {

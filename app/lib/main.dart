@@ -31,7 +31,7 @@ Future<void> main() async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
-  Diag.log('app', 'launch', {'version': '2.5.0'});
+  Diag.log('app', 'launch', {'version': '2.5.1'});
   runApp(const VzorApp());
 }
 

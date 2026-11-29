@@ -33,12 +33,7 @@ class Updater extends ChangeNotifier {
     _lastCheck = DateTime.now();
     try {
       if (current.isEmpty) current = (await PackageInfo.fromPlatform()).version;
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-      final req = await client.getUrl(Uri.parse('$source?t=${DateTime.now().millisecondsSinceEpoch}'));
-      req.headers.set('Cache-Control', 'no-cache');
-      final resp = await req.close();
-      final text = await resp.transform(utf8.decoder).join();
-      client.close();
+      final text = await _fetchSource();
       final v = ((jsonDecode(text) as Map)['apps'] as List).first['versions'][0] as Map;
       final latest = '${v['version']}';
       if (_newer(latest, current)) {
@@ -48,6 +43,30 @@ class Updater extends ChangeNotifier {
       }
     } catch (e) {
       Diag.log('app', 'update-check-failed', {'error': '$e'});
+    }
+  }
+
+  /// The GitHub API serves the file fresh; raw.githubusercontent.com caches it for up to 5 minutes.
+  static const api = 'https://api.github.com/repos/nanomolydev/vzor/contents/apps-flutter.json?ref=main';
+
+  Future<String> _fetchSource() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      for (final (url, headers) in [
+        (api, {'Accept': 'application/vnd.github.raw+json', 'User-Agent': 'Vzor'}),
+        ('$source?t=${DateTime.now().millisecondsSinceEpoch}', {'Cache-Control': 'no-cache'}),
+      ]) {
+        try {
+          final req = await client.getUrl(Uri.parse(url));
+          headers.forEach(req.headers.set);
+          final resp = await req.close().timeout(const Duration(seconds: 12));
+          final text = await resp.transform(utf8.decoder).join();
+          if (resp.statusCode == 200 && text.contains('"versions"')) return text;
+        } catch (_) {}
+      }
+      throw Exception('source unavailable');
+    } finally {
+      client.close();
     }
   }
 

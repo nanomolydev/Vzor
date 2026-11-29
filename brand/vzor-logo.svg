@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 480" width="1400" height="480">
+  <title>Vzor</title>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9A3D"/><stop offset="1" stop-color="#FF4A1C"/></linearGradient></defs>
+  
+  <g transform="translate(60,80) scale(0.5) translate(-272,-174)"><path fill="url(#g)" stroke="url(#g)" stroke-width="56" stroke-linejoin="round" d="M328,230 L449,298 L449,602 L718,450 L828,512 L328,794 Z"/></g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="58" stroke-linejoin="round" stroke-linecap="round" transform="translate(420,110)">
+    <polyline points="0,0 200,0 0,260 200,260"/>
+    <rect x="300" y="0" width="236" height="260" rx="118"/>
+    <path d="M636,260 V0 H748 A70,70 0 0 1 748,140 H636 M738,140 L826,260"/>
+  </g>
+</svg>

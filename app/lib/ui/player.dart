@@ -39,7 +39,7 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final player = Player(configuration: const PlayerConfiguration(title: 'KinoGo', bufferSize: 64 << 20));
+  late final player = Player(configuration: const PlayerConfiguration(title: 'Vzor', bufferSize: 64 << 20));
   late final controller = VideoController(player);
   late int index = widget.start;
   List<_Option> options = [];

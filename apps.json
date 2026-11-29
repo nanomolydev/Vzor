@@ -1,7 +1,7 @@
 {
   "name": "KinoGo",
   "identifier": "com.kinogo.source",
-  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps.json",
+  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/apps.json",
   "apps": [
     {
       "name": "KinoGo",
@@ -9,7 +9,7 @@
       "developerName": "KinoGo",
       "subtitle": "Фильмы и сериалы онлайн",
       "localizedDescription": "Фильмы и сериалы с kinogo-films.vip в нативном приложении: каталог, поиск, сезоны и серии, автовыбор рабочего плеера с лучшим качеством, загрузка серий для просмотра офлайн, продолжение просмотра.",
-      "iconURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/icon.png",
+      "iconURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/icon.png",
       "tintColor": "1a73e8",
       "screenshotURLs": [],
       "versions": [
@@ -17,7 +17,7 @@
           "version": "1.9.5",
           "date": "2026-11-28",
           "localizedDescription": "Мгновенная синхронизация между устройствами, вход не слетает в LiveContainer",
-          "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/v1.0.0/KinoGo-unsigned.ipa",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/v1.0.0/KinoGo-unsigned.ipa",
           "size": 1191901,
           "minOSVersion": "17.0"
         }

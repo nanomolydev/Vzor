@@ -19,9 +19,9 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   Future<void> _share() async {
     final dir = await getTemporaryDirectory();
     final stamp = DateTime.now().toIso8601String().replaceAll(RegExp(r'[:.]'), '-').substring(0, 16);
-    final f = File('${dir.path}/KinoGo-diagnostics-$stamp.txt');
+    final f = File('${dir.path}/Vzor-diagnostics-$stamp.txt');
     await f.writeAsString(await Diag.export());
-    await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], subject: 'KinoGo диагностика'));
+    await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], subject: 'Vzor диагностика'));
   }
 
   @override

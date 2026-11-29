@@ -44,7 +44,7 @@ class DownloadItem {
   String? error;
   final double added;
 
-  /// Set when the file comes from another KinoGo device in the local network.
+  /// Set when the file comes from another Vzor device in the local network.
   String? transferURL;
 
   double get progress => total > 0 ? min(written / total, 1) : 0;
@@ -160,7 +160,7 @@ class DownloadCenter extends ChangeNotifier {
     _pump();
   }
 
-  /// Files offered by another KinoGo device: downloaded straight from it.
+  /// Files offered by another Vzor device: downloaded straight from it.
   void enqueueTransfer(List<Map<String, dynamic>> files, String base, String pin) {
     for (final f in files) {
       final src = DownloadItem.fromJson(f['item']);

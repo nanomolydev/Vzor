@@ -1,5 +1,5 @@
 name: flutter_inappwebview_linux
-description: Empty stand-in so Linux builds do not need WPE WebKit; KinoGo fetches pages directly on Linux.
+description: Empty stand-in so Linux builds do not need WPE WebKit; Vzor fetches pages directly on Linux.
 version: 0.1.0-beta.1
 publish_to: none
 environment:

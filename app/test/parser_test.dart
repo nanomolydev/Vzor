@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kinogo/core/parser.dart';
-import 'package:kinogo/core/streams.dart';
+import 'package:vzor/core/parser.dart';
+import 'package:vzor/core/streams.dart';
 
 String fx(String name) => File('${Platform.environment['KG_FIXTURES'] ?? '../fixtures'}/$name').readAsStringSync();
 

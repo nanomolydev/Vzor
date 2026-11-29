@@ -235,7 +235,7 @@ class _SendSheetState extends State<_SendSheet> {
               const SizedBox(height: 6),
               const Text(
                 'Видео сразу появится в «Загрузках» на другом устройстве с твоим аккаунтом. '
-                'Держи KinoGo открытым на обоих, пока идёт передача.',
+                'Держи Vzor открытым на обоих, пока идёт передача.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 13),
               ),
               const SizedBox(height: 12),
@@ -248,7 +248,7 @@ class _SendSheetState extends State<_SendSheet> {
                   child: Row(children: [
                     SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                     SizedBox(width: 12),
-                    Expanded(child: Text('Ищу устройства… Открой KinoGo на другом устройстве в той же Wi-Fi сети.')),
+                    Expanded(child: Text('Ищу устройства… Открой Vzor на другом устройстве в той же Wi-Fi сети.')),
                   ]),
                 )
               else

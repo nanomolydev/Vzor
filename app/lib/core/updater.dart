@@ -18,8 +18,8 @@ class Updater extends ChangeNotifier {
   Updater._();
   static final shared = Updater._();
 
-  static const source = 'https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps-flutter.json';
-  static const release = 'https://github.com/nanomolydev/kinogo-ios/releases/download/flutter-latest';
+  static const source = 'https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json';
+  static const release = 'https://github.com/nanomolydev/vzor/releases/download/flutter-latest';
 
   String current = '';
   Update? available;
@@ -62,14 +62,14 @@ class Updater extends ChangeNotifier {
   }
 
   String get _file => Platform.isIOS
-      ? 'KinoGo-ios-unsigned.ipa'
+      ? 'Vzor-ios-unsigned.ipa'
       : Platform.isAndroid
-          ? 'KinoGo-android-arm64.apk'
+          ? 'Vzor-android-arm64.apk'
           : Platform.isMacOS
-              ? 'KinoGo-macos.dmg'
+              ? 'Vzor-macos.dmg'
               : Platform.isWindows
-                  ? 'KinoGo-windows.zip'
-                  : 'KinoGo-linux-x64.tar.gz';
+                  ? 'Vzor-windows.zip'
+                  : 'Vzor-linux-x64.tar.gz';
 
   /// iOS: hands the IPA to LiveContainer; elsewhere the browser downloads the new build.
   Future<void> install() async {

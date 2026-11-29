@@ -31,15 +31,15 @@ Future<void> main() async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
-  Diag.log('app', 'launch', {'version': '2.3.0'});
-  runApp(const KinoGoApp());
+  Diag.log('app', 'launch', {'version': '2.4.0'});
+  runApp(const VzorApp());
 }
 
 final navKey = GlobalKey<NavigatorState>();
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
-class KinoGoApp extends StatelessWidget {
-  const KinoGoApp({super.key});
+class VzorApp extends StatelessWidget {
+  const VzorApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +50,7 @@ class KinoGoApp extends StatelessWidget {
       surfaceContainerHighest: AppColors.card,
     );
     return MaterialApp(
-      title: 'KinoGo',
+      title: 'Vzor',
       navigatorKey: navKey,
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,

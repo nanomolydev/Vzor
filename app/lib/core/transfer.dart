@@ -271,7 +271,7 @@ class TransferServer extends ChangeNotifier {
       })));
       final resp = await req.close().timeout(const Duration(seconds: 10));
       await resp.drain<void>();
-      if (resp.statusCode != 200) throw Exception('Другое устройство не приняло запрос. Открой на нём KinoGo.');
+      if (resp.statusCode != 200) throw Exception('Другое устройство не приняло запрос. Открой на нём Vzor.');
     } finally {
       client.close();
     }

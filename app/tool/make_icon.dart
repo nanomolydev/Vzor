@@ -3,7 +3,7 @@ import 'dart:math';
 
 import 'package:image/image.dart' as img;
 
-/// Draws the KinoGo app icon: dark backdrop, orange disc, white play triangle.
+/// Draws the old app icon (the Vzor icon now lives in brand/): dark backdrop, orange disc, white play triangle.
 void main() {
   const n = 2048;
   final im = img.Image(width: n, height: n);

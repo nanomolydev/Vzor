@@ -1,23 +1,23 @@
 {
-  "name": "KinoGo 2",
+  "name": "Vzor",
   "identifier": "com.kinogo.source.flutter",
-  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps-flutter.json",
+  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json",
   "apps": [
     {
-      "name": "KinoGo 2",
+      "name": "Vzor",
       "bundleIdentifier": "com.kinogo.kinogo",
-      "developerName": "KinoGo",
-      "subtitle": "Фильмы и сериалы, версия на Flutter",
-      "localizedDescription": "Новая версия KinoGo на Flutter с плеером mpv: каталог, поиск, сезоны и серии, CCDN до 1080p, KINOGO, выбор озвучки и качества, продолжение просмотра. Ставится рядом со старой KinoGo.",
-      "iconURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/icon.png",
-      "tintColor": "ff5a36",
+      "developerName": "Vzor",
+      "subtitle": "Фильмы и сериалы: неофициальный клиент kinogo-films.vip",
+      "localizedDescription": "Vzor — неофициальный клиент сайта kinogo-films.vip: каталог, поиск, плеер mpv с выбором озвучки и качества, «Моё» и история с синхронизацией, загрузки и передача видео между своими устройствами. Видео не хранится и не раздаётся приложением: всё загружается с сайта и его плееров.",
+      "iconURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/brand/vzor-icon.png",
+      "tintColor": "ff732e",
       "screenshotURLs": [],
       "versions": [
         {
           "version": "2.3.0",
           "date": "2026-11-29",
           "localizedDescription": "KinoGo 2.3: Profile tab, email confirmation code",
-          "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/flutter-latest/KinoGo-ios-unsigned.ipa",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
           "size": 16548848,
           "minOSVersion": "15.0"
         }

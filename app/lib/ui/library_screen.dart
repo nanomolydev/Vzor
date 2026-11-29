@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/account.dart';
 import '../core/library.dart';
 import 'diagnostics.dart';
-import 'settings_screen.dart';
 import '../core/updater.dart';
 import 'widgets.dart';
 
@@ -77,18 +76,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 LibrarySort.year => _year(b).compareTo(_year(a)),
                 LibrarySort.rating => (double.tryParse(b.media.kp) ?? 0).compareTo(double.tryParse(a.media.kp) ?? 0),
               });
-        final signedIn = Account.shared.session != null;
         return Scaffold(
           appBar: AppBar(
-            leading: IconButton(
-              tooltip: 'Настройки',
-              icon: Badge(
-                isLabelVisible: !signedIn || Updater.shared.available != null,
-                smallSize: 8,
-                child: const Icon(CupertinoIcons.gear),
-              ),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
-            ),
             title: searching
                 ? TextField(
                     autofocus: true,
@@ -356,12 +345,31 @@ class AccountScreen extends StatefulWidget {
 class _AccountScreenState extends State<AccountScreen> {
   final email = TextEditingController();
   final password = TextEditingController();
+  final code = TextEditingController();
   bool busy = false;
 
-  Future<void> _go(bool signUp) async {
+  Future<void> _verify() async {
+    if (code.text.trim().length < 6) return;
     setState(() => busy = true);
+    await Account.shared.verifyCode(code.text);
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> _go(bool signUp) async {
     final a = Account.shared;
-    signUp ? await a.signUp(email.text.trim(), password.text) : await a.signIn(email.text.trim(), password.text);
+    final mail = a.pendingEmail ?? email.text.trim();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(mail)) {
+      a.error = 'Проверь почту: похоже, в ней опечатка';
+      setState(() {});
+      return;
+    }
+    if (password.text.length < 6) {
+      a.error = 'Пароль: минимум 6 символов';
+      setState(() {});
+      return;
+    }
+    setState(() => busy = true);
+    signUp ? await a.signUp(mail, password.text) : await a.signIn(mail, password.text);
     if (mounted) setState(() => busy = false);
   }
 
@@ -416,6 +424,35 @@ class _AccountScreenState extends State<AccountScreen> {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.secondary, fontSize: 13),
               ),
+            ] else if (a.pendingEmail != null) ...[
+              const Icon(CupertinoIcons.envelope_badge, size: 64, color: AppColors.accent),
+              const SizedBox(height: 14),
+              Text('Мы отправили письмо на ${a.pendingEmail}',
+                  textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              const Text('Введи код из письма. Если в письме ссылка, нажми её и потом «Войти».',
+                  textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary)),
+              const SizedBox(height: 20),
+              TextField(
+                controller: code,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                maxLength: 8,
+                style: const TextStyle(fontSize: 26, letterSpacing: 8, fontWeight: FontWeight.bold),
+                decoration: const InputDecoration(hintText: '••••••', counterText: '', border: OutlineInputBorder()),
+                onSubmitted: (_) => _verify(),
+              ),
+              if (a.error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(a.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent)),
+                ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: busy ? null : _verify, child: const Text('Подтвердить')),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: busy ? null : () => _go(false), child: const Text('Я нажал ссылку, войти')),
+              TextButton(onPressed: a.resendCode, child: const Text('Отправить письмо ещё раз')),
+              TextButton(onPressed: a.cancelPending, child: const Text('Другая почта')),
             ] else ...[
               const Text('Войди, чтобы «Моё» и история были одинаковыми на всех устройствах.',
                   textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary)),

@@ -55,7 +55,7 @@ class AccountError implements Exception {
     if (m.contains('invalid login') || m.contains('invalid_credentials')) return 'Неверная почта или пароль';
     if (m.contains('already registered') || m.contains('user_already_exists')) return 'Такой аккаунт уже есть, просто войди';
     if (m.contains('email not confirmed') || m.contains('email_not_confirmed')) {
-      return 'Почта не подтверждена. Открой письмо от Supabase и нажми ссылку.';
+      return 'Почта не подтверждена';
     }
     if (m.contains('password')) return 'Пароль слишком простой: нужно минимум 6 символов';
     if (m.contains('rate limit') || code == 429) return 'Слишком много попыток, подожди минуту';
@@ -190,7 +190,55 @@ class Account extends ChangeNotifier {
   Future<bool> signIn(String email, String password) =>
       _authenticate('/auth/v1/token?grant_type=password', email, password);
 
+  /// Email waiting for its confirmation code after sign-up.
+  String? pendingEmail;
+  String? _pendingPassword;
+
   Future<bool> signUp(String email, String password) => _authenticate('/auth/v1/signup', email, password);
+
+  /// Confirms the address with the 6-digit code from the email, then signs in.
+  Future<bool> verifyCode(String code) async {
+    final email = pendingEmail;
+    if (email == null) return false;
+    error = null;
+    notifyListeners();
+    try {
+      final r = await _call('/auth/v1/verify', 'POST', {'type': 'email', 'email': email, 'token': code.trim()});
+      final s = _parseSession(r, email);
+      if (s == null) {
+        // Confirmed but no session in the reply: sign in with the password we still hold.
+        final pw = _pendingPassword;
+        if (pw == null) throw AccountError(-1, 'Почта подтверждена, теперь войди');
+        return await _authenticate('/auth/v1/token?grant_type=password', email, pw);
+      }
+      _signedIn(s);
+      return true;
+    } catch (e) {
+      final m = '$e';
+      error = m.contains('expired') || m.contains('invalid') || m.contains('403') ? 'Код неверный или устарел' : m;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> resendCode() async {
+    final email = pendingEmail;
+    if (email == null) return;
+    try {
+      await _call('/auth/v1/resend', 'POST', {'type': 'signup', 'email': email});
+      error = 'Письмо отправлено ещё раз';
+    } catch (e) {
+      error = '$e';
+    }
+    notifyListeners();
+  }
+
+  void cancelPending() {
+    pendingEmail = null;
+    _pendingPassword = null;
+    error = null;
+    notifyListeners();
+  }
 
   void signOut() {
     _pending?.cancel();
@@ -290,20 +338,35 @@ class Account extends ChangeNotifier {
       final r = await _call(path, 'POST', {'email': email, 'password': password});
       final s = _parseSession(r, email);
       if (s == null) {
-        error = 'Аккаунт создан. Подтверди почту по ссылке из письма и войди.';
+        pendingEmail = email;
+        _pendingPassword = password;
         notifyListeners();
         return false;
       }
-      _store(s);
-      notifyListeners();
-      await syncNow();
-      startPeriodicSync();
+      _signedIn(s);
       return true;
     } catch (e) {
-      error = '$e';
+      final m = '$e';
+      if (m.contains('Почта не подтверждена')) {
+        pendingEmail = email;
+        _pendingPassword = password;
+        error = null;
+      } else {
+        error = m;
+      }
       notifyListeners();
       return false;
     }
+  }
+
+  void _signedIn(AuthSession s) {
+    pendingEmail = null;
+    _pendingPassword = null;
+    error = null;
+    _store(s);
+    notifyListeners();
+    syncNow();
+    startPeriodicSync();
   }
 
   void _store(AuthSession s) {

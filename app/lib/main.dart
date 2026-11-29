@@ -14,6 +14,7 @@ import 'ui/catalog.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/home.dart';
 import 'ui/library_screen.dart';
+import 'ui/settings_screen.dart';
 import 'ui/web_player.dart';
 import 'ui/widgets.dart';
 
@@ -30,7 +31,7 @@ Future<void> main() async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
-  Diag.log('app', 'launch', {'version': '2.2.0'});
+  Diag.log('app', 'launch', {'version': '2.3.0'});
   runApp(const KinoGoApp());
 }
 
@@ -149,7 +150,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
       t.autoReceived = null;
       messengerKey.currentState?.showSnackBar(SnackBar(
         content: Text('Принимаю ${auto.files.length} файл(ов) с «${auto.sender}»'),
-        action: SnackBarAction(label: 'Загрузки', onPressed: () => setState(() => tab = 4)),
+        action: SnackBarAction(label: 'Загрузки', onPressed: () => setState(() => tab = 3)),
       ));
     }
     final o = t.incoming;
@@ -187,10 +188,11 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     const dest = [
       (CupertinoIcons.house, CupertinoIcons.house_fill, 'Главная'),
       (CupertinoIcons.search, CupertinoIcons.search, 'Поиск'),
-      (CupertinoIcons.square_grid_2x2, CupertinoIcons.square_grid_2x2_fill, 'Каталог'),
       (CupertinoIcons.square_stack, CupertinoIcons.square_stack_fill, 'Моё'),
       (CupertinoIcons.arrow_down_circle, CupertinoIcons.arrow_down_circle_fill, 'Загрузки'),
+      (CupertinoIcons.person_crop_circle, CupertinoIcons.person_crop_circle_fill, 'Профиль'),
     ];
+
     void select(int i) {
       if (i == tab) {
         keys[i].currentState?.popUntil((r) => r.isFirst);
@@ -203,9 +205,9 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     final body = Stack(children: [
       _tab(0, const HomeScreen()),
       _tab(1, const SearchScreen()),
-      _tab(2, const CatalogScreen()),
-      _tab(3, const LibraryScreen()),
-      _tab(4, const DownloadsScreen()),
+      _tab(2, const LibraryScreen()),
+      _tab(3, const DownloadsScreen()),
+      _tab(4, const SettingsScreen()),
       if (Updater.shared.show)
         Positioned(
           left: 12,
@@ -275,12 +277,16 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         if (tab != 0) setState(() => tab = 0);
       },
       child: ListenableBuilder(
-        listenable: DownloadCenter.shared,
+        listenable: Listenable.merge([DownloadCenter.shared, Updater.shared, Account.shared]),
         builder: (context, _) {
           final active = DownloadCenter.shared.activeCount;
           Widget icon(int i, bool sel) {
             final w = Icon(sel ? dest[i].$2 : dest[i].$1);
-            return i == 4 && active > 0 ? Badge(label: Text('$active'), child: w) : w;
+            if (i == 3 && active > 0) return Badge(label: Text('$active'), child: w);
+            if (i == 4 && (Updater.shared.available != null || Account.shared.session == null)) {
+              return Badge(smallSize: 8, child: w);
+            }
+            return w;
           }
 
           return wide

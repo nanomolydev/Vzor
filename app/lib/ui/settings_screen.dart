@@ -77,7 +77,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final st = Settings.shared;
         final up = Updater.shared;
         return Scaffold(
-          appBar: AppBar(title: const Text('Настройки')),
+          appBar: AppBar(title: const Text('Профиль')),
           body: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
             _section('Аккаунт и синхронизация', [
               ListTile(

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,14 +7,12 @@ import '../core/models.dart';
 import '../core/site.dart';
 import 'widgets.dart';
 
-class CatalogScreen extends StatelessWidget {
-  const CatalogScreen({super.key});
+class CatalogList extends StatelessWidget {
+  const CatalogList({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Каталог')),
-      body: ListView(
+    return ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           for (final g in catalogGroups) ...[
@@ -40,7 +39,6 @@ class CatalogScreen extends StatelessWidget {
             ),
           ],
         ],
-      ),
     );
   }
 }
@@ -79,13 +77,22 @@ class _SearchScreenState extends State<SearchScreen> {
           controller: controller,
           autofocus: false,
           textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(hintText: 'Фильм, сериал, аниме…', border: InputBorder.none),
+          decoration: InputDecoration(
+            hintText: 'Фильм, сериал, аниме…',
+            prefixIcon: const Icon(CupertinoIcons.search, size: 20),
+            filled: true,
+            fillColor: AppColors.card,
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+            suffixIcon: query.isEmpty ? null : IconButton(icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 18), onPressed: () { controller.clear(); setState(() => query = ''); }),
+          ),
+          style: const TextStyle(fontSize: 16),
           onChanged: _changed,
           onSubmitted: (v) => setState(() => query = v.trim()),
         ),
       ),
       body: query.isEmpty
-          ? const Center(child: Text('Напиши название', style: TextStyle(color: AppColors.secondary)))
+          ? const CatalogList()
           : PagedGrid(key: ValueKey(query), load: (n) => SiteClient.shared.search(query, n)),
     );
   }

@@ -373,6 +373,8 @@ private final class HTTPPeer: @unchecked Sendable {
                   comps.queryItems?.first(where: { $0.name == "key" })?.value == key else { return send(401, "no") }
             var out = Data()
             if let url = Diag.exportFile(), let d = try? Data(contentsOf: url) { out.append(d) }
+            let ud = UserDefaults.standard
+            out.append(Data("\n=== UI status=\(ud.string(forKey: "library.status") ?? "all") kind=\(ud.string(forKey: "library.kind") ?? "all") sort=\(ud.string(forKey: "library.sort") ?? "-") ===\n".utf8))
             for name in ["library", "tombstones", "progress2", "history2"] {
                 out.append(Data("\n=== FILE \(name).json ===\n".utf8))
                 if let d = try? Data(contentsOf: DiskStore.dir.appendingPathComponent("\(name).json")) { out.append(d) }

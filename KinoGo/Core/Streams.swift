@@ -585,7 +585,10 @@ enum HLS {
         where line.hasPrefix("#EXT-X-STREAM-INF") {
             let l = String(line)
             guard let res = value("RESOLUTION", in: l),
-                  let h = res.split(separator: "x").last.flatMap({ Int($0) }) else { continue }
+                  let w = res.split(separator: "x").first.flatMap({ Int($0) }),
+                  let raw = res.split(separator: "x").last.flatMap({ Int($0) }) else { continue }
+            // Widescreen films are e.g. 1272x530: name them by width the way players do (720p, not 530p).
+            let h = w >= 1800 ? 1080 : w >= 1200 ? 720 : w >= 800 ? 480 : w >= 600 ? 360 : raw
             best[h] = max(best[h] ?? 0, Int(value("BANDWIDTH", in: l) ?? "") ?? 0)
         }
         return best.map { StreamQuality(height: $0.key, bandwidth: $0.value) }.sorted { $0.height > $1.height }

@@ -71,7 +71,7 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add apps-flutter.json
-          git diff --cached --quiet || { git commit -m "apps-flutter.json: $(grep -m1 '"version"' apps-flutter.json | tr -dc '0-9.')" && git pull --rebase -q && git push; }
+          git diff --cached --quiet || { git commit -m "apps-flutter.json: $(grep -m1 '"version"' apps-flutter.json | tr -dc '0-9.')" && git pull --rebase --autostash -q && git push; }
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ github.event.head_commit.message }}

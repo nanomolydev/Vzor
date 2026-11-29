@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.3.0",
+          "version": "2.4.0",
           "date": "2026-11-29",
-          "localizedDescription": "KinoGo 2.3: Profile tab, email confirmation code",
+          "localizedDescription": "Vzor 2.4: new name, icon and README",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 16548848,
+          "size": 16761420,
           "minOSVersion": "15.0"
         }
       ]

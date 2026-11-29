@@ -9,13 +9,15 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/diag.dart';
 import '../core/models.dart';
 import '../core/net.dart';
-import '../core/store.dart';
+import '../core/downloads.dart';
+import '../core/library.dart';
 import '../core/streams.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
 class _Option {
-  _Option({required this.source, required this.label, required this.url, this.dub = 0, this.height});
+  _Option({required this.source, required this.label, required this.url, this.dub = 0, this.height, this.offline = false});
+  final bool offline;
   final EpisodeSource source;
   final String label;
   final String url;
@@ -84,7 +86,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
-    _save();
+    _save(force: true);
     startTimer?.cancel();
     saveTimer?.cancel();
     for (final s in subs) {
@@ -98,14 +100,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.dispose();
   }
 
-  void _save() {
+  void _save({bool force = false}) {
     final pos = player.state.position.inMilliseconds / 1000;
     final dur = player.state.duration.inMilliseconds / 1000;
-    if (started && pos > 5) WatchStore.shared.save(widget.media, episode, pos, dur);
+    if (!started || pos <= 5) return;
+    WatchHistory.shared.record(widget.media, episode, pos, dur, force: force);
+    if (dur > 0 && pos / dur > 0.92 && episode.isMovie && Library.shared.status(widget.media.url) != WatchStatus.completed) {
+      Library.shared.set(widget.media, WatchStatus.completed);
+    }
   }
 
   List<_Option> _optionsFor(Episode e) {
     final out = <_Option>[];
+    final local = DownloadCenter.shared.localFile(widget.media.url, e.id);
+    if (local != null) {
+      out.add(_Option(
+          source: EpisodeSource(provider: Provider.collaps, embed: ''), label: 'Скачанное видео', url: local.path, offline: true));
+    }
     for (final s in e.sources) {
       switch (s.provider) {
         case Provider.collaps:
@@ -121,7 +132,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     if (preferred != null) {
-      out.sort((a, b) => (a.provider == preferred ? 0 : 1).compareTo(b.provider == preferred ? 0 : 1));
+      out.sort((a, b) => a.offline != b.offline
+          ? (a.offline ? -1 : 1)
+          : (a.provider == preferred ? 0 : 1).compareTo(b.provider == preferred ? 0 : 1));
     }
     return out;
   }
@@ -129,7 +142,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _openEpisode({Duration? at}) {
     options = _optionsFor(episode);
     optionIndex = 0;
-    final resume = WatchStore.shared.position(widget.media.url, episode);
+    final resume = WatchHistory.shared.resume(widget.media.url, episode.id);
+    if (!widget.media.url.startsWith('file:')) Library.shared.startedWatching(widget.media);
     _openOption(at: at ?? (resume == null ? null : Duration(milliseconds: (resume * 1000).round())));
   }
 
@@ -150,7 +164,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label});
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
-    await player.open(Media(o.url, httpHeaders: Net.headers(o.provider), start: at));
+    await player.open(o.offline ? Media(o.url, start: at) : Media(o.url, httpHeaders: Net.headers(o.provider), start: at));
   }
 
   void _fallback(String why) {
@@ -170,7 +184,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _ended() {
-    _save();
+    _save(force: true);
     if (index + 1 < widget.episodes.length) {
       _go(index + 1);
     } else {
@@ -179,7 +193,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _go(int i) {
-    _save();
+    _save(force: true);
     setState(() => index = i);
     _openEpisode();
   }
@@ -251,7 +265,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(widget.media.title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.provider.title].join(' · '),
+          Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.offline ? 'офлайн' : o.provider.title].join(' · '),
               style: const TextStyle(color: Colors.white70, fontSize: 12)),
         ]),
       ),
@@ -269,8 +283,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (options.length > 1) {
       widgets.add(_menuButton<_Option>(Icons.dns, 'Плеер', [for (final x in options) (x, x.label, x == o)], _choose));
     }
-    if (o?.provider == Provider.kinoton) {
-      final dubs = o!.source.dubs;
+    if (o?.provider == Provider.kinoton && !o!.offline) {
+      final dubs = o.source.dubs;
       if (dubs.length > 1) {
         widgets.add(_menuButton<int>(Icons.record_voice_over, 'Озвучка',
             [for (var i = 0; i < dubs.length; i++) (i, dubs[i].name, i == o.dub)], (i) => _kinoton(dub: i)));

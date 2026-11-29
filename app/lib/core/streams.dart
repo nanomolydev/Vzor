@@ -89,7 +89,7 @@ class CollapsClient {
                   embed: embed,
                   hls: _withToken(hls, token),
                   dash: (e['dash'] as String?).let((d) => _withToken(d, token)),
-                  download: e['download'] as String?,
+                  download: (e['download'] as String?).let((d) => downloadWithToken(d, token)),
                   audioNames: audio,
                 )
               ],
@@ -119,6 +119,7 @@ class CollapsClient {
           embed: embed,
           hls: _withToken(Text2.unescapeJSON(hls), token),
           dash: dash == null ? null : _withToken(Text2.unescapeJSON(dash), token),
+          download: Text2.first(r'download:\s*"([^"]+)"', page).let((d) => downloadWithToken(Text2.unescapeJSON(d), token)),
           audioNames: audio,
         )
       ])
@@ -126,6 +127,21 @@ class CollapsClient {
   }
 
   static String _withToken(String url, String? token) => token == null ? url : '$url&$token';
+
+  /// The download link carries its real URL in `m`; the token goes inside it, percent-encoded.
+  static String downloadWithToken(String url, String? token) {
+    if (token == null) return url;
+    final q = url.indexOf('?');
+    if (q < 0) return url;
+    final parts = url.substring(q + 1).split('&');
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].startsWith('m=')) {
+        parts[i] = '${parts[i]}%26$token';
+        return '${url.substring(0, q)}?${parts.join('&')}';
+      }
+    }
+    return url;
+  }
 
   static String? _token(String page) {
     final name = Text2.first(r"o\[k\]\+='&'\+(\w+)", page);

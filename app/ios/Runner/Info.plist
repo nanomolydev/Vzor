@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Чтобы передавать скачанные видео между твоими устройствами по Wi-Fi.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Чтобы добавить видео из галереи в загрузки KinoGo.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

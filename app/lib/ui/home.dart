@@ -1,9 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../core/library.dart';
 import '../core/models.dart';
 import '../core/site.dart';
-import '../core/store.dart';
+import 'library_screen.dart';
 import 'widgets.dart';
+
+class _Row {
+  _Row(this.title, this.path);
+  final String title, path;
+  List<MediaItem> items = [];
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -13,66 +22,289 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<PageData> future = SiteClient.shared.home();
+  List<MediaItem> carousel = [];
+  List<MediaItem> latest = [];
+  final rows = [
+    _Row('Популярные фильмы', '/collections/35-populjarnye-filmy/'),
+    _Row('Популярные сериалы', '/collections/2-populjarnye-serialy/'),
+    _Row('Новые сериалы', '/serialy/'),
+    _Row('Мультфильмы', '/multfilmy/'),
+    _Row('Аниме', '/anime/'),
+  ];
+  bool loading = false;
+  Object? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+    _load();
+  }
+
+  void _restore() {
+    final j = DiskStore.load('home_flutter');
+    if (j is! Map) return;
+    List<MediaItem> list(Object? v) =>
+        v is List ? v.whereType<Map>().map((m) => MediaItem.fromJson(m.cast<String, dynamic>())).toList() : [];
+    carousel = list(j['carousel']);
+    latest = list(j['latest']);
+    for (final r in rows) {
+      r.items = list((j['rows'] as Map?)?[r.path]);
+    }
+  }
+
+  Future<void> _load({bool force = false}) async {
+    if (loading) return;
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    final maxAge = force ? Duration.zero : const Duration(minutes: 15);
+    await Future.wait([
+      () async {
+        try {
+          final p = await SiteClient.shared.page('${SiteClient.base}/', maxAge: maxAge);
+          if (!mounted) return;
+          setState(() {
+            carousel = p.carousel;
+            latest = p.cards;
+          });
+        } catch (e) {
+          if (latest.isEmpty && mounted) setState(() => error = e);
+        }
+      }(),
+      for (final r in rows)
+        () async {
+          try {
+            final p = await SiteClient.shared.page('${SiteClient.base}${r.path}', maxAge: maxAge);
+            if (mounted) setState(() => r.items = p.cards);
+          } catch (_) {}
+        }(),
+    ]);
+    if (!mounted) return;
+    setState(() => loading = false);
+    DiskStore.save('home_flutter', {
+      'carousel': carousel.map((e) => e.toJson()).toList(),
+      'latest': latest.map((e) => e.toJson()).toList(),
+      'rows': {for (final r in rows) r.path: r.items.map((e) => e.toJson()).toList()},
+    });
+  }
+
+  void _openCategory(String title, String path) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(appBar: AppBar(title: Text(title)), body: PagedGrid(load: (n) => SiteClient.shared.category(path, n))),
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('KinoGo')),
-      body: FutureBuilder<PageData>(
-        future: future,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return ErrorView(snap.error!, onRetry: () => setState(() => future = SiteClient.shared.home()));
-          }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final p = snap.data!;
-          return PagedGrid(
-            load: (n) => n == 1 ? Future.value(p) : SiteClient.shared.category('/', n),
-            header: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              ListenableBuilder(
-                listenable: WatchStore.shared,
-                builder: (context, _) {
-                  final recent = WatchStore.shared.recent;
-                  if (recent.isEmpty) return const SizedBox.shrink();
-                  return _Row(title: 'Продолжить', items: [for (final r in recent) (r.$1, r.$2)]);
-                },
-              ),
-              if (p.carousel.isNotEmpty) _Row(title: 'Сейчас смотрят', items: [for (final c in p.carousel) (c, null)]),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text('Новинки', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              ),
-            ]),
-          );
-        },
+      body: RefreshIndicator(
+        onRefresh: () => _load(force: true),
+        child: ListView(padding: const EdgeInsets.only(bottom: 30), children: [
+          if (carousel.isNotEmpty)
+            HeroPager(items: carousel)
+          else if (loading)
+            Shimmer(width: double.infinity, height: MediaQuery.paddingOf(context).top + 440, radius: 0)
+          else
+            SizedBox(height: MediaQuery.paddingOf(context).top + 12),
+          if (error != null && latest.isEmpty)
+            SizedBox(height: 260, child: ErrorView(error!, onRetry: () => _load(force: true))),
+          ListenableBuilder(
+            listenable: WatchHistory.shared,
+            builder: (context, _) {
+              final h = WatchHistory.shared.entries;
+              if (h.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SectionHeader('Продолжить просмотр',
+                      onAll: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryScreen()))),
+                  SizedBox(
+                    height: 150,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: h.length.clamp(0, 15),
+                      separatorBuilder: (_, _) => const SizedBox(width: 12),
+                      itemBuilder: (c, i) => ContinueCard(entry: h[i]),
+                    ),
+                  ),
+                ]),
+              );
+            },
+          ),
+          const SizedBox(height: 24),
+          const SectionHeader('Новинки на сайте'),
+          PosterRow(items: latest, loading: loading),
+          for (final r in rows) ...[
+            const SizedBox(height: 24),
+            SectionHeader(r.title, onAll: () => _openCategory(r.title, r.path)),
+            PosterRow(items: r.items, loading: loading),
+          ],
+        ]),
       ),
     );
   }
 }
 
-class _Row extends StatelessWidget {
-  const _Row({required this.title, required this.items});
-  final String title;
-  final List<(MediaItem, String?)> items;
+class HeroPager extends StatefulWidget {
+  const HeroPager({super.key, required this.items});
+  final List<MediaItem> items;
+
+  @override
+  State<HeroPager> createState() => _HeroPagerState();
+}
+
+class _HeroPagerState extends State<HeroPager> {
+  final controller = PageController();
+  int index = 0;
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!controller.hasClients || widget.items.isEmpty) return;
+      controller.animateToPage((index + 1) % widget.items.length,
+          duration: const Duration(milliseconds: 500), curve: Curves.easeInOut);
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-      ),
-      SizedBox(
-        height: 230,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          itemCount: items.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 12),
-          itemBuilder: (c, i) => SizedBox(width: 110, child: PosterCard(items[i].$1, subtitle: items[i].$2)),
+    final top = MediaQuery.paddingOf(context).top;
+    final wide = MediaQuery.sizeOf(context).width > 700;
+    return SizedBox(
+      height: top + (wide ? 420 : 480),
+      child: Stack(children: [
+        PageView.builder(
+          controller: controller,
+          itemCount: widget.items.length,
+          onPageChanged: (i) => setState(() => index = i),
+          itemBuilder: (c, i) {
+            final item = widget.items[i];
+            return GestureDetector(
+              onTap: () => openMedia(context, item),
+              child: Stack(fit: StackFit.expand, children: [
+                NetImage(item.poster, fallback: item.thumb, fit: BoxFit.cover),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x59000000), Colors.transparent, Color(0xD90D0D0F), AppColors.bg],
+                      stops: [0, 0.35, 0.8, 1],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: 36,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, height: 1.1)),
+                    if (item.year.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(item.year, style: const TextStyle(color: AppColors.secondary, fontSize: 15)),
+                    ],
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: () => openMedia(context, item),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: const Text('Смотреть', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                    ),
+                  ]),
+                ),
+              ]),
+            );
+          },
         ),
+        Positioned(
+          bottom: 12,
+          left: 0,
+          right: 0,
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (var i = 0; i < widget.items.length && i < 12; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: i == index ? 16 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: i == index ? Colors.white : Colors.white38,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class ContinueCard extends StatelessWidget {
+  const ContinueCard({super.key, required this.entry});
+  final WatchEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = (entry.duration - entry.position).clamp(0, double.infinity).toDouble();
+    return GestureDetector(
+      onTap: () => openMedia(context, entry.media),
+      child: SizedBox(
+        width: 220,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 110,
+              width: 220,
+              child: Stack(fit: StackFit.expand, children: [
+                NetImage(entry.episode.poster ?? entry.media.poster, fallback: entry.media.thumb),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                        begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xCC000000)]),
+                  ),
+                ),
+                const Center(child: Icon(Icons.play_circle_fill_rounded, size: 40, color: Colors.white70)),
+                Positioned(
+                  left: 8,
+                  bottom: 10,
+                  right: 8,
+                  child: Text(entry.episode.isMovie ? 'осталось ${formatMinutes(left)}' : '${entry.episode.shortLabel} · ${formatMinutes(left)}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(value: entry.progress, minHeight: 3, color: AppColors.accent, backgroundColor: Colors.white24),
+                ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(entry.media.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+        ]),
       ),
-    ]);
+    );
   }
 }

@@ -1,0 +1,445 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/account.dart';
+import '../core/library.dart';
+import 'diagnostics.dart';
+import 'widgets.dart';
+
+enum LibrarySort {
+  updated('По изменению'),
+  added('По добавлению'),
+  alpha('По названию'),
+  year('По году'),
+  rating('По рейтингу');
+
+  const LibrarySort(this.title);
+  final String title;
+}
+
+class LibraryScreen extends StatefulWidget {
+  const LibraryScreen({super.key});
+
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  WatchStatus? status;
+  MediaKind? kind;
+  LibrarySort sort = LibrarySort.updated;
+  String query = '';
+  bool searching = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (!mounted) return;
+      setState(() {
+        status = WatchStatus.parse(p.getString('library.status'));
+        kind = MediaKind.values.where((k) => k.name == p.getString('library.kind')).firstOrNull;
+        sort = LibrarySort.values.where((s) => s.name == p.getString('library.sort')).firstOrNull ?? LibrarySort.updated;
+      });
+    });
+  }
+
+  void _persist() => SharedPreferences.getInstance().then((p) {
+        p.setString('library.status', status?.name ?? 'all');
+        p.setString('library.kind', kind?.name ?? 'all');
+        p.setString('library.sort', sort.name);
+      });
+
+  bool _matches(LibraryEntry e, {WatchStatus? s, MediaKind? k, bool ignoreStatus = false, bool ignoreKind = false}) {
+    final st = ignoreStatus ? s : status;
+    final kd = ignoreKind ? k : kind;
+    if (st != null && e.status != st) return false;
+    if (kd != null && e.kind != kd) return false;
+    return query.isEmpty || e.media.title.toLowerCase().contains(query.toLowerCase());
+  }
+
+  int _year(LibraryEntry e) => int.tryParse(e.media.year.length >= 4 ? e.media.year.substring(0, 4) : '') ?? 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([Library.shared, WatchHistory.shared, Account.shared]),
+      builder: (context, _) {
+        final all = Library.shared.entries.values.toList();
+        final list = all.where(_matches).toList()
+          ..sort((a, b) => switch (sort) {
+                LibrarySort.updated => b.updated.compareTo(a.updated),
+                LibrarySort.added => b.added.compareTo(a.added),
+                LibrarySort.alpha => a.media.title.toLowerCase().compareTo(b.media.title.toLowerCase()),
+                LibrarySort.year => _year(b).compareTo(_year(a)),
+                LibrarySort.rating => (double.tryParse(b.media.kp) ?? 0).compareTo(double.tryParse(a.media.kp) ?? 0),
+              });
+        final signedIn = Account.shared.session != null;
+        return Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: 'Аккаунт',
+              icon: Icon(signedIn ? Icons.account_circle : Icons.person_add_alt_1),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AccountScreen())),
+            ),
+            title: searching
+                ? TextField(
+                    autofocus: true,
+                    decoration: const InputDecoration(hintText: 'Найти в моём списке', border: InputBorder.none),
+                    onChanged: (v) => setState(() => query = v.trim()),
+                  )
+                : const Text('Моё'),
+            actions: [
+              IconButton(
+                icon: Icon(searching ? Icons.close : Icons.search),
+                onPressed: () => setState(() {
+                  searching = !searching;
+                  if (!searching) query = '';
+                }),
+              ),
+              IconButton(
+                tooltip: 'История',
+                icon: const Icon(Icons.history),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryScreen())),
+              ),
+              PopupMenuButton<LibrarySort>(
+                tooltip: 'Сортировка',
+                icon: const Icon(Icons.swap_vert),
+                initialValue: sort,
+                itemBuilder: (_) => [for (final s in LibrarySort.values) PopupMenuItem(value: s, child: Text(s.title))],
+                onSelected: (s) {
+                  setState(() => sort = s);
+                  _persist();
+                },
+              ),
+            ],
+          ),
+          body: CustomScrollView(slivers: [
+            SliverToBoxAdapter(child: _stats(all)),
+            SliverToBoxAdapter(
+              child: _chips<WatchStatus?>(
+                [(null, 'Все'), for (final s in WatchStatus.values) (s, s.title)],
+                status,
+                (v) => all.where((e) => _matches(e, s: v, ignoreStatus: true)).length,
+                (v) {
+                  setState(() => status = v);
+                  _persist();
+                },
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: _chips<MediaKind?>(
+                [(null, 'Все типы'), for (final k in MediaKind.values) (k, k.title)],
+                kind,
+                (v) => all.where((e) => _matches(e, k: v, ignoreKind: true)).length,
+                (v) {
+                  setState(() => kind = v);
+                  _persist();
+                },
+              ),
+            ),
+            if (list.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: all.isEmpty
+                    ? const EmptyView(
+                        icon: Icons.video_library_outlined,
+                        title: 'Здесь будет всё, что ты смотришь',
+                        text: 'Начни смотреть или нажми «Добавить в мой список» на странице фильма')
+                    : const EmptyView(icon: Icons.filter_alt_off_outlined, title: 'Ничего не подходит под фильтры'),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.all(16),
+                sliver: SliverGrid(
+                  gridDelegate: posterGrid(),
+                  delegate: SliverChildBuilderDelegate((c, i) {
+                    final e = list[i];
+                    final total = e.totalEpisodes ?? 0;
+                    final watched = WatchHistory.shared.watchedCount(e.media.url);
+                    return GestureDetector(
+                      onLongPress: () => _statusSheet(context, e),
+                      child: PosterCard(
+                        e.media,
+                        subtitle: e.media.isSeries && total > 0 ? '$watched из $total серий' : e.status.title,
+                        progress: e.media.isSeries && total > 0 ? (watched / total).clamp(0, 1).toDouble() : null,
+                        badge: Icon(e.status.icon, color: e.status.color, size: 20, shadows: const [Shadow(blurRadius: 4)]),
+                      ),
+                    );
+                  }, childCount: list.length),
+                ),
+              ),
+          ]),
+        );
+      },
+    );
+  }
+
+  void _statusSheet(BuildContext context, LibraryEntry e) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.card,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(title: Text(e.media.title, style: const TextStyle(fontWeight: FontWeight.bold))),
+          for (final s in WatchStatus.values)
+            ListTile(
+              leading: Icon(s.icon, color: s.color),
+              title: Text(s.title),
+              trailing: s == e.status ? const Icon(Icons.check) : null,
+              onTap: () {
+                Library.shared.set(e.media, s);
+                Navigator.pop(c);
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            title: const Text('Убрать из списка', style: TextStyle(color: Colors.redAccent)),
+            onTap: () {
+              Library.shared.set(e.media, null);
+              Navigator.pop(c);
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _stats(List<LibraryEntry> all) {
+    final movies = all.where((e) => e.status == WatchStatus.completed && e.kind != MediaKind.series && !e.media.isSeries).length;
+    final shows = all.where((e) => e.status == WatchStatus.completed && (e.kind == MediaKind.series || e.media.isSeries)).length;
+    final episodes = all.where((e) => e.media.isSeries).fold(0, (a, e) => a + WatchHistory.shared.watchedCount(e.media.url));
+    final hours = (WatchHistory.shared.watchedSeconds() / 3600).floor();
+    Widget box(String v, String l) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),
+            child: Column(children: [
+              Text(v, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 2),
+              Text(l, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: AppColors.secondary)),
+            ]),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Row(children: [
+        box('$movies', 'фильмов\nпросмотрено'),
+        const SizedBox(width: 10),
+        box('$shows', 'сериалов\nпросмотрено'),
+        const SizedBox(width: 10),
+        box('$episodes', 'серий\nпросмотрено'),
+        const SizedBox(width: 10),
+        box('$hours', 'часов\nпросмотра'),
+      ]),
+    );
+  }
+
+  Widget _chips<T>(List<(T, String)> options, T selected, int Function(T) count, void Function(T) onSelect) {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        children: [
+          for (final o in options)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text('${o.$2} ${count(o.$1)}'),
+                selected: o.$1 == selected,
+                showCheckmark: false,
+                selectedColor: AppColors.accent,
+                backgroundColor: AppColors.card,
+                side: BorderSide.none,
+                labelStyle: TextStyle(color: o.$1 == selected ? Colors.white : Colors.white70, fontSize: 13),
+                onSelected: (_) => onSelect(o.$1),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class HistoryScreen extends StatelessWidget {
+  const HistoryScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: WatchHistory.shared,
+      builder: (context, _) {
+        final h = WatchHistory.shared.entries;
+        return Scaffold(
+          appBar: AppBar(title: const Text('История'), actions: [
+            if (h.isNotEmpty)
+              TextButton(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Очистить историю?'),
+                      content: const Text('Пропадут все отметки о просмотре и места, где ты остановился, на всех устройствах.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Отмена')),
+                        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Очистить')),
+                      ],
+                    ),
+                  );
+                  if (ok == true) WatchHistory.shared.clear();
+                },
+                child: const Text('Очистить'),
+              ),
+          ]),
+          body: h.isEmpty
+              ? const EmptyView(icon: Icons.history, title: 'История пуста')
+              : ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: h.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (c, i) {
+                    final e = h[i];
+                    return Dismissible(
+                      key: ValueKey(e.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 20),
+                          color: Colors.red,
+                          child: const Icon(Icons.delete)),
+                      onDismissed: (_) => WatchHistory.shared.remove(e),
+                      child: InkWell(
+                        onTap: () => openMedia(context, e.media),
+                        child: Row(children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(width: 60, height: 90, child: NetImage(e.media.poster, fallback: e.media.thumb)),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(e.media.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 4),
+                              Text(e.episode.isMovie ? 'Фильм' : e.episode.longLabel,
+                                  style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+                              const SizedBox(height: 8),
+                              LinearProgressIndicator(
+                                  value: e.progress, color: AppColors.accent, backgroundColor: AppColors.card, minHeight: 3),
+                            ]),
+                          ),
+                        ]),
+                      ),
+                    );
+                  },
+                ),
+        );
+      },
+    );
+  }
+}
+
+class AccountScreen extends StatefulWidget {
+  const AccountScreen({super.key});
+
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  final email = TextEditingController();
+  final password = TextEditingController();
+  bool busy = false;
+
+  Future<void> _go(bool signUp) async {
+    setState(() => busy = true);
+    final a = Account.shared;
+    signUp ? await a.signUp(email.text.trim(), password.text) : await a.signIn(email.text.trim(), password.text);
+    if (mounted) setState(() => busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Account.shared,
+      builder: (context, _) {
+        final a = Account.shared;
+        final s = a.session;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Аккаунт'), actions: [
+            IconButton(
+              tooltip: 'Диагностика',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiagnosticsScreen())),
+            ),
+          ]),
+          body: ListView(padding: const EdgeInsets.all(20), children: [
+            if (s != null) ...[
+              const Icon(Icons.account_circle, size: 72, color: AppColors.accent),
+              const SizedBox(height: 10),
+              Text(s.email, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 18),
+              if (a.cloudSummary != null)
+                Text(a.cloudSummary!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.greenAccent)),
+              if (a.lastSync != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Синхронизировано: ${TimeOfDay.fromDateTime(a.lastSync!).format(context)}',
+                      textAlign: TextAlign.center, style: const TextStyle(color: AppColors.secondary)),
+                ),
+              if (a.error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(a.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent)),
+                ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: a.syncing ? null : a.syncNow,
+                icon: a.syncing
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.sync),
+                label: const Text('Синхронизировать сейчас'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(onPressed: a.signOut, child: const Text('Выйти')),
+              const SizedBox(height: 16),
+              const Text(
+                '«Моё», история и отметки серий синхронизируются между всеми устройствами с этим аккаунтом, '
+                'в том числе со старой KinoGo.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.secondary, fontSize: 13),
+              ),
+            ] else ...[
+              const Text('Войди, чтобы «Моё» и история были одинаковыми на всех устройствах.',
+                  textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary)),
+              const SizedBox(height: 20),
+              TextField(
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Почта', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: password,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Пароль', border: OutlineInputBorder()),
+                onSubmitted: (_) => _go(false),
+              ),
+              if (a.error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(a.error!, style: const TextStyle(color: Colors.redAccent)),
+                ),
+              const SizedBox(height: 18),
+              FilledButton(onPressed: busy ? null : () => _go(false), child: const Text('Войти')),
+              const SizedBox(height: 8),
+              TextButton(onPressed: busy ? null : () => _go(true), child: const Text('Создать аккаунт')),
+            ],
+          ]),
+        );
+      },
+    );
+  }
+}
+

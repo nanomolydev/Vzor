@@ -1,0 +1,548 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'diag.dart';
+import 'library.dart';
+
+class Supabase {
+  static const url = 'https://fpzaiysqbblkdtryqzle.supabase.co';
+  static const anonKey = 'sb_publishable_KTPlIsSo97VV11Dw10UggQ_YqwNTHm8';
+}
+
+class AuthSession {
+  AuthSession({required this.accessToken, required this.refreshToken, required this.expiresAt, required this.userID, required this.email});
+  final String accessToken, refreshToken, userID, email;
+  final DateTime expiresAt;
+
+  Map<String, dynamic> toJson() => {
+        'accessToken': accessToken,
+        'refreshToken': refreshToken,
+        'expiresAt': expiresAt.toIso8601String(),
+        'userID': userID,
+        'email': email,
+      };
+
+  static AuthSession? fromJson(Object? j) {
+    if (j is! Map) return null;
+    try {
+      return AuthSession(
+        accessToken: j['accessToken'],
+        refreshToken: j['refreshToken'],
+        expiresAt: DateTime.parse(j['expiresAt']),
+        userID: j['userID'],
+        email: j['email'] ?? '',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class AccountError implements Exception {
+  AccountError(this.code, this.message);
+  final int code;
+  final String message;
+
+  @override
+  String toString() {
+    final m = message.toLowerCase();
+    if (code == -1) return message;
+    if (m.contains('invalid login') || m.contains('invalid_credentials')) return 'Неверная почта или пароль';
+    if (m.contains('already registered') || m.contains('user_already_exists')) return 'Такой аккаунт уже есть, просто войди';
+    if (m.contains('email not confirmed') || m.contains('email_not_confirmed')) {
+      return 'Почта не подтверждена. Открой письмо от Supabase и нажми ссылку.';
+    }
+    if (m.contains('password')) return 'Пароль слишком простой: нужно минимум 6 символов';
+    if (m.contains('rate limit') || code == 429) return 'Слишком много попыток, подожди минуту';
+    return message.isEmpty ? 'Ошибка сервера ($code)' : 'Ошибка сервера ($code): ${message.length > 120 ? message.substring(0, 120) : message}';
+  }
+}
+
+/// What lives in the cloud: the same JSON shape the iOS app writes, so both apps share one account.
+class SyncPayload {
+  SyncPayload({required this.history, required this.progress, required this.library, required this.tombstones});
+  List<WatchEntry> history;
+  Map<String, EpisodeProgress> progress;
+  Map<String, LibraryEntry> library;
+  Map<String, double> tombstones;
+
+  static SyncPayload local() => SyncPayload(
+        history: List.of(WatchHistory.shared.entries),
+        progress: Map.of(WatchHistory.shared.progress),
+        library: Map.of(Library.shared.entries),
+        tombstones: Map.of(Tombstones.all),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'history': history.map((e) => e.toJson()).toList(),
+        'progress': progress.map((k, v) => MapEntry(k, v.toJson())),
+        'library': library.map((k, v) => MapEntry(k, v.toJson())),
+        'tombstones': tombstones,
+      };
+
+  static SyncPayload fromJson(Map j) => SyncPayload(
+        history: (j['history'] as List? ?? const []).map(WatchEntry.fromJson).whereType<WatchEntry>().toList(),
+        progress: {
+          for (final e in (j['progress'] as Map? ?? const {}).entries)
+            if (EpisodeProgress.fromJson(e.value) case final v?) '${e.key}': v
+        },
+        library: {
+          for (final e in (j['library'] as Map? ?? const {}).entries)
+            if (LibraryEntry.fromJson(e.value) case final v?) '${e.key}': v
+        },
+        tombstones: {for (final e in (j['tombstones'] as Map? ?? const {}).entries) '${e.key}': (e.value as num).toDouble()},
+      );
+
+  /// [a] is this device, [b] the cloud. On a tie the cloud wins, so devices settle instead of overwriting each other.
+  static SyncPayload merge(SyncPayload a, SyncPayload b) {
+    final tomb = Map<String, double>.of(a.tombstones);
+    b.tombstones.forEach((k, v) => tomb[k] = max(tomb[k] ?? v, v));
+
+    final hist = <String, WatchEntry>{};
+    for (final e in a.history) {
+      if (ms(hist[e.id]?.updated) < ms(e.updated)) hist[e.id] = e;
+    }
+    for (final e in b.history) {
+      if (ms(hist[e.id]?.updated) <= ms(e.updated)) hist[e.id] = e;
+    }
+    final history = hist.values.where((e) => tomb['h:${e.id}'] == null || ms(tomb['h:${e.id}']) < ms(e.updated)).toList()
+      ..sort((x, y) => ms(x.updated) != ms(y.updated) ? y.updated.compareTo(x.updated) : x.id.compareTo(y.id));
+
+    final progress = Map<String, EpisodeProgress>.of(a.progress);
+    b.progress.forEach((k, v) {
+      if (ms(progress[k]?.updated) <= ms(v.updated)) progress[k] = v;
+    });
+    progress.removeWhere((k, v) => tomb['p:$k'] != null && ms(tomb['p:$k']) >= ms(v.updated));
+
+    final library = Map<String, LibraryEntry>.of(a.library);
+    b.library.forEach((k, v) {
+      if (ms(library[k]?.updated) <= ms(v.updated)) library[k] = v;
+    });
+    library.removeWhere((k, v) => tomb['l:$k'] != null && ms(tomb['l:$k']) >= ms(v.updated));
+
+    final cutoff = nowRef() - 60 * 24 * 3600;
+    tomb.removeWhere((k, v) => v <= cutoff);
+    return SyncPayload(history: history.take(300).toList(), progress: progress, library: library, tombstones: tomb);
+  }
+
+  /// Order- and digit-insensitive form, to tell whether anything actually changed.
+  String fingerprint() {
+    Object? canon(Object? v) {
+      if (v is Map) {
+        final keys = v.keys.map((k) => '$k').toList()..sort();
+        return {for (final k in keys) k: canon(v[k])};
+      }
+      if (v is List) return v.map(canon).toList();
+      if (v is double) return (v * 1000).round();
+      if (v is int) return v * 1000;
+      return v;
+    }
+
+    return jsonEncode(canon(toJson()));
+  }
+}
+
+class Account extends ChangeNotifier {
+  Account._();
+  static final shared = Account._();
+
+  AuthSession? session;
+  bool syncing = false;
+  DateTime? lastSync;
+  String? error;
+  String? cloudSummary;
+
+  final _http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  Timer? _pending;
+  Timer? _ticker;
+  Future<void>? _running;
+  bool _rerun = false;
+
+  File get _sessionFile => File('${DiskStore.dir.path}/.session.json');
+
+  Future<void> load() async {
+    try {
+      if (_sessionFile.existsSync()) session = AuthSession.fromJson(jsonDecode(_sessionFile.readAsStringSync()));
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    final t = prefs.getString('account.lastSync');
+    if (t != null) lastSync = DateTime.tryParse(t);
+    Library.shared.onChange = scheduleSync;
+    WatchHistory.shared.onChange = scheduleSync;
+  }
+
+  void startPeriodicSync() {
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) => syncNow());
+  }
+
+  void stopPeriodicSync() {
+    _ticker?.cancel();
+    _ticker = null;
+    Realtime.shared.disconnect();
+  }
+
+  Future<bool> signIn(String email, String password) =>
+      _authenticate('/auth/v1/token?grant_type=password', email, password);
+
+  Future<bool> signUp(String email, String password) => _authenticate('/auth/v1/signup', email, password);
+
+  void signOut() {
+    _pending?.cancel();
+    Realtime.shared.disconnect();
+    session = null;
+    try {
+      _sessionFile.deleteSync();
+    } catch (_) {}
+    lastSync = null;
+    cloudSummary = null;
+    notifyListeners();
+  }
+
+  void scheduleSync() {
+    if (session == null) return;
+    _pending?.cancel();
+    _pending = Timer(const Duration(milliseconds: 2500), syncNow);
+  }
+
+  /// Runs a sync; a call during a running one makes it repeat once more afterwards.
+  Future<void> syncNow() async {
+    if (session == null) return;
+    if (_running != null) {
+      _rerun = true;
+      return _running;
+    }
+    final c = Completer<void>();
+    _running = c.future;
+    syncing = true;
+    notifyListeners();
+    try {
+      do {
+        _rerun = false;
+        await _syncOnce();
+      } while (_rerun && session != null);
+    } finally {
+      syncing = false;
+      _running = null;
+      c.complete();
+      notifyListeners();
+    }
+  }
+
+  Future<void> _syncOnce() async {
+    final s = session;
+    if (s == null) return;
+    try {
+      final token = await _validToken();
+      for (var attempt = 1;; attempt++) {
+        final remote = await _fetchRemote(token, s.userID);
+        final local = SyncPayload.local();
+        final merged = remote.payload == null ? local : SyncPayload.merge(local, remote.payload!);
+        final changed = remote.payload == null || remote.payload!.fingerprint() != merged.fingerprint();
+        if (changed) {
+          final ok = await _upload(merged, token, s.userID, remote.stamp, remote.exists);
+          if (!ok) {
+            Diag.log('account', 'upload-conflict', {'attempt': attempt});
+            if (attempt < 4) continue;
+            throw AccountError(-1, 'Облако меняется другим устройством, попробую позже');
+          }
+        }
+        // Edits made while we waited on the network must survive.
+        final now = SyncPayload.local();
+        final edited = now.fingerprint() != local.fingerprint();
+        final result = edited ? SyncPayload.merge(now, merged) : merged;
+        if (edited) _rerun = true;
+        WatchHistory.shared.replace(result.history, result.progress);
+        Library.shared.replace(result.library);
+        Tombstones.replace(result.tombstones);
+        if (changed) Realtime.shared.notifyChanged();
+        Realtime.shared.connect(s.userID, token);
+        lastSync = DateTime.now();
+        (await SharedPreferences.getInstance()).setString('account.lastSync', lastSync!.toIso8601String());
+        error = null;
+        final watched = result.progress.values.where((p) => p.watched).length;
+        cloudSummary = 'В облаке: ${result.library.length} в «Моё», ${result.history.length} в истории, $watched просмотренных серий';
+        Diag.log('account', 'synced', {
+          'library': result.library.length,
+          'history': result.history.length,
+          'uploaded': changed,
+          'remoteLibrary': remote.payload?.library.length ?? -1,
+          'localLibrary': local.library.length,
+          'user': s.userID.substring(0, 8),
+        });
+        return;
+      }
+    } catch (e) {
+      error = '$e';
+      Diag.log('account', 'sync-failed', {'error': '$e'});
+    }
+  }
+
+  Future<bool> _authenticate(String path, String email, String password) async {
+    error = null;
+    notifyListeners();
+    try {
+      final r = await _call(path, 'POST', {'email': email, 'password': password});
+      final s = _parseSession(r, email);
+      if (s == null) {
+        error = 'Аккаунт создан. Подтверди почту по ссылке из письма и войди.';
+        notifyListeners();
+        return false;
+      }
+      _store(s);
+      notifyListeners();
+      await syncNow();
+      startPeriodicSync();
+      return true;
+    } catch (e) {
+      error = '$e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _store(AuthSession s) {
+    session = s;
+    try {
+      _sessionFile.writeAsStringSync(jsonEncode(s.toJson()));
+    } catch (_) {}
+  }
+
+  AuthSession? _parseSession(Map<String, dynamic> j, String email) {
+    final access = j['access_token'], refresh = j['refresh_token'], user = j['user'];
+    if (access is! String || refresh is! String || user is! Map || user['id'] is! String) return null;
+    final expires = (j['expires_in'] as num?)?.toDouble() ?? 3600;
+    return AuthSession(
+      accessToken: access,
+      refreshToken: refresh,
+      expiresAt: DateTime.now().add(Duration(seconds: (expires - 60).round())),
+      userID: user['id'],
+      email: user['email'] ?? email,
+    );
+  }
+
+  Future<String> _validToken() async {
+    final s = session;
+    if (s == null) throw AccountError(-1, 'Ты не вошёл в аккаунт');
+    if (s.expiresAt.isAfter(DateTime.now())) return s.accessToken;
+    final j = await _call('/auth/v1/token?grant_type=refresh_token', 'POST', {'refresh_token': s.refreshToken});
+    final fresh = _parseSession(j, s.email);
+    if (fresh == null) {
+      signOut();
+      throw AccountError(-1, 'Сессия истекла, войди снова');
+    }
+    _store(fresh);
+    return fresh.accessToken;
+  }
+
+  Future<({SyncPayload? payload, String? stamp, bool exists})> _fetchRemote(String token, String uid) async {
+    final r = await _raw('/rest/v1/user_data?select=data,updated_at&user_id=eq.$uid', 'GET', null, token);
+    if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
+    final rows = jsonDecode(r.body);
+    if (rows is! List || rows.isEmpty) return (payload: null, stamp: null, exists: false);
+    final row = rows.first as Map;
+    final stamp = row['updated_at'] as String?;
+    final data = row['data'];
+    if (data is! Map || data.isEmpty) return (payload: null, stamp: stamp, exists: true);
+    try {
+      return (payload: SyncPayload.fromJson(data), stamp: stamp, exists: true);
+    } catch (e) {
+      Diag.log('account', 'remote-decode-failed', {'error': '$e'});
+      throw AccountError(-1, 'Не удалось прочитать данные из облака, они не перезаписаны');
+    }
+  }
+
+  /// Writes only if nobody changed the cloud copy since we read it; false means we lost a race.
+  Future<bool> _upload(SyncPayload p, String token, String uid, String? previous, bool exists) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final ({int status, String body}) r;
+    if (exists) {
+      var path = '/rest/v1/user_data?user_id=eq.$uid';
+      if (previous != null) path += '&updated_at=eq.${Uri.encodeQueryComponent(previous)}';
+      r = await _raw(path, 'PATCH', {'data': p.toJson(), 'updated_at': now}, token, {'Prefer': 'return=representation'});
+    } else {
+      r = await _raw('/rest/v1/user_data', 'POST', [
+        {'user_id': uid, 'data': p.toJson(), 'updated_at': now}
+      ], token, {'Prefer': 'return=representation'});
+    }
+    Diag.log('account', 'upload', {'status': r.status, 'bytes': r.body.length, 'patch': exists});
+    if (r.status == 409) return false;
+    if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
+    final rows = jsonDecode(r.body);
+    return rows is List && rows.isNotEmpty;
+  }
+
+  Future<Map<String, dynamic>> _call(String path, String method, Object? body) async {
+    final r = await _raw(path, method, body, null);
+    Map<String, dynamic> j = {};
+    try {
+      j = (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    } catch (_) {}
+    if (r.status < 200 || r.status >= 300) {
+      final msg = j['error_description'] ?? j['msg'] ?? j['message'] ?? j['error_code'] ?? j['error'];
+      throw AccountError(r.status, '${msg ?? ''}');
+    }
+    return j;
+  }
+
+  Future<({int status, String body})> _raw(String path, String method, Object? body, String? token,
+      [Map<String, String> extra = const {}]) async {
+    try {
+      final req = await _http.openUrl(method, Uri.parse('${Supabase.url}$path')).timeout(const Duration(seconds: 20));
+      req.headers.set('apikey', Supabase.anonKey);
+      if (token != null) req.headers.set('Authorization', 'Bearer $token');
+      req.headers.contentType = ContentType.json;
+      extra.forEach(req.headers.set);
+      if (body != null) req.add(utf8.encode(jsonEncode(body)));
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      final text = await resp.transform(utf8.decoder).join();
+      return (status: resp.statusCode, body: text);
+    } on TimeoutException {
+      throw AccountError(-1, 'Облако долго не отвечает');
+    } on SocketException {
+      throw AccountError(-1, 'Нет связи с облаком');
+    }
+  }
+}
+
+/// Supabase Realtime broadcast channel: devices of one account ping each other on changes.
+class Realtime {
+  Realtime._();
+  static final shared = Realtime._();
+
+  WebSocket? _ws;
+  Timer? _heartbeat;
+  Timer? _reconnect;
+  String? _uid;
+  String _topic = '';
+  int _ref = 0;
+  bool _joined = false;
+  String deviceID = '';
+
+  /// Filled by the transfer server: how other devices reach this one. Returns name, host, port.
+  (String, String, int) Function()? deviceInfo;
+  void Function(String device, String name, String host, int port)? onDevice;
+
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    deviceID = prefs.getString('sync.device') ?? '';
+    if (deviceID.isEmpty) {
+      final r = Random.secure();
+      deviceID = List.generate(16, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      prefs.setString('sync.device', deviceID);
+    }
+  }
+
+  Future<void> connect(String uid, String token) async {
+    if (_uid == uid && _ws != null) return;
+    disconnect();
+    _uid = uid;
+    _topic = 'realtime:kinogo-sync-$uid';
+    try {
+      final ws = await WebSocket.connect(
+          '${Supabase.url.replaceFirst('https://', 'wss://')}/realtime/v1/websocket?apikey=${Supabase.anonKey}&vsn=1.0.0');
+      _ws = ws;
+      _send({
+        'topic': _topic,
+        'event': 'phx_join',
+        'join_ref': '1',
+        'payload': {
+          'config': {
+            'broadcast': {'ack': false, 'self': false},
+            'presence': {'key': ''},
+            'private': false
+          },
+          'access_token': token,
+        }
+      });
+      _heartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
+        _send({'topic': 'phoenix', 'event': 'heartbeat', 'payload': {}});
+        announce();
+      });
+      ws.listen(_handle, onDone: _lost, onError: (_) => _lost(), cancelOnError: true);
+    } catch (e) {
+      Diag.log('account', 'realtime-failed', {'error': '$e'});
+      _lost();
+    }
+  }
+
+  void disconnect() {
+    _reconnect?.cancel();
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _ws?.close();
+    _ws = null;
+    _uid = null;
+    _joined = false;
+  }
+
+  void _lost() {
+    final uid = _uid;
+    disconnect();
+    if (uid == null) return;
+    _reconnect = Timer(const Duration(seconds: 10), Account.shared.syncNow);
+  }
+
+  void notifyChanged() => _broadcast('changed', {'device': deviceID});
+
+  void announce({bool ask = false}) {
+    final info = deviceInfo?.call();
+    if (info == null || !_joined) return;
+    _broadcast('device', {'device': deviceID, 'name': info.$1, 'host': info.$2, 'port': info.$3, 'ask': ask});
+  }
+
+  void _broadcast(String event, Map<String, dynamic> payload) {
+    if (_ws == null) return;
+    _send({
+      'topic': _topic,
+      'event': 'broadcast',
+      'join_ref': '1',
+      'payload': {'type': 'broadcast', 'event': event, 'payload': payload}
+    });
+  }
+
+  void _send(Map<String, dynamic> m) {
+    final ws = _ws;
+    if (ws == null) return;
+    _ref++;
+    try {
+      ws.add(jsonEncode({...m, 'ref': '$_ref'}));
+    } catch (_) {}
+  }
+
+  void _handle(dynamic text) {
+    if (text is! String) return;
+    Map obj;
+    try {
+      obj = jsonDecode(text) as Map;
+    } catch (_) {
+      return;
+    }
+    final payload = obj['payload'] is Map ? obj['payload'] as Map : const {};
+    switch (obj['event']) {
+      case 'phx_reply':
+        if (!_joined && payload['status'] == 'ok') {
+          _joined = true;
+          Diag.log('account', 'realtime-joined');
+          announce(ask: true);
+        }
+      case 'broadcast':
+        final inner = payload['payload'] is Map ? payload['payload'] as Map : const {};
+        if (inner['device'] == deviceID) return;
+        if (payload['event'] == 'device' && inner['device'] is String) {
+          onDevice?.call(inner['device'], '${inner['name'] ?? 'Устройство'}', '${inner['host'] ?? ''}',
+              (inner['port'] as num?)?.toInt() ?? 0);
+          if (inner['ask'] == true) announce();
+        }
+        if (payload['event'] == 'changed') {
+          Diag.log('account', 'realtime-changed');
+          Account.shared.syncNow();
+        }
+    }
+  }
+}

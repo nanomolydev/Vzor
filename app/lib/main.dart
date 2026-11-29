@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/account.dart';
 import 'core/diag.dart';
+import 'core/downloads.dart';
+import 'core/library.dart';
 import 'core/site.dart';
-import 'core/store.dart';
+import 'core/transfer.dart';
 import 'ui/catalog.dart';
+import 'ui/downloads_screen.dart';
 import 'ui/home.dart';
+import 'ui/library_screen.dart';
 import 'ui/web_player.dart';
 import 'ui/widgets.dart';
 
@@ -13,12 +18,20 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   await Diag.start();
-  await WatchStore.shared.load();
-  Diag.log('app', 'launch');
+  await DiskStore.init();
+  Tombstones.load();
+  WatchHistory.shared.load();
+  Library.shared.load();
+  await Realtime.shared.init();
+  await Account.shared.load();
+  await DownloadCenter.shared.load();
+  await TransferServer.shared.init();
+  Diag.log('app', 'launch', {'version': '2.1.0'});
   runApp(const KinoGoApp());
 }
 
 final navKey = GlobalKey<NavigatorState>();
+final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
 class KinoGoApp extends StatelessWidget {
   const KinoGoApp({super.key});
@@ -27,17 +40,36 @@ class KinoGoApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = ColorScheme.fromSeed(seedColor: AppColors.accent, brightness: Brightness.dark).copyWith(
       primary: AppColors.accent,
+      onPrimary: Colors.white,
       surface: AppColors.bg,
+      surfaceContainerHighest: AppColors.card,
     );
     return MaterialApp(
       title: 'KinoGo',
       navigatorKey: navKey,
+      scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,
         scaffoldBackgroundColor: AppColors.bg,
-        appBarTheme: const AppBarTheme(backgroundColor: AppColors.bg, surfaceTintColor: Colors.transparent),
-        navigationBarTheme: const NavigationBarThemeData(backgroundColor: AppColors.card),
+        canvasColor: AppColors.bg,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: AppColors.bg,
+          surfaceTintColor: Colors.transparent,
+          centerTitle: false,
+          titleTextStyle: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white),
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: const Color(0xF2141416),
+          indicatorColor: Colors.transparent,
+          height: 64,
+          iconTheme: WidgetStateProperty.resolveWith(
+              (s) => IconThemeData(color: s.contains(WidgetState.selected) ? AppColors.accent : AppColors.secondary)),
+          labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
+              fontSize: 11, color: s.contains(WidgetState.selected) ? AppColors.accent : AppColors.secondary)),
+        ),
+        popupMenuTheme: const PopupMenuThemeData(color: AppColors.card),
+        snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
         useMaterial3: true,
       ),
       home: const RootScreen(),
@@ -52,21 +84,41 @@ class RootScreen extends StatefulWidget {
   State<RootScreen> createState() => _RootScreenState();
 }
 
-class _RootScreenState extends State<RootScreen> {
+class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   int tab = 0;
-  final keys = List.generate(3, (_) => GlobalKey<NavigatorState>());
+  final keys = List.generate(5, (_) => GlobalKey<NavigatorState>());
   bool showingVerification = false;
+  bool showingOffer = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     SiteClient.shared.verification.addListener(_verify);
+    TransferServer.shared.addListener(_transfer);
+    TransferServer.shared.start();
+    Account.shared.startPeriodicSync();
+    Account.shared.syncNow();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     SiteClient.shared.verification.removeListener(_verify);
+    TransferServer.shared.removeListener(_transfer);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      Account.shared.syncNow();
+      Account.shared.startPeriodicSync();
+      TransferServer.shared.start();
+    } else if (state == AppLifecycleState.paused) {
+      Account.shared.syncNow();
+      Account.shared.stopPeriodicSync();
+    }
   }
 
   void _verify() {
@@ -78,18 +130,54 @@ class _RootScreenState extends State<RootScreen> {
         .whenComplete(() => showingVerification = false);
   }
 
+  void _transfer() {
+    final t = TransferServer.shared;
+    final auto = t.autoReceived;
+    if (auto != null) {
+      t.autoReceived = null;
+      messengerKey.currentState?.showSnackBar(SnackBar(
+        content: Text('Принимаю ${auto.files.length} файл(ов) с «${auto.sender}»'),
+        action: SnackBarAction(label: 'Загрузки', onPressed: () => setState(() => tab = 4)),
+      ));
+    }
+    final o = t.incoming;
+    if (o != null && !showingOffer) {
+      showingOffer = true;
+      showDialog<bool>(
+        context: navKey.currentContext!,
+        builder: (c) => AlertDialog(
+          title: Text('«${o.sender}» хочет отправить ${o.files.length} файл(ов), ${formatBytes(o.totalBytes)}'),
+          content: const Text('Файлы появятся во вкладке «Загрузки».'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Отклонить')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Принять')),
+          ],
+        ),
+      ).then((ok) {
+        showingOffer = false;
+        ok == true ? t.accept() : t.decline();
+      });
+    }
+    if (mounted) setState(() {});
+  }
+
   Widget _tab(int i, Widget root) => Offstage(
         offstage: tab != i,
-        child: Navigator(key: keys[i], onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root)),
+        child: TickerMode(
+          enabled: tab == i,
+          child: Navigator(key: keys[i], onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root)),
+        ),
       );
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 800;
     const dest = [
-      (Icons.home_outlined, Icons.home, 'Главная'),
-      (Icons.grid_view_outlined, Icons.grid_view, 'Каталог'),
+      (Icons.home_outlined, Icons.home_rounded, 'Главная'),
       (Icons.search, Icons.search, 'Поиск'),
+      (Icons.grid_view_outlined, Icons.grid_view_rounded, 'Каталог'),
+      (Icons.video_library_outlined, Icons.video_library_rounded, 'Моё'),
+      (Icons.download_for_offline_outlined, Icons.download_for_offline_rounded, 'Загрузки'),
     ];
     void select(int i) {
       if (i == tab) {
@@ -99,10 +187,36 @@ class _RootScreenState extends State<RootScreen> {
       }
     }
 
+    final out = TransferServer.shared.outgoing;
     final body = Stack(children: [
       _tab(0, const HomeScreen()),
-      _tab(1, const CatalogScreen()),
-      _tab(2, const SearchScreen()),
+      _tab(1, const SearchScreen()),
+      _tab(2, const CatalogScreen()),
+      _tab(3, const LibraryScreen()),
+      _tab(4, const DownloadsScreen()),
+      if (out != null)
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 12,
+          child: Center(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 420),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: const Color(0xF22C2C2E), borderRadius: BorderRadius.circular(14)),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(out.finished == null ? 'Отправка на «${out.peer}»' : 'Отправлено на «${out.peer}»',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(value: out.fraction, color: AppColors.accent, backgroundColor: Colors.white12),
+                const SizedBox(height: 4),
+                Text(
+                    '${formatBytes(out.sent)} из ${formatBytes(out.total)}${out.finished == null && out.speed > 0 ? ' · ${formatBytes(out.speed.round())}/с' : ''}',
+                    style: const TextStyle(fontSize: 12, color: AppColors.secondary)),
+              ]),
+            ),
+          ),
+        ),
     ]);
     return PopScope(
       canPop: false,
@@ -112,32 +226,48 @@ class _RootScreenState extends State<RootScreen> {
         if (nav != null && await nav.maybePop()) return;
         if (tab != 0) setState(() => tab = 0);
       },
-      child: wide
-          ? Scaffold(
-              body: Row(children: [
-                NavigationRail(
-                  backgroundColor: AppColors.card,
-                  selectedIndex: tab,
-                  onDestinationSelected: select,
-                  labelType: NavigationRailLabelType.all,
-                  destinations: [
-                    for (final d in dest)
-                      NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3)),
-                  ],
-                ),
-                Expanded(child: body),
-              ]),
-            )
-          : Scaffold(
-              body: body,
-              bottomNavigationBar: NavigationBar(
-                selectedIndex: tab,
-                onDestinationSelected: select,
-                destinations: [
-                  for (final d in dest) NavigationDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3),
-                ],
-              ),
-            ),
+      child: ListenableBuilder(
+        listenable: DownloadCenter.shared,
+        builder: (context, _) {
+          final active = DownloadCenter.shared.activeCount;
+          Widget icon(int i, bool sel) {
+            final w = Icon(sel ? dest[i].$2 : dest[i].$1);
+            return i == 4 && active > 0 ? Badge(label: Text('$active'), child: w) : w;
+          }
+
+          return wide
+              ? Scaffold(
+                  body: Row(children: [
+                    NavigationRail(
+                      backgroundColor: const Color(0xFF141416),
+                      selectedIndex: tab,
+                      onDestinationSelected: select,
+                      labelType: NavigationRailLabelType.all,
+                      indicatorColor: Colors.transparent,
+                      selectedIconTheme: const IconThemeData(color: AppColors.accent),
+                      selectedLabelTextStyle: const TextStyle(color: AppColors.accent, fontSize: 12),
+                      unselectedLabelTextStyle: const TextStyle(color: AppColors.secondary, fontSize: 12),
+                      destinations: [
+                        for (var i = 0; i < dest.length; i++)
+                          NavigationRailDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: Text(dest[i].$3)),
+                      ],
+                    ),
+                    Expanded(child: body),
+                  ]),
+                )
+              : Scaffold(
+                  body: body,
+                  bottomNavigationBar: NavigationBar(
+                    selectedIndex: tab,
+                    onDestinationSelected: select,
+                    destinations: [
+                      for (var i = 0; i < dest.length; i++)
+                        NavigationDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: dest[i].$3),
+                    ],
+                  ),
+                );
+        },
+      ),
     );
   }
 }

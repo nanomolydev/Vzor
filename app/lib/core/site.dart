@@ -39,12 +39,10 @@ class SiteClient {
   String cookieHeader = '';
 
   final _cache = <String, (DateTime, PageData)>{};
-  final _queue = Queue<Completer<void>>();
-  HeadlessInAppWebView? _headless;
-  InAppWebViewController? _web;
-  Completer<void>? _ready;
-  Completer<void>? _loaded;
-  int _busy = 0;
+  final _idle = <_Loader>[];
+  final _waiters = Queue<Completer<_Loader>>();
+  int _created = 0;
+  static const _poolSize = 3;
 
   Map<String, String> get imageHeaders => {
         'User-Agent': userAgent,
@@ -64,79 +62,56 @@ class SiteClient {
         ),
       ];
 
-  Future<void> _start() async {
-    if (_ready != null) return _ready!.future;
-    _ready = Completer();
-    _headless = HeadlessInAppWebView(
-      initialSettings: InAppWebViewSettings(
-        contentBlockers: Platform.isWindows ? null : blockers,
-        mediaPlaybackRequiresUserGesture: true,
-      ),
-      onWebViewCreated: (c) async {
-        _web = c;
-        try {
-          final ua = await c.evaluateJavascript(source: 'navigator.userAgent');
-          if (ua is String && ua.isNotEmpty) userAgent = ua;
-        } catch (_) {}
-        if (!_ready!.isCompleted) _ready!.complete();
-      },
-      onLoadStop: (c, url) {
-        final l = _loaded;
-        if (l != null && !l.isCompleted) l.complete();
-      },
-      onReceivedError: (c, req, err) {
-        if (req.isForMainFrame != true) return;
-        final l = _loaded;
-        if (l != null && !l.isCompleted) l.completeError(SiteError(err.description));
-      },
-    );
-    await _headless!.run();
-    return _ready!.future.timeout(const Duration(seconds: 20));
+  Future<_Loader> _acquire() async {
+    if (_idle.isNotEmpty) return _idle.removeLast();
+    if (_created < _poolSize) {
+      _created++;
+      try {
+        final l = _Loader();
+        await l.start();
+        if (l.userAgent != null) userAgent = l.userAgent!;
+        return l;
+      } catch (e) {
+        _created--;
+        rethrow;
+      }
+    }
+    final c = Completer<_Loader>();
+    _waiters.add(c);
+    return c.future;
   }
 
-  Future<T> _exclusive<T>(Future<T> Function() f) async {
-    if (_busy > 0) {
-      final c = Completer<void>();
-      _queue.add(c);
-      await c.future;
+  void _release(_Loader l) {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeFirst().complete(l);
+    } else {
+      _idle.add(l);
     }
-    _busy++;
+  }
+
+  Future<String> _viaWebView(String url) async {
+    final l = await _acquire();
     try {
-      return await f();
+      var page = await l.load(url);
+      // Cloudflare usually lets a real browser through by itself after a few seconds.
+      for (var i = 0; i < 8 && SiteParser.isChallenge(page); i++) {
+        await Future.delayed(const Duration(seconds: 1));
+        page = await l.html();
+      }
+      if (SiteParser.isChallenge(page)) {
+        Diag.log('site', 'challenge', {'url': url});
+        final v = Verification(url);
+        verification.value = v;
+        final passed = await v.result;
+        if (verification.value == v) verification.value = null;
+        if (passed == null) throw SiteError.challenge;
+        page = passed;
+      }
+      await _updateCookies();
+      return page;
     } finally {
-      _busy--;
-      if (_queue.isNotEmpty) _queue.removeFirst().complete();
+      _release(l);
     }
-  }
-
-  Future<String> _viaWebView(String url) => _exclusive(() async {
-        await _start();
-        final web = _web!;
-        _loaded = Completer();
-        await web.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-        await _loaded!.future.timeout(const Duration(seconds: 40), onTimeout: () => throw SiteError.timeout);
-        var page = await _html(web);
-        // Cloudflare usually lets a real browser through by itself after a few seconds.
-        for (var i = 0; i < 8 && SiteParser.isChallenge(page); i++) {
-          await Future.delayed(const Duration(seconds: 1));
-          page = await _html(web);
-        }
-        if (SiteParser.isChallenge(page)) {
-          Diag.log('site', 'challenge', {'url': url});
-          final v = Verification(url);
-          verification.value = v;
-          final passed = await v.result;
-          if (verification.value == v) verification.value = null;
-          if (passed == null) throw SiteError.challenge;
-          page = passed;
-        }
-        await _updateCookies();
-        return page;
-      });
-
-  Future<String> _html(InAppWebViewController web) async {
-    final r = await web.evaluateJavascript(source: 'document.documentElement.outerHTML');
-    return r is String ? r : '';
   }
 
   Future<void> _updateCookies() async {
@@ -185,5 +160,54 @@ class SiteClient {
     final d = (await page(url)).detail;
     if (d == null) throw SiteError.blocked;
     return d;
+  }
+}
+
+/// One hidden browser tab.
+class _Loader {
+  HeadlessInAppWebView? _view;
+  InAppWebViewController? _web;
+  Completer<void>? _loaded;
+  String? userAgent;
+
+  Future<void> start() async {
+    final ready = Completer<void>();
+    _view = HeadlessInAppWebView(
+      initialSettings: InAppWebViewSettings(
+        contentBlockers: Platform.isWindows ? null : SiteClient.blockers,
+        mediaPlaybackRequiresUserGesture: true,
+      ),
+      onWebViewCreated: (c) async {
+        _web = c;
+        try {
+          final ua = await c.evaluateJavascript(source: 'navigator.userAgent');
+          if (ua is String && ua.isNotEmpty) userAgent = ua;
+        } catch (_) {}
+        if (!ready.isCompleted) ready.complete();
+      },
+      onLoadStop: (c, url) {
+        final l = _loaded;
+        if (l != null && !l.isCompleted) l.complete();
+      },
+      onReceivedError: (c, req, err) {
+        if (req.isForMainFrame != true) return;
+        final l = _loaded;
+        if (l != null && !l.isCompleted) l.completeError(SiteError(err.description));
+      },
+    );
+    await _view!.run();
+    await ready.future.timeout(const Duration(seconds: 20));
+  }
+
+  Future<String> load(String url) async {
+    _loaded = Completer();
+    await _web!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+    await _loaded!.future.timeout(const Duration(seconds: 40), onTimeout: () => throw SiteError.timeout);
+    return html();
+  }
+
+  Future<String> html() async {
+    final r = await _web!.evaluateJavascript(source: 'document.documentElement.outerHTML');
+    return r is String ? r : '';
   }
 }

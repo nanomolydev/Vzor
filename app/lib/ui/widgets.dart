@@ -5,10 +5,11 @@ import '../core/site.dart';
 import 'detail.dart';
 
 class AppColors {
-  static const bg = Color(0xFF0E0F13);
-  static const card = Color(0xFF1A1C22);
-  static const accent = Color(0xFFFF5A36);
-  static const secondary = Color(0xFF9A9CA5);
+  static const bg = Color(0xFF0D0D0F);
+  static const card = Color(0xFF212121);
+  static const cardHi = Color(0xFF2C2C2E);
+  static const accent = Color(0xFFFF732E);
+  static const secondary = Color(0x99FFFFFF);
 }
 
 class NetImage extends StatelessWidget {
@@ -21,14 +22,18 @@ class NetImage extends StatelessWidget {
   Widget build(BuildContext context) {
     final u = url.isNotEmpty ? url : fallback;
     if (u.isEmpty) return const ColoredBox(color: AppColors.card);
+    Widget placeholder() => const ColoredBox(color: AppColors.card);
     return Image.network(
       u,
       fit: fit,
       headers: SiteClient.shared.imageHeaders,
+      gaplessPlayback: true,
+      frameBuilder: (context, child, frame, sync) => sync || frame != null
+          ? AnimatedOpacity(opacity: 1, duration: const Duration(milliseconds: 200), child: child)
+          : placeholder(),
       errorBuilder: (_, _, _) => fallback.isNotEmpty && u != fallback
-          ? Image.network(fallback, fit: fit, headers: SiteClient.shared.imageHeaders,
-              errorBuilder: (_, _, _) => const ColoredBox(color: AppColors.card))
-          : const ColoredBox(color: AppColors.card),
+          ? Image.network(fallback, fit: fit, headers: SiteClient.shared.imageHeaders, errorBuilder: (_, _, _) => placeholder())
+          : placeholder(),
     );
   }
 }
@@ -37,17 +42,37 @@ void openMedia(BuildContext context, MediaItem m) {
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => DetailScreen(item: m)));
 }
 
-class PosterCard extends StatelessWidget {
-  const PosterCard(this.item, {super.key, this.subtitle});
-  final MediaItem item;
-  final String? subtitle;
+class RatingBadge extends StatelessWidget {
+  const RatingBadge(this.kp, {super.key});
+  final String kp;
 
   @override
   Widget build(BuildContext context) {
-    final sub = subtitle ?? [item.year, if (item.kp.isNotEmpty) '★ ${item.kp}'].where((s) => s.isNotEmpty).join(' · ');
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
+    final r = double.tryParse(kp) ?? 0;
+    if (r <= 0) return const SizedBox.shrink();
+    final color = r >= 7 ? const Color(0xFF34C759) : (r >= 5 ? const Color(0xFF8E8E93) : const Color(0xFFFF3B30));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
+      child: Text(r.toStringAsFixed(1), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+    );
+  }
+}
+
+/// Poster with rating badge, title and a second line, like the iOS app.
+class PosterCard extends StatelessWidget {
+  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge});
+  final MediaItem item;
+  final String? subtitle;
+  final double? progress;
+  final Widget? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = subtitle ?? (item.info.isNotEmpty ? item.info : item.year);
+    return GestureDetector(
       onTap: () => openMedia(context, item),
+      behavior: HitTestBehavior.opaque,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -55,26 +80,126 @@ class PosterCard extends StatelessWidget {
             aspectRatio: 2 / 3,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
-              child: NetImage(item.poster, fallback: item.thumb),
+              child: Stack(fit: StackFit.expand, children: [
+                NetImage(item.poster, fallback: item.thumb),
+                Positioned(left: 6, top: 6, child: RatingBadge(item.kp)),
+                if (badge != null) Positioned(right: 6, top: 6, child: badge!),
+                if (progress != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 4,
+                      backgroundColor: Colors.black54,
+                      color: AppColors.accent,
+                    ),
+                  ),
+              ]),
             ),
           ),
           const SizedBox(height: 6),
-          Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+          Text(item.title,
+              maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, height: 1.2)),
           if (sub.isNotEmpty)
-            Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.secondary, fontSize: 11)),
+            ),
         ],
       ),
     );
   }
 }
 
-SliverGridDelegate posterGrid(BuildContext context) => const SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: 150,
-      mainAxisSpacing: 16,
+class SectionHeader extends StatelessWidget {
+  const SectionHeader(this.title, {super.key, this.onAll});
+  final String title;
+  final VoidCallback? onAll;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+          if (onAll != null)
+            GestureDetector(onTap: onAll, child: const Text('Все', style: TextStyle(color: AppColors.accent, fontSize: 15))),
+        ]),
+      );
+}
+
+class Shimmer extends StatefulWidget {
+  const Shimmer({super.key, required this.width, required this.height, this.radius = 10});
+  final double width, height, radius;
+
+  @override
+  State<Shimmer> createState() => _ShimmerState();
+}
+
+class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
+  late final c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: c,
+        builder: (_, _) => Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: Color.lerp(AppColors.card, AppColors.cardHi, c.value),
+            borderRadius: BorderRadius.circular(widget.radius),
+          ),
+        ),
+      );
+}
+
+/// Horizontal shelf of posters.
+class PosterRow extends StatelessWidget {
+  const PosterRow({super.key, required this.items, this.loading = false, this.width = 118});
+  final List<MediaItem> items;
+  final bool loading;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = width * 1.5 + 52;
+    if (items.isEmpty && loading) {
+      return SizedBox(
+        height: h,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: 6,
+          separatorBuilder: (_, _) => const SizedBox(width: 12),
+          itemBuilder: (_, _) => Align(alignment: Alignment.topCenter, child: Shimmer(width: width, height: width * 1.5)),
+        ),
+      );
+    }
+    return SizedBox(
+      height: h,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (c, i) => SizedBox(width: width, child: PosterCard(items[i])),
+      ),
+    );
+  }
+}
+
+SliverGridDelegate posterGrid() => const SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 140,
+      mainAxisSpacing: 18,
       crossAxisSpacing: 12,
-      childAspectRatio: 0.52,
+      childAspectRatio: 0.5,
     );
 
 class ErrorView extends StatelessWidget {
@@ -85,13 +210,36 @@ class ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(28),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.wifi_off, size: 44, color: AppColors.secondary),
-            const SizedBox(height: 12),
-            Text('$error', textAlign: TextAlign.center),
-            const SizedBox(height: 12),
+            const Icon(Icons.wifi_off_rounded, size: 42, color: AppColors.secondary),
+            const SizedBox(height: 14),
+            Text('$error', textAlign: TextAlign.center, style: const TextStyle(color: AppColors.secondary)),
+            const SizedBox(height: 14),
             FilledButton(onPressed: onRetry, child: const Text('Повторить')),
+          ]),
+        ),
+      );
+}
+
+class EmptyView extends StatelessWidget {
+  const EmptyView({super.key, required this.icon, required this.title, this.text});
+  final IconData icon;
+  final String title;
+  final String? text;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 52, color: AppColors.secondary),
+            const SizedBox(height: 14),
+            Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            if (text != null) ...[
+              const SizedBox(height: 8),
+              Text(text!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.secondary, fontSize: 14)),
+            ],
           ]),
         ),
       );
@@ -141,26 +289,31 @@ class _PagedGridState extends State<PagedGrid> {
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty && error != null) return ErrorView(error!, onRetry: _next);
-    if (items.isEmpty && !loading) return const Center(child: Text('Ничего не найдено'));
+    if (items.isEmpty && !loading) return const EmptyView(icon: Icons.search_off, title: 'Ничего не найдено');
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n.metrics.pixels > n.metrics.maxScrollExtent - 600) _next();
+        if (n.metrics.pixels > n.metrics.maxScrollExtent - 800) _next();
         return false;
       },
       child: CustomScrollView(slivers: [
         if (widget.header != null) SliverToBoxAdapter(child: widget.header),
         SliverPadding(
           padding: const EdgeInsets.all(16),
-          sliver: SliverGrid(
-            gridDelegate: posterGrid(context),
-            delegate: SliverChildBuilderDelegate((c, i) => PosterCard(items[i]), childCount: items.length),
-          ),
+          sliver: items.isEmpty
+              ? SliverGrid(
+                  gridDelegate: posterGrid(),
+                  delegate: SliverChildBuilderDelegate((c, i) => const Shimmer(width: 140, height: 210), childCount: 12),
+                )
+              : SliverGrid(
+                  gridDelegate: posterGrid(),
+                  delegate: SliverChildBuilderDelegate((c, i) => PosterCard(items[i]), childCount: items.length),
+                ),
         ),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(bottom: 32),
             child: Center(
-              child: loading
+              child: loading && items.isNotEmpty
                   ? const CircularProgressIndicator()
                   : error != null
                       ? TextButton(onPressed: _next, child: const Text('Не загрузилось. Ещё раз'))
@@ -171,4 +324,21 @@ class _PagedGridState extends State<PagedGrid> {
       ]),
     );
   }
+}
+
+String formatBytes(int b) {
+  if (b < 1024) return '$b Б';
+  const units = ['КБ', 'МБ', 'ГБ', 'ТБ'];
+  var v = b / 1024;
+  var i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return '${v.toStringAsFixed(v >= 100 || i == 0 ? 0 : 1)} ${units[i]}';
+}
+
+String formatMinutes(double s) {
+  final m = (s / 60).floor();
+  return m >= 60 ? '${m ~/ 60} ч ${m % 60} мин' : '$m мин';
 }

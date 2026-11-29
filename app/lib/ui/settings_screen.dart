@@ -8,6 +8,8 @@ import '../core/settings.dart';
 import '../core/transfer.dart';
 import '../core/updater.dart';
 import 'diagnostics.dart';
+import 'feedback_screen.dart';
+import '../core/feedback.dart';
 import 'library_screen.dart';
 import 'widgets.dart';
 
@@ -144,6 +146,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: Text(TransferServer.shared.name, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
                 trailing: const Icon(CupertinoIcons.pencil, size: 18, color: AppColors.secondary),
                 onTap: _rename,
+              ),
+            ]),
+            _section('Обратная связь', [
+              ListTile(
+                leading: _icon(CupertinoIcons.ant_fill, Colors.redAccent),
+                title: const Text('Сообщить о проблеме'),
+                subtitle: const Text('Что-то не работает или работает не так',
+                    style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                onTap: () => openFeedback(context, FeedbackKind.bug),
+              ),
+              ListTile(
+                leading: _icon(CupertinoIcons.lightbulb_fill, Colors.amber),
+                title: const Text('Предложить идею'),
+                subtitle: const Text('Что добавить или сделать удобнее',
+                    style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                onTap: () => openFeedback(context, FeedbackKind.idea),
               ),
             ]),
             _section('Приложение', [

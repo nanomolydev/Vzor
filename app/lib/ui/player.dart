@@ -14,6 +14,8 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/settings.dart';
 import '../core/streams.dart';
+import 'feedback_screen.dart';
+import '../core/feedback.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
@@ -439,6 +441,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       const SizedBox(width: 8),
                       OutlinedButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('Закрыть')),
                     ]),
+                    TextButton(
+                      onPressed: () => openFeedback(context, FeedbackKind.bug,
+                          details: 'Не играет: ${widget.media.title}${episode.isMovie ? '' : ', ${episode.longLabel}'}\n${widget.media.url}\nОшибка: $error'),
+                      child: const Text('Сообщить о проблеме', style: TextStyle(color: Colors.white70)),
+                    ),
                   ]),
                 ),
               ),

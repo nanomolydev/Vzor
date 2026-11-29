@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.5.0",
+          "version": "2.5.1",
           "date": "2026-11-29",
-          "localizedDescription": "Vzor 2.5: send bug reports and ideas",
+          "localizedDescription": "Vzor 2.5.1: fresh update check, feedback limits",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 16767797,
+          "size": 16772514,
           "minOSVersion": "15.0"
         }
       ]

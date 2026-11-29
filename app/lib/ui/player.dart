@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:async';
 import 'dart:io';
 
@@ -11,6 +12,7 @@ import '../core/models.dart';
 import '../core/net.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/settings.dart';
 import '../core/streams.dart';
 import 'widgets.dart';
 
@@ -45,10 +47,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? status;
   String? error;
   bool started = false;
+  bool buffering = false;
   Timer? startTimer;
   Timer? saveTimer;
   final subs = <StreamSubscription>[];
-  Provider? preferred;
+  Provider? preferred = Settings.shared.provider;
   int? preferredHeight;
   int preferredDub = 0;
 
@@ -62,9 +65,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
+    _configureMpv();
     subs.add(player.stream.error.listen((e) {
-      Diag.log('player', 'error', {'provider': current?.provider.name, 'error': e});
-      if (!started) _fallback('Ошибка: $e');
+      Diag.log('player', 'error', {'provider': current?.provider.name, 'error': e, 'started': started});
+      if (!started) {
+        _fallback('Источник не отвечает');
+      } else {
+        _recover();
+      }
     }));
     subs.add(player.stream.position.listen((p) {
       if (!started && p > Duration.zero) {
@@ -73,6 +81,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label});
         if (mounted) setState(() => status = null);
       }
+    }));
+    subs.add(player.stream.buffering.listen((b) {
+      if (mounted && b != buffering) setState(() => buffering = b);
     }));
     subs.add(player.stream.completed.listen((done) {
       if (done && started) _ended();
@@ -89,6 +100,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _save(force: true);
     startTimer?.cancel();
     saveTimer?.cancel();
+    _recoverTimer?.cancel();
     for (final s in subs) {
       s.cancel();
     }
@@ -98,6 +110,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     super.dispose();
+  }
+
+  int _recoveries = 0;
+  Timer? _recoverTimer;
+
+  /// Network hiccups: let ffmpeg reconnect by itself instead of failing the stream.
+  Future<void> _configureMpv() async {
+    final p = player.platform;
+    if (p is! NativePlayer) return;
+    try {
+      await p.setProperty('network-timeout', '25');
+      await p.setProperty('stream-lavf-o',
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=20000000');
+      await p.setProperty('demuxer-max-bytes', '${96 << 20}');
+      await p.setProperty('cache', 'yes');
+      await p.setProperty('cache-secs', '120');
+    } catch (e) {
+      Diag.log('player', 'mpv-options-failed', {'error': '$e'});
+    }
+  }
+
+  /// A read error mid-film: reopen the same stream where it stopped, a few times, quietly.
+  void _recover() {
+    if (_recoverTimer?.isActive ?? false) return;
+    _recoverTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      final at = player.state.position;
+      if (_recoveries < 3) {
+        _recoveries++;
+        Diag.log('player', 'recover', {'n': _recoveries, 'at': at.inSeconds});
+        _openOption(at: at > Duration.zero ? at : null, quiet: true);
+      } else if (optionIndex + 1 < options.length) {
+        _recoveries = 0;
+        optionIndex++;
+        _openOption(at: at > Duration.zero ? at : null);
+      }
+    });
   }
 
   void _save({bool force = false}) {
@@ -120,15 +169,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in e.sources) {
       switch (s.provider) {
         case Provider.collaps:
-          if (s.dash != null) out.add(_Option(source: s, label: 'CCDN · до 1080p', url: s.dash!));
-          if (s.hls != null) out.add(_Option(source: s, label: 'CCDN · HLS', url: s.hls!));
+          // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
+          final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!);
+          final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!);
+          final mode = Settings.shared.collaps;
+          final hlsFirst = mode == CollapsMode.compatible || (mode == CollapsMode.auto && (Platform.isIOS || Platform.isAndroid));
+          out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.kinoton:
           if (s.dubs.isEmpty) continue;
           final di = preferredDub.clamp(0, s.dubs.length - 1);
           final vs = s.dubs[di].variants;
           final cap = preferredHeight ?? 1080;
           final v = vs.firstWhere((v) => v.height <= cap, orElse: () => vs.last);
-          out.add(_Option(source: s, label: 'KINOGO · ${v.height}p', url: v.hls, dub: di, height: v.height));
+          out.add(_Option(source: s, label: 'KINOGO ${v.height}p', url: v.hls, dub: di, height: v.height));
       }
     }
     if (preferred != null) {
@@ -147,9 +200,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at ?? (resume == null ? null : Duration(milliseconds: (resume * 1000).round())));
   }
 
-  Future<void> _openOption({Duration? at}) async {
+  Future<void> _openOption({Duration? at, bool quiet = false}) async {
     final o = current;
     started = false;
+    if (!quiet) _recoveries = 0;
     startTimer?.cancel();
     if (o == null) {
       setState(() {
@@ -160,7 +214,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     setState(() {
       error = null;
-      status = 'Загружаю ${o.label}…';
+      status = quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label});
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
@@ -185,7 +239,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _ended() {
     _save(force: true);
-    if (index + 1 < widget.episodes.length) {
+    if (index + 1 < widget.episodes.length && Settings.shared.autoNext) {
       _go(index + 1);
     } else {
       Navigator.of(context).maybePop();
@@ -228,97 +282,109 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return [t.title, t.language].whereType<String>().where((s) => s.isNotEmpty).join(' · ').ifEmpty('Дорожка ${i + 1}');
   }
 
-  Widget _menuButton<T>(IconData icon, String tooltip, List<(T, String, bool)> items, void Function(T) onSelected,
-      {String? text}) {
-    return PopupMenuButton<T>(
-      tooltip: tooltip,
-      color: AppColors.card,
-      itemBuilder: (_) => [
-        for (final it in items)
-          PopupMenuItem<T>(
-            value: it.$1,
-            child: Row(children: [
-              SizedBox(width: 24, child: it.$3 ? const Icon(Icons.check, size: 18) : null),
-              Flexible(child: Text(it.$2)),
-            ]),
+  /// Player, voice and quality in one sheet: easier to hit than small menus over the video.
+  void _settings() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.card,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 520),
+      builder: (c) => StatefulBuilder(builder: (c, refresh) {
+        final o = current;
+        Widget title(String t) => Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+              child: Text(t, style: const TextStyle(color: AppColors.secondary, fontSize: 13, fontWeight: FontWeight.w600)),
+            );
+        Widget item(String label, bool on, VoidCallback tap) => ListTile(
+              dense: true,
+              title: Text(label),
+              trailing: on ? const Icon(CupertinoIcons.checkmark, color: AppColors.accent, size: 20) : null,
+              onTap: () {
+                Navigator.pop(c);
+                tap();
+              },
+            );
+        final children = <Widget>[];
+        if (options.length > 1) {
+          children.add(title('ПЛЕЕР'));
+          for (final x in options) {
+            children.add(item(x.label, x == o, () => _choose(x)));
+          }
+        }
+        if (o != null && o.provider == Provider.kinoton && !o.offline) {
+          final dubs = o.source.dubs;
+          if (dubs.length > 1) {
+            children.add(title('ОЗВУЧКА'));
+            for (var i = 0; i < dubs.length; i++) {
+              children.add(item(dubs[i].name, i == o.dub, () => _kinoton(dub: i)));
+            }
+          }
+          children.add(title('КАЧЕСТВО'));
+          for (final v in dubs[o.dub].variants) {
+            children.add(item('${v.height}p', v.height == o.height, () => _kinoton(height: v.height)));
+          }
+        } else {
+          final audio = _audioTracks;
+          if (audio.length > 1) {
+            final sel = player.state.track.audio;
+            children.add(title('ОЗВУЧКА'));
+            for (var i = 0; i < audio.length; i++) {
+              children.add(item(_audioName(audio[i], i, audio), audio[i].id == sel.id, () => player.setAudioTrack(audio[i])));
+            }
+          }
+          final video = _videoTracks;
+          if (video.length > 1) {
+            final sel = player.state.track.video;
+            String name(VideoTrack t) => '${HLS.nominalHeight(t.w ?? 0, t.h ?? 0)}p';
+            final sorted = [...video]..sort((a, b) => (b.h ?? 0).compareTo(a.h ?? 0));
+            final seen = <String>{};
+            children.add(title('КАЧЕСТВО'));
+            children.add(item('Авто', sel.id == 'auto', () => player.setVideoTrack(VideoTrack.auto())));
+            for (final t in sorted.where((t) => seen.add(name(t)))) {
+              children.add(item(name(t), t.id == sel.id, () => player.setVideoTrack(t)));
+            }
+          }
+        }
+        if (children.isEmpty) children.add(const Padding(padding: EdgeInsets.all(24), child: Text('Других вариантов для этого видео нет')));
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 12), children: children),
           ),
-      ],
-      onSelected: onSelected,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: text == null
-            ? Icon(icon, color: Colors.white)
-            : Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                decoration: BoxDecoration(border: Border.all(color: Colors.white70), borderRadius: BorderRadius.circular(5)),
-                child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-              ),
-      ),
+        );
+      }),
     );
   }
 
   List<Widget> _topBar() {
     final o = current;
-    final widgets = <Widget>[
-      IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.of(context).maybePop()),
+    return [
+      IconButton(icon: const Icon(CupertinoIcons.chevron_back, color: Colors.white), onPressed: () => Navigator.of(context).maybePop()),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(widget.media.title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.offline ? 'офлайн' : o.provider.title].join(' · '),
+          Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.offline ? 'офлайн' : o.label].join(' · '),
               style: const TextStyle(color: Colors.white70, fontSize: 12)),
         ]),
       ),
+      if (index > 0)
+        IconButton(
+            tooltip: 'Предыдущая серия',
+            icon: const Icon(CupertinoIcons.backward_end_fill, color: Colors.white),
+            onPressed: () => _go(index - 1)),
+      if (index + 1 < widget.episodes.length)
+        IconButton(
+            tooltip: 'Следующая серия',
+            icon: const Icon(CupertinoIcons.forward_end_fill, color: Colors.white),
+            onPressed: () => _go(index + 1)),
+      TextButton.icon(
+        onPressed: _settings,
+        style: TextButton.styleFrom(foregroundColor: Colors.white),
+        icon: const Icon(CupertinoIcons.slider_horizontal_3),
+        label: Text(o == null ? 'Плеер' : (o.offline ? 'Офлайн' : o.provider.title)),
+      ),
     ];
-    if (index > 0) {
-      widgets.add(IconButton(
-          tooltip: 'Предыдущая серия',
-          icon: const Icon(Icons.skip_previous, color: Colors.white),
-          onPressed: () => _go(index - 1)));
-    }
-    if (index + 1 < widget.episodes.length) {
-      widgets.add(IconButton(
-          tooltip: 'Следующая серия', icon: const Icon(Icons.skip_next, color: Colors.white), onPressed: () => _go(index + 1)));
-    }
-    if (options.length > 1) {
-      widgets.add(_menuButton<_Option>(Icons.dns, 'Плеер', [for (final x in options) (x, x.label, x == o)], _choose));
-    }
-    if (o?.provider == Provider.kinoton && !o!.offline) {
-      final dubs = o.source.dubs;
-      if (dubs.length > 1) {
-        widgets.add(_menuButton<int>(Icons.record_voice_over, 'Озвучка',
-            [for (var i = 0; i < dubs.length; i++) (i, dubs[i].name, i == o.dub)], (i) => _kinoton(dub: i)));
-      }
-      final vs = dubs[o.dub].variants;
-      widgets.add(_menuButton<int>(Icons.hd, 'Качество', [for (final v in vs) (v.height, '${v.height}p', v.height == o.height)],
-          (h) => _kinoton(height: h),
-          text: '${o.height}p'));
-    } else {
-      final audio = _audioTracks;
-      if (audio.length > 1) {
-        final sel = player.state.track.audio;
-        widgets.add(_menuButton<AudioTrack>(Icons.record_voice_over, 'Озвучка',
-            [for (var i = 0; i < audio.length; i++) (audio[i], _audioName(audio[i], i, audio), audio[i].id == sel.id)],
-            player.setAudioTrack));
-      }
-      final video = _videoTracks;
-      if (video.length > 1) {
-        final sel = player.state.track.video;
-        final auto = sel.id == 'auto';
-        String name(VideoTrack t) => '${HLS.nominalHeight(t.w ?? 0, t.h ?? 0)}p';
-        final sorted = [...video]..sort((a, b) => (b.h ?? 0).compareTo(a.h ?? 0));
-        final seen = <String>{};
-        final unique = sorted.where((t) => seen.add(name(t))).toList();
-        widgets.add(_menuButton<VideoTrack>(
-          Icons.hd,
-          'Качество',
-          [(VideoTrack.auto(), 'Авто', auto), for (final t in unique) (t, name(t), t.id == sel.id)],
-          player.setVideoTrack,
-          text: auto ? 'Авто' : (video.any((t) => t.id == sel.id) ? name(video.firstWhere((t) => t.id == sel.id)) : 'Авто'),
-        ));
-      }
-    }
-    return widgets;
   }
 
   @override
@@ -329,11 +395,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
       seekOnDoubleTap: true,
+      bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
     );
     final desktop = MaterialDesktopVideoControlsThemeData(
       topButtonBar: top,
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
+      bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
     );
     return Scaffold(
       backgroundColor: Colors.black,
@@ -345,13 +413,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
           fullscreen: desktop,
           child: Stack(children: [
             Positioned.fill(child: Video(controller: controller, controls: AdaptiveVideoControls)),
-            if (status != null && error == null)
+            if ((status != null || buffering) && error == null)
               IgnorePointer(
                 child: Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     const CircularProgressIndicator(color: Colors.white),
-                    const SizedBox(height: 12),
-                    Text(status!, style: const TextStyle(color: Colors.white70)),
+                    if (status != null) ...[
+                      const SizedBox(height: 12),
+                      Text(status!, style: const TextStyle(color: Colors.white70)),
+                    ],
                   ]),
                 ),
               ),

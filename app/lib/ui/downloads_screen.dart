@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -31,13 +32,13 @@ class DownloadsScreen extends StatelessWidget {
             title: const Text('Загрузки'),
             leading: IconButton(
               tooltip: 'Добавить видео с устройства',
-              icon: const Icon(Icons.file_download_outlined),
+              icon: const Icon(CupertinoIcons.tray_arrow_down),
               onPressed: () => _import(context),
             ),
           ),
           body: dc.items.isEmpty
               ? const EmptyView(
-                  icon: Icons.download_for_offline_outlined,
+                  icon: CupertinoIcons.arrow_down_circle,
                   title: 'Здесь будут скачанные фильмы и серии',
                   text: 'Открой фильм и нажми кнопку загрузки, а у сериала выбери нужные серии. '
                       'Видео с другого своего устройства: там в загрузках нажми «Отправить на устройство», '
@@ -84,7 +85,7 @@ class DownloadsScreen extends StatelessWidget {
           subtitle: Text('${items.length} шт. · ${formatBytes(items.fold(0, (a, i) => a + (i.total > i.written ? i.total : i.written)))}',
               style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           trailing: PopupMenuButton<String>(
-            icon: const Icon(Icons.more_horiz),
+            icon: const Icon(CupertinoIcons.ellipsis),
             itemBuilder: (_) => [
               if (done.isNotEmpty) const PopupMenuItem(value: 'send', child: Text('Отправить всё на устройство')),
               const PopupMenuItem(value: 'pause', child: Text('Поставить всё на паузу')),
@@ -130,7 +131,7 @@ class DownloadsScreen extends StatelessWidget {
       key: ValueKey(i.id),
       direction: DismissDirection.endToStart,
       background: Container(
-          alignment: Alignment.centerRight, padding: const EdgeInsets.only(right: 20), color: Colors.red, child: const Icon(Icons.delete)),
+          alignment: Alignment.centerRight, padding: const EdgeInsets.only(right: 20), color: Colors.red, child: const Icon(CupertinoIcons.trash)),
       onDismissed: (_) => dc.delete(i.id),
       child: ListTile(
         dense: true,
@@ -150,13 +151,13 @@ class DownloadsScreen extends StatelessWidget {
           DownloadState.done => Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(
                   tooltip: 'Отправить на устройство',
-                  icon: const Icon(Icons.send_to_mobile_outlined),
+                  icon: const Icon(CupertinoIcons.device_phone_portrait),
                   onPressed: () => showSendSheet(context, [i])),
-              const Icon(Icons.play_circle_fill, color: AppColors.accent),
+              const Icon(CupertinoIcons.play_circle_fill, color: AppColors.accent),
             ]),
           DownloadState.downloading || DownloadState.queued =>
-            IconButton(icon: const Icon(Icons.pause_circle_outline), onPressed: () => dc.pause(i.id)),
-          _ => IconButton(icon: const Icon(Icons.refresh), onPressed: () => dc.resume(i.id)),
+            IconButton(icon: const Icon(CupertinoIcons.pause_circle), onPressed: () => dc.pause(i.id)),
+          _ => IconButton(icon: const Icon(CupertinoIcons.arrow_clockwise), onPressed: () => dc.resume(i.id)),
         },
       ),
     );
@@ -253,12 +254,12 @@ class _SendSheetState extends State<_SendSheet> {
               else
                 for (final p in peers)
                   ListTile(
-                    leading: const Icon(Icons.devices),
+                    leading: const Icon(CupertinoIcons.device_laptop),
                     title: Text(p.name),
                     subtitle: Text(p.host, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
                     trailing: sending == p.name
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.send),
+                        : const Icon(CupertinoIcons.paperplane_fill),
                     onTap: sending == null ? () => _send(p) : null,
                   ),
               if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),

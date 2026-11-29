@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -7,6 +8,8 @@ import 'core/downloads.dart';
 import 'core/library.dart';
 import 'core/site.dart';
 import 'core/transfer.dart';
+import 'core/settings.dart';
+import 'core/updater.dart';
 import 'ui/catalog.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/home.dart';
@@ -26,7 +29,8 @@ Future<void> main() async {
   await Account.shared.load();
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
-  Diag.log('app', 'launch', {'version': '2.1.0'});
+  await Settings.shared.load();
+  Diag.log('app', 'launch', {'version': '2.2.0'});
   runApp(const KinoGoApp());
 }
 
@@ -99,6 +103,12 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     TransferServer.shared.start();
     Account.shared.startPeriodicSync();
     Account.shared.syncNow();
+    Updater.shared.addListener(_update);
+    Future.delayed(const Duration(seconds: 3), Updater.shared.check);
+  }
+
+  void _update() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -106,6 +116,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     SiteClient.shared.verification.removeListener(_verify);
     TransferServer.shared.removeListener(_transfer);
+    Updater.shared.removeListener(_update);
     super.dispose();
   }
 
@@ -115,6 +126,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
       Account.shared.syncNow();
       Account.shared.startPeriodicSync();
       TransferServer.shared.start();
+      Updater.shared.check();
     } else if (state == AppLifecycleState.paused) {
       Account.shared.syncNow();
       Account.shared.stopPeriodicSync();
@@ -173,11 +185,11 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 800;
     const dest = [
-      (Icons.home_outlined, Icons.home_rounded, 'Главная'),
-      (Icons.search, Icons.search, 'Поиск'),
-      (Icons.grid_view_outlined, Icons.grid_view_rounded, 'Каталог'),
-      (Icons.video_library_outlined, Icons.video_library_rounded, 'Моё'),
-      (Icons.download_for_offline_outlined, Icons.download_for_offline_rounded, 'Загрузки'),
+      (CupertinoIcons.house, CupertinoIcons.house_fill, 'Главная'),
+      (CupertinoIcons.search, CupertinoIcons.search, 'Поиск'),
+      (CupertinoIcons.square_grid_2x2, CupertinoIcons.square_grid_2x2_fill, 'Каталог'),
+      (CupertinoIcons.square_stack, CupertinoIcons.square_stack_fill, 'Моё'),
+      (CupertinoIcons.arrow_down_circle, CupertinoIcons.arrow_down_circle_fill, 'Загрузки'),
     ];
     void select(int i) {
       if (i == tab) {
@@ -194,6 +206,42 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
       _tab(2, const CatalogScreen()),
       _tab(3, const LibraryScreen()),
       _tab(4, const DownloadsScreen()),
+      if (Updater.shared.show)
+        Positioned(
+          left: 12,
+          right: 12,
+          top: MediaQuery.paddingOf(context).top + 8,
+          child: Center(
+            child: Material(
+              color: const Color(0xF22C2C2E),
+              borderRadius: BorderRadius.circular(14),
+              elevation: 6,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 460),
+                padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                child: Row(children: [
+                  const Icon(CupertinoIcons.arrow_down_circle_fill, color: AppColors.accent, size: 28),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text('Доступна версия ${Updater.shared.available!.version}',
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      if (Updater.shared.available!.notes.isNotEmpty)
+                        Text(Updater.shared.available!.notes,
+                            maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: AppColors.secondary)),
+                    ]),
+                  ),
+                  TextButton(onPressed: Updater.shared.install, child: const Text('Обновить')),
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.xmark, size: 18, color: AppColors.secondary),
+                    onPressed: Updater.shared.dismiss,
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
       if (out != null)
         Positioned(
           left: 16,

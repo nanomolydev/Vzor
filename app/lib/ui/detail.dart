@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../core/downloads.dart';
@@ -128,7 +129,7 @@ class _DetailScreenState extends State<DetailScreen> {
               padding: const EdgeInsets.all(6),
               child: CircleAvatar(
                 backgroundColor: Colors.black45,
-                child: IconButton(icon: const Icon(Icons.arrow_back, size: 20), onPressed: () => Navigator.maybePop(context)),
+                child: IconButton(icon: const Icon(CupertinoIcons.chevron_back, size: 20), onPressed: () => Navigator.maybePop(context)),
               ),
             ),
             flexibleSpace: FlexibleSpaceBar(
@@ -247,7 +248,7 @@ class _DetailScreenState extends State<DetailScreen> {
         padding: const EdgeInsets.symmetric(vertical: 13),
         decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(s?.icon ?? Icons.add, color: s?.color ?? Colors.white, size: 20),
+          Icon(s?.icon ?? CupertinoIcons.plus, color: s?.color ?? Colors.white, size: 20),
           const SizedBox(width: 8),
           Text(s?.title ?? 'Добавить в мой список', style: const TextStyle(fontWeight: FontWeight.w600)),
         ]),
@@ -296,7 +297,7 @@ class _DetailScreenState extends State<DetailScreen> {
               onPressed: resume == null ? null : () => _play(resume),
               icon: loadingStreams
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.play_arrow_rounded, size: 26),
+                  : const Icon(CupertinoIcons.play_fill, size: 26),
               label: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             ),
           ),
@@ -304,9 +305,9 @@ class _DetailScreenState extends State<DetailScreen> {
         const SizedBox(width: 8),
         square(
           dl == null
-              ? const Icon(Icons.download_rounded)
+              ? const Icon(CupertinoIcons.arrow_down_to_line)
               : dl.state == DownloadState.done
-                  ? const Icon(Icons.download_done_rounded, color: Colors.greenAccent)
+                  ? const Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent)
                   : SizedBox(
                       width: 22,
                       height: 22,
@@ -327,7 +328,7 @@ class _DetailScreenState extends State<DetailScreen> {
               width: 52,
               height: 52,
               decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.more_horiz),
+              child: const Icon(CupertinoIcons.ellipsis),
             ),
           ),
         ],
@@ -406,7 +407,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     bottom: 0,
                     child: LinearProgressIndicator(value: p.fraction, minHeight: 3, color: AppColors.accent, backgroundColor: Colors.black54),
                   ),
-                if (watched) const ColoredBox(color: Color(0x88000000), child: Center(child: Icon(Icons.check_circle, color: Colors.greenAccent))),
+                if (watched) const ColoredBox(color: Color(0x88000000), child: Center(child: Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent))),
               ]),
             ),
           ),
@@ -429,7 +430,7 @@ class _DetailScreenState extends State<DetailScreen> {
             Padding(
               padding: const EdgeInsets.only(left: 8),
               child: dl.state == DownloadState.done
-                  ? const Icon(Icons.download_done, color: Colors.greenAccent, size: 20)
+                  ? const Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent, size: 20)
                   : SizedBox(width: 18, height: 18, child: CircularProgressIndicator(value: dl.total > 0 ? dl.progress : null, strokeWidth: 2)),
             ),
         ]),

@@ -1,9 +1,12 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/account.dart';
 import '../core/library.dart';
 import 'diagnostics.dart';
+import 'settings_screen.dart';
+import '../core/updater.dart';
 import 'widgets.dart';
 
 enum LibrarySort {
@@ -63,7 +66,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([Library.shared, WatchHistory.shared, Account.shared]),
+      listenable: Listenable.merge([Library.shared, WatchHistory.shared, Account.shared, Updater.shared]),
       builder: (context, _) {
         final all = Library.shared.entries.values.toList();
         final list = all.where(_matches).toList()
@@ -78,9 +81,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return Scaffold(
           appBar: AppBar(
             leading: IconButton(
-              tooltip: 'Аккаунт',
-              icon: Icon(signedIn ? Icons.account_circle : Icons.person_add_alt_1),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AccountScreen())),
+              tooltip: 'Настройки',
+              icon: Badge(
+                isLabelVisible: !signedIn || Updater.shared.available != null,
+                smallSize: 8,
+                child: const Icon(CupertinoIcons.gear),
+              ),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
             ),
             title: searching
                 ? TextField(
@@ -91,7 +98,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : const Text('Моё'),
             actions: [
               IconButton(
-                icon: Icon(searching ? Icons.close : Icons.search),
+                icon: Icon(searching ? CupertinoIcons.xmark : CupertinoIcons.search),
                 onPressed: () => setState(() {
                   searching = !searching;
                   if (!searching) query = '';
@@ -99,12 +106,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               IconButton(
                 tooltip: 'История',
-                icon: const Icon(Icons.history),
+                icon: const Icon(CupertinoIcons.clock),
                 onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryScreen())),
               ),
               PopupMenuButton<LibrarySort>(
                 tooltip: 'Сортировка',
-                icon: const Icon(Icons.swap_vert),
+                icon: const Icon(CupertinoIcons.arrow_up_arrow_down),
                 initialValue: sort,
                 itemBuilder: (_) => [for (final s in LibrarySort.values) PopupMenuItem(value: s, child: Text(s.title))],
                 onSelected: (s) {
@@ -143,10 +150,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 hasScrollBody: false,
                 child: all.isEmpty
                     ? const EmptyView(
-                        icon: Icons.video_library_outlined,
+                        icon: CupertinoIcons.square_stack,
                         title: 'Здесь будет всё, что ты смотришь',
                         text: 'Начни смотреть или нажми «Добавить в мой список» на странице фильма')
-                    : const EmptyView(icon: Icons.filter_alt_off_outlined, title: 'Ничего не подходит под фильтры'),
+                    : const EmptyView(icon: CupertinoIcons.line_horizontal_3_decrease, title: 'Ничего не подходит под фильтры'),
               )
             else
               SliverPadding(
@@ -186,14 +193,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ListTile(
               leading: Icon(s.icon, color: s.color),
               title: Text(s.title),
-              trailing: s == e.status ? const Icon(Icons.check) : null,
+              trailing: s == e.status ? const Icon(CupertinoIcons.checkmark) : null,
               onTap: () {
                 Library.shared.set(e.media, s);
                 Navigator.pop(c);
               },
             ),
           ListTile(
-            leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            leading: const Icon(CupertinoIcons.trash, color: Colors.redAccent),
             title: const Text('Убрать из списка', style: TextStyle(color: Colors.redAccent)),
             onTap: () {
               Library.shared.set(e.media, null);
@@ -293,7 +300,7 @@ class HistoryScreen extends StatelessWidget {
               ),
           ]),
           body: h.isEmpty
-              ? const EmptyView(icon: Icons.history, title: 'История пуста')
+              ? const EmptyView(icon: CupertinoIcons.clock, title: 'История пуста')
               : ListView.separated(
                   padding: const EdgeInsets.all(16),
                   itemCount: h.length,
@@ -307,7 +314,7 @@ class HistoryScreen extends StatelessWidget {
                           alignment: Alignment.centerRight,
                           padding: const EdgeInsets.only(right: 20),
                           color: Colors.red,
-                          child: const Icon(Icons.delete)),
+                          child: const Icon(CupertinoIcons.trash)),
                       onDismissed: (_) => WatchHistory.shared.remove(e),
                       child: InkWell(
                         onTap: () => openMedia(context, e.media),
@@ -369,13 +376,13 @@ class _AccountScreenState extends State<AccountScreen> {
           appBar: AppBar(title: const Text('Аккаунт'), actions: [
             IconButton(
               tooltip: 'Диагностика',
-              icon: const Icon(Icons.settings_outlined),
+              icon: const Icon(CupertinoIcons.gear),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiagnosticsScreen())),
             ),
           ]),
           body: ListView(padding: const EdgeInsets.all(20), children: [
             if (s != null) ...[
-              const Icon(Icons.account_circle, size: 72, color: AppColors.accent),
+              const Icon(CupertinoIcons.person_crop_circle_fill, size: 72, color: AppColors.accent),
               const SizedBox(height: 10),
               Text(s.email, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
               const SizedBox(height: 18),
@@ -397,7 +404,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 onPressed: a.syncing ? null : a.syncNow,
                 icon: a.syncing
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.sync),
+                    : const Icon(CupertinoIcons.arrow_2_circlepath),
                 label: const Text('Синхронизировать сейчас'),
               ),
               const SizedBox(height: 10),

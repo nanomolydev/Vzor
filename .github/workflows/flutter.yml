@@ -50,8 +50,31 @@ jobs:
           mkdir -p ../out Payload
           cp -r build/ios/iphoneos/Runner.app Payload/KinoGo.app
           zip -qry ../out/KinoGo-ios-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with: { name: ios, path: out/* }
+      - name: Publish IPA and update LiveContainer source
+        working-directory: .
+        run: |
+          gh release view flutter-latest >/dev/null 2>&1 || \
+            gh release create flutter-latest --prerelease --title "KinoGo 2 (Flutter)" --notes "Сборки для всех устройств"
+          gh release upload flutter-latest out/KinoGo-ios-unsigned.ipa --clobber
+          python3 - <<'PY'
+          import json, os, re, datetime
+          ver = re.search(r'^version:\s*([0-9.]+)', open('app/pubspec.yaml').read(), re.M).group(1)
+          size = os.path.getsize('out/KinoGo-ios-unsigned.ipa')
+          p = 'apps-flutter.json'
+          src = json.load(open(p))
+          v = src['apps'][0]['versions'][0]
+          v.update(version=ver, size=size, date=datetime.date.today().isoformat(),
+                   localizedDescription=(os.environ.get('NOTES') or '').splitlines()[0] if os.environ.get('NOTES') else v['localizedDescription'])
+          json.dump(src, open(p, 'w'), ensure_ascii=False, indent=2)
+          open(p, 'a').write('\n')
+          PY
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add apps-flutter.json
+          git diff --cached --quiet || { git commit -m "apps-flutter.json: $(grep -m1 '"version"' apps-flutter.json | tr -dc '0-9.')" && git pull --rebase -q && git push; }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
 
   macos:
     runs-on: macos-15
@@ -100,7 +123,7 @@ jobs:
         with: { name: linux, path: out/* }
 
   release:
-    needs: [android, ios, macos, windows, linux]
+    needs: [android, macos, windows, linux]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     defaults:
@@ -117,24 +140,3 @@ jobs:
           gh release view flutter-latest >/dev/null 2>&1 || \
             gh release create flutter-latest --prerelease --title "KinoGo 2 (Flutter)" --notes "Сборки для всех устройств"
           gh release upload flutter-latest files/* --clobber
-      - name: Update LiveContainer source
-        if: hashFiles('files/KinoGo-ios-unsigned.ipa') != ''
-        run: |
-          python3 - <<'PY'
-          import json, os, re, datetime
-          ver = re.search(r'^version:\s*([0-9.]+)', open('app/pubspec.yaml').read(), re.M).group(1)
-          size = os.path.getsize('files/KinoGo-ios-unsigned.ipa')
-          p = 'apps-flutter.json'
-          src = json.load(open(p))
-          v = src['apps'][0]['versions'][0]
-          v.update(version=ver, size=size, date=datetime.date.today().isoformat(),
-                   localizedDescription=(os.environ.get('NOTES') or '').splitlines()[0] if os.environ.get('NOTES') else v['localizedDescription'])
-          json.dump(src, open(p, 'w'), ensure_ascii=False, indent=2)
-          open(p, 'a').write('\n')
-          PY
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add apps-flutter.json
-          git diff --cached --quiet || { git commit -m "apps-flutter.json: $(grep -m1 '"version"' apps-flutter.json | tr -dc '0-9.')" && git pull --rebase -q && git push; }
-        env:
-          NOTES: ${{ github.event.head_commit.message }}

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -28,14 +29,14 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     final events = Diag.recent.reversed.toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Диагностика'), actions: [
-        IconButton(tooltip: 'Обновить', icon: const Icon(Icons.refresh), onPressed: () => setState(() {})),
+        IconButton(tooltip: 'Обновить', icon: const Icon(CupertinoIcons.arrow_clockwise), onPressed: () => setState(() {})),
       ]),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.all(16),
           child: SizedBox(
             width: double.infinity,
-            child: FilledButton.icon(onPressed: _share, icon: const Icon(Icons.ios_share), label: const Text('Поделиться отчётом')),
+            child: FilledButton.icon(onPressed: _share, icon: const Icon(CupertinoIcons.share), label: const Text('Поделиться отчётом')),
           ),
         ),
         Expanded(

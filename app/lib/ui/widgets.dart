@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -212,7 +213,7 @@ class ErrorView extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(28),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.wifi_off_rounded, size: 42, color: AppColors.secondary),
+            const Icon(CupertinoIcons.wifi_slash, size: 42, color: AppColors.secondary),
             const SizedBox(height: 14),
             Text('$error', textAlign: TextAlign.center, style: const TextStyle(color: AppColors.secondary)),
             const SizedBox(height: 14),
@@ -289,7 +290,7 @@ class _PagedGridState extends State<PagedGrid> {
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty && error != null) return ErrorView(error!, onRetry: _next);
-    if (items.isEmpty && !loading) return const EmptyView(icon: Icons.search_off, title: 'Ничего не найдено');
+    if (items.isEmpty && !loading) return const EmptyView(icon: CupertinoIcons.search, title: 'Ничего не найдено');
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n.metrics.pixels > n.metrics.maxScrollExtent - 800) _next();

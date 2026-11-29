@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:convert';
 import 'dart:io';
 
@@ -42,10 +43,10 @@ class DiskStore {
 }
 
 enum WatchStatus {
-  watching('Смотрю', Icons.play_circle_fill, Color(0xFFFF5A36)),
-  planned('Буду смотреть', Icons.bookmark, Colors.blue),
-  completed('Просмотрено', Icons.check_circle, Colors.green),
-  dropped('Брошено', Icons.cancel, Colors.grey);
+  watching('Смотрю', CupertinoIcons.play_circle_fill, Color(0xFFFF5A36)),
+  planned('Буду смотреть', CupertinoIcons.bookmark_fill, Colors.blue),
+  completed('Просмотрено', CupertinoIcons.checkmark_circle_fill, Colors.green),
+  dropped('Брошено', CupertinoIcons.xmark_circle_fill, Colors.grey);
 
   const WatchStatus(this.title, this.icon, this.color);
   final String title;

@@ -1,0 +1,179 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/account.dart';
+import '../core/models.dart';
+import '../core/settings.dart';
+import '../core/transfer.dart';
+import '../core/updater.dart';
+import 'diagnostics.dart';
+import 'library_screen.dart';
+import 'widgets.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool checking = false;
+
+  Widget _section(String title, List<Widget> children) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+            child: Text(title.toUpperCase(),
+                style: const TextStyle(color: AppColors.secondary, fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+          Container(
+            decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),
+            child: Column(children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) const Divider(height: 1, indent: 52, color: Color(0x22FFFFFF)),
+                children[i],
+              ],
+            ]),
+          ),
+        ]),
+      );
+
+  Widget _icon(IconData i, Color c) => Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(7)),
+        child: Icon(i, size: 18, color: Colors.white),
+      );
+
+  Future<void> _rename() async {
+    final c = TextEditingController(text: TransferServer.shared.name);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Имя устройства'),
+        content: TextField(controller: c, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    TransferServer.shared.name = name;
+    (await SharedPreferences.getInstance()).setString('transfer.name', name);
+    Realtime.shared.announce();
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([Account.shared, Settings.shared, Updater.shared]),
+      builder: (context, _) {
+        final a = Account.shared;
+        final st = Settings.shared;
+        final up = Updater.shared;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Настройки')),
+          body: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
+            _section('Аккаунт и синхронизация', [
+              ListTile(
+                leading: _icon(CupertinoIcons.person_fill, Colors.blue),
+                title: Text(a.session?.email ?? 'Войти или создать аккаунт'),
+                subtitle: Text(
+                  a.session == null
+                      ? '«Моё» и история будут одинаковыми на всех устройствах'
+                      : (a.error ?? a.cloudSummary ?? 'Вход выполнен'),
+                  style: TextStyle(color: a.error != null ? Colors.redAccent : AppColors.secondary, fontSize: 12),
+                ),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AccountScreen())),
+              ),
+              if (a.session != null)
+                ListTile(
+                  leading: _icon(CupertinoIcons.arrow_2_circlepath, Colors.green),
+                  title: const Text('Синхронизировать сейчас'),
+                  subtitle: a.lastSync == null
+                      ? null
+                      : Text('Последняя: ${TimeOfDay.fromDateTime(a.lastSync!).format(context)}',
+                          style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+                  trailing: a.syncing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+                  onTap: a.syncing ? null : a.syncNow,
+                ),
+            ]),
+            _section('Плеер', [
+              ListTile(
+                leading: _icon(CupertinoIcons.play_rectangle_fill, AppColors.accent),
+                title: const Text('Плеер по умолчанию'),
+                trailing: DropdownButton<Provider?>(
+                  value: st.provider,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: null, child: Text('Авто')),
+                    DropdownMenuItem(value: Provider.collaps, child: Text('CCDN')),
+                    DropdownMenuItem(value: Provider.kinoton, child: Text('KINOGO')),
+                  ],
+                  onChanged: st.setProvider,
+                ),
+              ),
+              ListTile(
+                leading: _icon(CupertinoIcons.slider_horizontal_3, Colors.purple),
+                title: const Text('Качество CCDN'),
+                subtitle: const Text('1080p нагружает телефон сильнее', style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: DropdownButton<CollapsMode>(
+                  value: st.collaps,
+                  underline: const SizedBox.shrink(),
+                  items: [for (final m in CollapsMode.values) DropdownMenuItem(value: m, child: Text(m.title))],
+                  onChanged: (v) => st.setCollaps(v ?? CollapsMode.auto),
+                ),
+              ),
+              SwitchListTile(
+                secondary: _icon(CupertinoIcons.forward_end_fill, Colors.teal),
+                title: const Text('Следующая серия автоматически'),
+                value: st.autoNext,
+                onChanged: st.setAutoNext,
+              ),
+            ]),
+            _section('Передача видео', [
+              ListTile(
+                leading: _icon(CupertinoIcons.device_phone_portrait, Colors.indigo),
+                title: const Text('Имя устройства'),
+                subtitle: Text(TransferServer.shared.name, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: const Icon(CupertinoIcons.pencil, size: 18, color: AppColors.secondary),
+                onTap: _rename,
+              ),
+            ]),
+            _section('Приложение', [
+              ListTile(
+                leading: _icon(CupertinoIcons.arrow_down_circle_fill, Colors.orange),
+                title: Text(up.available != null ? 'Обновить до ${up.available!.version}' : 'Проверить обновления'),
+                subtitle: Text('Установлена версия ${up.current.isEmpty ? '…' : up.current}',
+                    style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: checking ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+                onTap: () async {
+                  if (up.available != null) return up.install();
+                  setState(() => checking = true);
+                  await up.check(force: true);
+                  if (!mounted) return;
+                  setState(() => checking = false);
+                  if (up.available == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('У тебя последняя версия')));
+                  }
+                },
+              ),
+              ListTile(
+                leading: _icon(CupertinoIcons.wrench_fill, Colors.grey),
+                title: const Text('Диагностика'),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiagnosticsScreen())),
+              ),
+            ]),
+          ]),
+        );
+      },
+    );
+  }
+}

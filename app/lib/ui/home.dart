@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -227,7 +228,7 @@ class _HeroPagerState extends State<HeroPager> {
                         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      icon: const Icon(Icons.play_arrow_rounded),
+                      icon: const Icon(CupertinoIcons.play_fill),
                       label: const Text('Смотреть', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                     ),
                   ]),
@@ -284,7 +285,7 @@ class ContinueCard extends StatelessWidget {
                         begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xCC000000)]),
                   ),
                 ),
-                const Center(child: Icon(Icons.play_circle_fill_rounded, size: 40, color: Colors.white70)),
+                const Center(child: Icon(CupertinoIcons.play_circle_fill, size: 40, color: Colors.white70)),
                 Positioned(
                   left: 8,
                   bottom: 10,

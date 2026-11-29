@@ -54,9 +54,10 @@ jobs:
         working-directory: .
         run: |
           gh release view flutter-latest >/dev/null 2>&1 || \
-            gh release create flutter-latest --prerelease --title "Vzor" --notes "Сборки для всех устройств"
-          cp out/Vzor-ios-unsigned.ipa out/KinoGo-ios-unsigned.ipa  # old name, for 2.3 and earlier
-          gh release upload flutter-latest out/Vzor-ios-unsigned.ipa out/KinoGo-ios-unsigned.ipa --clobber
+            gh release create flutter-latest --title "Vzor" --notes "Сборки для всех устройств"
+          gh release upload flutter-latest out/Vzor-ios-unsigned.ipa --clobber
+          ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//; s/+.*//')
+          gh release edit flutter-latest --title "Vzor $ver" --prerelease=false --latest
           python3 - <<'PY'
           import json, os, re, datetime
           ver = re.search(r'^version:\s*([0-9.]+)', open('app/pubspec.yaml').read(), re.M).group(1)
@@ -139,6 +140,5 @@ jobs:
         run: |
           ls -la files
           gh release view flutter-latest >/dev/null 2>&1 || \
-            gh release create flutter-latest --prerelease --title "Vzor" --notes "Сборки для всех устройств"
-          cp files/Vzor-android-arm64.apk files/KinoGo-android-arm64.apk || true  # old name, for 2.3 and earlier
+            gh release create flutter-latest --title "Vzor" --notes "Сборки для всех устройств"
           gh release upload flutter-latest files/* --clobber

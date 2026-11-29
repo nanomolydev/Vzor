@@ -31,6 +31,28 @@ struct RootView: View {
                 return titles + ". Файлы появятся во вкладке «Загрузки»."
             } ?? "")
         }
+        .overlay(alignment: .bottom) {
+            if let o = transfer.outgoing {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: o.finished == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(o.finished == nil ? Theme.accent : .green)
+                        Text(o.finished == nil ? "Отправка на «\(o.peer)»" : "Отправлено на «\(o.peer)»")
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }
+                    ProgressView(value: o.fraction).tint(Theme.accent)
+                    Text("\(formatBytes(o.sent)) из \(formatBytes(o.total))" + (o.finished == nil && o.speed > 0 ? " · \(formatBytes(Int64(o.speed)))/с" : ""))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: 420)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 60)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut, value: transfer.outgoing == nil)
         .overlay(alignment: .top) {
             if let offer = transfer.autoReceived {
                 Label("Принимаю \(offer.files.count) файл(ов) с «\(offer.sender)»", systemImage: "arrow.down.circle.fill")

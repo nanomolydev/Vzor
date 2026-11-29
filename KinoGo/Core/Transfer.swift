@@ -80,6 +80,9 @@ final class TransferServer: ObservableObject {
 
     func noteAccountPeer(device: String, name: String, host: String, port: Int) {
         guard device != RealtimeSync.shared.deviceID, port > 0, !host.isEmpty else { return }
+        if accountPeers[device]?.host != host || accountPeers[device]?.port != port {
+            Diag.log("transfer", "account-peer", ["name": name, "host": host, "port": port])
+        }
         accountPeers[device] = AccountPeer(name: name, host: host, port: port, seen: Date())
     }
 
@@ -115,7 +118,10 @@ final class TransferServer: ObservableObject {
         return n
     }
 
+    nonisolated(unsafe) static var diagKey: String?
+
     func startInbox() {
+        Self.diagKey = Account.shared.session?.userID
         guard listener == nil else { return }
         error = nil
         if pin.isEmpty { pin = String(format: "%04d", Int.random(in: 0...9999)) }
@@ -206,6 +212,13 @@ final class TransferServer: ObservableObject {
         let (_, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw TransferError.rejected }
         UIApplication.shared.isIdleTimerDisabled = true
+        let total = files.reduce(Int64(0)) { $0 + $1.size }
+        if var o = outgoing, o.finished == nil {
+            o.total += total
+            outgoing = o
+        } else {
+            outgoing = Outgoing(peer: peer.name, total: total, startBytes: counter.snapshot.0)
+        }
         Diag.log("transfer", "offer-sent", ["files": files.count])
     }
 
@@ -243,10 +256,39 @@ final class TransferServer: ObservableObject {
     }
 
     private func tick() {
+        Self.diagKey = Account.shared.session?.userID
         let s = counter.snapshot
+        let delta = s.0 - sentBytes
         sentBytes = s.0
         activeConnections = s.1
+        guard var o = outgoing else { return }
+        o.speed = o.speed == 0 ? Double(delta) : o.speed * 0.6 + Double(delta) * 0.4
+        o.sent = min(o.total, sentBytes - o.startBytes)
+        if delta > 0 { o.lastActivity = Date() }
+        if o.sent >= o.total {
+            if o.finished == nil { o.finished = Date(); Diag.log("transfer", "send-done", ["bytes": o.total]) }
+        }
+        if let f = o.finished, Date().timeIntervalSince(f) > 4 { outgoing = nil; idleIfDone(); return }
+        if o.finished == nil, Date().timeIntervalSince(o.lastActivity) > 90 { outgoing = nil; idleIfDone(); return }
+        outgoing = o
     }
+
+    private func idleIfDone() {
+        if !running { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    /// What this device is currently sending, for the progress banner.
+    struct Outgoing {
+        var peer: String
+        var total: Int64
+        var startBytes: Int64
+        var sent: Int64 = 0
+        var speed: Double = 0
+        var lastActivity = Date()
+        var finished: Date?
+        var fraction: Double { total > 0 ? Double(sent) / Double(total) : 0 }
+    }
+    @Published var outgoing: Outgoing?
 }
 
 private final class HTTPPeer: @unchecked Sendable {
@@ -324,6 +366,18 @@ private final class HTTPPeer: @unchecked Sendable {
             let received = offer
             Task { @MainActor in TransferServer.shared.received(received) }
             return send(200, "ok")
+        }
+        if comps.path == "/diag" {
+            // Diagnostics for the owner's other devices: the key is the account ID, never shown to strangers.
+            guard let key = TransferServer.diagKey, !key.isEmpty,
+                  comps.queryItems?.first(where: { $0.name == "key" })?.value == key else { return send(401, "no") }
+            var out = Data()
+            if let url = Diag.exportFile(), let d = try? Data(contentsOf: url) { out.append(d) }
+            for name in ["library", "tombstones", "progress2", "history2"] {
+                out.append(Data("\n=== FILE \(name).json ===\n".utf8))
+                if let d = try? Data(contentsOf: DiskStore.dir.appendingPathComponent("\(name).json")) { out.append(d) }
+            }
+            return send(200, out, type: "text/plain; charset=utf-8")
         }
         guard comps.queryItems?.first(where: { $0.name == "pin" })?.value == pin else { return send(401, "wrong pin") }
         var headers: [String: String] = [:]

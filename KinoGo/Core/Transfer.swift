@@ -9,6 +9,8 @@ struct TransferOffer: Codable, Identifiable {
     var pin: String
     var files: [RemoteFile]
     var host: String?
+    /// Sender's KinoGo account; offers between devices of the same account are taken without asking.
+    var account: String?
 
     var base: String? {
         guard let host else { return nil }
@@ -149,7 +151,8 @@ final class TransferServer: ObservableObject {
         var req = URLRequest(url: URL(string: base + "/offer")!, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(TransferOffer(sender: name, port: port, pin: pin, files: files))
+        req.httpBody = try JSONEncoder().encode(TransferOffer(sender: name, port: port, pin: pin, files: files,
+                                                                account: Account.shared.session?.userID))
         let (_, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw TransferError.rejected }
         UIApplication.shared.isIdleTimerDisabled = true
@@ -157,10 +160,19 @@ final class TransferServer: ObservableObject {
     }
 
     fileprivate func received(_ offer: TransferOffer) {
+        let mine = offer.account != nil && offer.account == Account.shared.session?.userID
+        Diag.log("transfer", "offer-received", ["files": offer.files.count, "from": offer.sender, "auto": mine])
+        if mine, let base = offer.base {
+            DownloadCenter.shared.enqueueTransfer(offer.files, base: base, pin: offer.pin)
+            autoReceived = offer
+            return
+        }
         guard incoming == nil else { return }
         incoming = offer
-        Diag.log("transfer", "offer-received", ["files": offer.files.count, "from": offer.sender])
     }
+
+    /// Last offer taken automatically, shown as a short banner.
+    @Published var autoReceived: TransferOffer?
 
     func accept() {
         guard let offer = incoming, let base = offer.base else { incoming = nil; return }

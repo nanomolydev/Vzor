@@ -289,18 +289,18 @@ struct SendToDeviceSheet: View {
                         .disabled(sending != nil)
                     }
                 } header: {
-                    Text("Телефоны в этой Wi-Fi сети")
+                    Text("Устройства в этой Wi-Fi сети")
                 } footer: {
-                    Text("На другом телефоне появится запрос «Принять». Пока идёт передача, держи KinoGo открытым на обоих телефонах. Если телефон не находится, выключи VPN на время передачи.")
+                    Text("На устройствах с твоим аккаунтом видео появится само, на чужих появится «Принять». Пока идёт передача, держи KinoGo открытым на обоих. Если устройство не находится, выключи VPN на время передачи.")
                 }
                 if let sent {
-                    Section { Text("Отправлено на «\(sent)». Подтверди приём на другом телефоне.").foregroundStyle(.green) }
+                    Section { Text("Отправлено на «\(sent)». Если там вошли в твой аккаунт, видео сразу появится в «Загрузках», иначе там нужно нажать «Принять».").foregroundStyle(.green) }
                 }
                 if let error = error ?? browser.error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("Отправить на телефон")
+            .navigationTitle("Отправить на устройство")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }

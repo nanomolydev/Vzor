@@ -31,6 +31,21 @@ struct RootView: View {
                 return titles + ". Файлы появятся во вкладке «Загрузки»."
             } ?? "")
         }
+        .overlay(alignment: .top) {
+            if let offer = transfer.autoReceived {
+                Label("Принимаю \(offer.files.count) файл(ов) с «\(offer.sender)»", systemImage: "arrow.down.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task(id: offer.id) {
+                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                        withAnimation { transfer.autoReceived = nil }
+                    }
+            }
+        }
+        .animation(.easeOut, value: transfer.autoReceived?.id)
         .task {
             TransferServer.shared.startInbox()
             Account.shared.startPeriodicSync()

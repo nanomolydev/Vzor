@@ -217,9 +217,18 @@ final class Account: ObservableObject {
                         throw AccountError.server(409, "облако меняется другим устройством, попробую позже")
                     }
                 }
-                WatchHistory.shared.replace(entries: merged.history, progress: merged.progress)
-                Library.shared.replace(merged.library)
-                Tombstones.replace(merged.tombstones)
+                // Anything the user did while we were waiting on the network must survive.
+                let now = SyncPayload(history: WatchHistory.shared.entries, progress: WatchHistory.shared.progress,
+                                      library: Library.shared.entries, tombstones: Tombstones.all)
+                let edited = Self.fingerprint(now) != Self.fingerprint(local)
+                let final = edited ? SyncPayload.merge(now, merged) : merged
+                if edited {
+                    rerun = true
+                    Diag.log("account", "edited-during-sync")
+                }
+                WatchHistory.shared.replace(entries: final.history, progress: final.progress)
+                Library.shared.replace(final.library)
+                Tombstones.replace(final.tombstones)
                 if changed { RealtimeSync.shared.notifyChanged() }
                 RealtimeSync.shared.connect(userID: session.userID, token: token)
                 lastSync = Date()
@@ -243,6 +252,11 @@ final class Account: ObservableObject {
     private static func fingerprint(_ p: SyncPayload) -> Data? {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
+        // Devices print the same date with slightly different digits; compare at millisecond precision.
+        enc.dateEncodingStrategy = .custom { date, encoder in
+            var c = encoder.singleValueContainer()
+            try c.encode((date.timeIntervalSinceReferenceDate * 1000).rounded())
+        }
         guard let raw = try? JSONEncoder().encode(p), let obj = try? JSONSerialization.jsonObject(with: raw),
               let again = try? JSONSerialization.data(withJSONObject: obj),
               let back = try? JSONDecoder().decode(SyncPayload.self, from: again) else { return nil }

@@ -55,7 +55,7 @@ struct DownloadsView: View {
                 VStack(spacing: 14) {
                     Image(systemName: "arrow.down.circle").font(.system(size: 54)).foregroundStyle(Theme.secondary)
                     Text("Здесь будут скачанные фильмы и серии").font(.headline)
-                    Text("Открой фильм и нажми кнопку загрузки, а у сериала выбери нужные серии. Видео с другого телефона можно получить по Wi-Fi или через AirDrop: сохрани файл в «Файлы» и нажми кнопку импорта слева вверху.")
+                    Text("Открой фильм и нажми кнопку загрузки, а у сериала выбери нужные серии. Видео с другого своего устройства: там в загрузках нажми «Отправить на телефон рядом», и оно сразу появится здесь.")
                         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(.white)
@@ -92,10 +92,9 @@ struct DownloadsView: View {
                                     }
                                     .contextMenu {
                                         if item.state == .done {
-                                            Button("Отправить на телефон рядом", systemImage: "iphone.radiowaves.left.and.right") {
+                                            Button("Отправить на устройство рядом", systemImage: "iphone.radiowaves.left.and.right") {
                                                 sendRequest = SendRequest(items: [item])
                                             }
-                                            Button("Отправить через AirDrop, Telegram…", systemImage: "square.and.arrow.up") { send([item]) }
                                         }
                                         Button("Удалить", systemImage: "trash", role: .destructive) { downloads.delete(item.id) }
                                     }
@@ -114,11 +113,8 @@ struct DownloadsView: View {
                                 Spacer()
                                 Menu {
                                     if group.items.contains(where: { $0.state == .done }) {
-                                        Button("Отправить всё на телефон рядом", systemImage: "iphone.radiowaves.left.and.right") {
+                                        Button("Отправить всё на устройство рядом", systemImage: "iphone.radiowaves.left.and.right") {
                                             sendRequest = SendRequest(items: group.items.filter { $0.state == .done })
-                                        }
-                                        Button("Отправить всё через AirDrop…", systemImage: "square.and.arrow.up") {
-                                            send(group.items.filter { $0.state == .done })
                                         }
                                     }
                                     Button("Поставить всё на паузу") { group.items.forEach { downloads.pause($0.id) } }

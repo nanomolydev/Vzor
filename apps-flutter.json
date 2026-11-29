@@ -15,10 +15,10 @@
       "versions": [
         {
           "version": "2.1.0",
-          "date": "2026-11-30",
-          "localizedDescription": "Все функции старой KinoGo: «Моё», история, аккаунт и синхронизация, загрузки, передача по Wi-Fi. Новое оформление.",
+          "date": "2026-11-29",
+          "localizedDescription": "apps-flutter.json 2.1.0; CI updates the source after each build",
           "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/flutter-latest/KinoGo-ios-unsigned.ipa",
-          "size": 16462464,
+          "size": 16462465,
           "minOSVersion": "15.0"
         }
       ]

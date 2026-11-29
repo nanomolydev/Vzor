@@ -1,0 +1,28 @@
+{
+  "name": "KinoGo 2",
+  "identifier": "com.kinogo.source.flutter",
+  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/apps-flutter.json",
+  "apps": [
+    {
+      "name": "KinoGo 2",
+      "bundleIdentifier": "com.kinogo.kinogo",
+      "developerName": "KinoGo",
+      "subtitle": "Фильмы и сериалы, версия на Flutter",
+      "localizedDescription": "Новая версия KinoGo на Flutter с плеером mpv: каталог, поиск, сезоны и серии, CCDN до 1080p, KINOGO, выбор озвучки и качества, продолжение просмотра. Ставится рядом со старой KinoGo.",
+      "iconURL": "https://raw.githubusercontent.com/nanomolydev/kinogo-ios/main/icon.png",
+      "tintColor": "ff5a36",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "2.0.0",
+          "date": "2026-11-30",
+          "localizedDescription": "Первая версия на Flutter",
+          "downloadURL": "https://github.com/nanomolydev/kinogo-ios/releases/download/flutter-latest/KinoGo-ios-unsigned.ipa",
+          "size": 15336473,
+          "minOSVersion": "15.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

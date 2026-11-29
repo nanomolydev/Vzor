@@ -3,6 +3,7 @@ name: Build IPA
 on:
   push:
     branches: [main]
+    paths-ignore: ['app/**', '.github/workflows/flutter.yml']
   workflow_dispatch:
 
 permissions:

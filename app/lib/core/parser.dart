@@ -1,0 +1,137 @@
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' as html;
+
+import 'models.dart';
+
+/// Turns a kinogo page into cards / detail. Same rules as the iOS extractor, but in Dart,
+/// so every platform (and the tests) share one implementation.
+class SiteParser {
+  static bool isChallenge(String page) {
+    final head = page.length > 4000 ? page.substring(0, 4000) : page;
+    if (RegExp(r'<title>\s*(Just a moment|Один момент|Attention Required|Checking your browser)', caseSensitive: false)
+        .hasMatch(head)) {
+      return true;
+    }
+    return (page.contains('challenge-platform') || page.contains('cf-turnstile')) && !page.contains('dle-content');
+  }
+
+  static PageData parse(String source, String pageUrl) {
+    final doc = html.parse(source);
+    final base = Uri.parse(pageUrl);
+
+    String abs(String? u) {
+      if (u == null || u.isEmpty) return '';
+      try {
+        return base.resolve(u.trim()).toString();
+      } catch (_) {
+        return '';
+      }
+    }
+
+    String txt(Element? el) => el == null ? '' : el.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    String src(Element? el) => el == null
+        ? ''
+        : abs(el.attributes['data-media-src'] ?? el.attributes['data-src'] ?? el.attributes['src']);
+    String big(String u) => u.replaceFirst(RegExp(r'/uploads/mini/[^/]+/'), '/uploads/mini/fullstory8/');
+    String rating(String s) {
+      final m = RegExp(r'\d+[.,]\d+').firstMatch(s);
+      return m == null ? '' : m.group(0)!.replaceAll(',', '.');
+    }
+
+    String field(Element root, String label) {
+      for (final line in root.querySelectorAll('.st-line')) {
+        final s = line.querySelector('span');
+        if (s != null && txt(s).startsWith(label)) return txt(line).substring(txt(s).length).trim();
+      }
+      return '';
+    }
+
+    (String, String) split(Element a) {
+      final sp = a.querySelector('span');
+      final full = txt(a);
+      if (sp == null) return (full, '');
+      final t = full.replaceFirst(txt(sp), '').trim();
+      return (t.isEmpty ? full : t, txt(sp).replaceAll(RegExp(r'[()]'), '').trim());
+    }
+
+    MediaItem fromTitle(Element a) {
+      final tt = a.attributes['title'] ?? '';
+      final m = RegExp(r'^(.*?)\s*\(([^)]*)\)\s*$').firstMatch(tt);
+      final th = src(a.querySelector('img'));
+      return MediaItem(
+          url: abs(a.attributes['href']), title: m?.group(1) ?? tt, year: m?.group(2) ?? '', poster: big(th), thumb: th);
+    }
+
+    final cards = <MediaItem>[];
+    for (final a in doc.querySelectorAll('article.short')) {
+      final h = a.querySelector('h2 a');
+      if (h == null) continue;
+      final st = split(h);
+      final img = a.querySelector('.s-img2 img') ?? a.querySelector('img.kinogo-lazy-image');
+      final th = src(img);
+      var info = '';
+      for (final l in a.querySelectorAll('.st-line')) {
+        final s = l.querySelector('span');
+        if (info.isEmpty && s != null && !txt(s).endsWith(':') && RegExp(r'сезон|сери', caseSensitive: false).hasMatch(txt(l))) {
+          info = txt(l);
+        }
+      }
+      cards.add(MediaItem(
+        url: abs(h.attributes['href']),
+        title: st.$1,
+        year: st.$2,
+        poster: big(th),
+        thumb: th,
+        info: info,
+        genre: field(a, 'Жанр'),
+        kp: rating(field(a, 'КиноПоиск')),
+        summary: txt(a.querySelector('.st-line.line-clamp')),
+      ));
+    }
+
+    final carousel = [for (final a in doc.querySelectorAll('a.carousel__item')) fromTitle(a)];
+
+    var cur = 1;
+    final pm = RegExp(r'/page/(\d+)/').firstMatch(pageUrl);
+    final sm = RegExp(r'search_start=(\d+)').firstMatch(pageUrl);
+    if (pm != null) cur = int.parse(pm.group(1)!);
+    if (sm != null) cur = int.parse(sm.group(1)!);
+    final next = doc.querySelectorAll('a').any((a) {
+      final h = '${a.attributes['href'] ?? ''} ${a.attributes['onclick'] ?? ''}';
+      final m = RegExp(r'/page/(\d+)/').firstMatch(h) ?? RegExp(r'list_submit\((\d+)\)').firstMatch(h);
+      return m != null && int.parse(m.group(1)!) == cur + 1;
+    });
+
+    MediaDetail? detail;
+    final h1 = doc.querySelector('h1');
+    if (h1 != null && (doc.querySelector('.js-player-tabs') != null || doc.querySelector('.f-cols') != null)) {
+      final s2 = split(h1);
+      final root = doc.documentElement!;
+      final players = <PlayerTab>[];
+      for (final li in doc.querySelectorAll('.js-player-tabs li[data-src]')) {
+        final name = txt(li.querySelector('.player-tab-name'));
+        players.add(PlayerTab(
+          name: name.isEmpty ? txt(li) : name,
+          source: li.attributes['data-kinogo-source'] ?? 'trailer',
+          url: abs(li.attributes['data-src']),
+        ));
+      }
+      detail = MediaDetail(
+        title: s2.$1,
+        year: s2.$2,
+        poster: big(src(doc.querySelector('.zhzh1 img') ?? doc.querySelector('.f-cols img'))),
+        country: field(root, 'Страна'),
+        genre: field(root, 'Жанр'),
+        director: field(root, 'Режиссер'),
+        actors: field(root, 'Актеры'),
+        quality: field(root, 'Качество'),
+        imdb: rating(field(root, 'IMDb')),
+        kp: rating(field(root, 'КиноПоиск')),
+        summary: txt(doc.querySelector('.st-desc.clearfix > div') ?? doc.querySelector('.st-desc.clearfix')),
+        players: players,
+        related: [for (final a in doc.querySelectorAll('a.rel-item')) fromTitle(a)],
+      );
+    }
+    return PageData(cards: cards, carousel: carousel, next: next, detail: detail);
+  }
+}

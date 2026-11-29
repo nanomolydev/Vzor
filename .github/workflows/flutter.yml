@@ -1,0 +1,119 @@
+name: Build Flutter apps
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/flutter.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flutter-build
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+defaults:
+  run:
+    working-directory: app
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter build apk --release --split-per-abi
+      - run: |
+          mkdir -p ../out
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../out/KinoGo-android-arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../out/KinoGo-android-armv7.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out/* }
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - uses: actions/cache@v4
+        with: { path: app/ios/Pods, key: 'pods-${{ hashFiles(''app/pubspec.lock'') }}' }
+      - run: flutter build ios --release --no-codesign
+      - run: |
+          mkdir -p ../out Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/KinoGo.app
+          zip -qry ../out/KinoGo-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: out/* }
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - uses: actions/cache@v4
+        with: { path: app/macos/Pods, key: 'macpods-${{ hashFiles(''app/pubspec.lock'') }}' }
+      - run: flutter build macos --release
+      - run: |
+          mkdir -p ../out dmg
+          cp -R build/macos/Build/Products/Release/KinoGo.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname KinoGo -srcfolder dmg -ov -format UDZO ../out/KinoGo-macos.dmg
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: out/* }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter build windows --release
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ../out | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../out/KinoGo-windows.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: out/* }
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv
+        working-directory: .
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter build linux --release
+      - run: |
+          mkdir -p ../out
+          tar -C build/linux/x64/release -czf ../out/KinoGo-linux-x64.tar.gz bundle
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: out/* }
+
+  release:
+    needs: [android, ios, macos, windows, linux]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la files
+          gh release view flutter-latest >/dev/null 2>&1 || \
+            gh release create flutter-latest --prerelease --title "KinoGo 2 (Flutter)" --notes "Сборки для всех устройств"
+          gh release upload flutter-latest files/* --clobber

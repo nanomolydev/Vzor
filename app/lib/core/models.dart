@@ -1,0 +1,287 @@
+class MediaItem {
+  MediaItem({
+    required this.url,
+    required this.title,
+    this.year = '',
+    this.poster = '',
+    this.thumb = '',
+    this.info = '',
+    this.genre = '',
+    this.kp = '',
+    this.summary = '',
+  });
+
+  final String url;
+  final String title;
+  final String year;
+  final String poster;
+  final String thumb;
+  final String info;
+  final String genre;
+  final String kp;
+  final String summary;
+
+  bool get isSeries => year.contains('сезон') || info.contains('сезон') || info.contains('сери');
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'title': title,
+        'year': year,
+        'poster': poster,
+        'thumb': thumb,
+        'info': info,
+        'genre': genre,
+        'kp': kp,
+        'summary': summary,
+      };
+
+  factory MediaItem.fromJson(Map<String, dynamic> j) => MediaItem(
+        url: j['url'] ?? '',
+        title: j['title'] ?? '',
+        year: j['year'] ?? '',
+        poster: j['poster'] ?? '',
+        thumb: j['thumb'] ?? '',
+        info: j['info'] ?? '',
+        genre: j['genre'] ?? '',
+        kp: j['kp'] ?? '',
+        summary: j['summary'] ?? '',
+      );
+
+  @override
+  bool operator ==(Object other) => other is MediaItem && other.url == url;
+
+  @override
+  int get hashCode => url.hashCode;
+}
+
+class PlayerTab {
+  PlayerTab({required this.name, required this.source, required this.url});
+  final String name;
+  final String source;
+  final String url;
+}
+
+class MediaDetail {
+  MediaDetail({
+    required this.title,
+    required this.year,
+    required this.poster,
+    required this.country,
+    required this.genre,
+    required this.director,
+    required this.actors,
+    required this.quality,
+    required this.imdb,
+    required this.kp,
+    required this.summary,
+    required this.players,
+    required this.related,
+  });
+
+  final String title, year, poster, country, genre, director, actors, quality, imdb, kp, summary;
+  final List<PlayerTab> players;
+  final List<MediaItem> related;
+
+  String? get collapsURL => _src('collapse');
+  String? get kinotonURL => _src('kinoton');
+  String? get allohaURL => _src('aloha');
+
+  String? _src(String s) {
+    for (final p in players) {
+      if (p.source == s) return p.url;
+    }
+    return null;
+  }
+}
+
+class PageData {
+  PageData({required this.cards, required this.carousel, required this.next, this.detail});
+  final List<MediaItem> cards;
+  final List<MediaItem> carousel;
+  final bool next;
+  final MediaDetail? detail;
+}
+
+enum Provider {
+  collaps('CCDN', 'https://api.datavex.ws/'),
+  kinoton('KINOGO', 'https://player.kinoton.cc/');
+
+  const Provider(this.title, this.referer);
+  final String title;
+  final String referer;
+}
+
+class StreamVariant {
+  StreamVariant({required this.height, required this.hls, this.mp4});
+  final int height;
+  final String hls;
+  final String? mp4;
+}
+
+class Dub {
+  Dub({required this.name, required this.variants});
+  final String name;
+  final List<StreamVariant> variants;
+}
+
+class EpisodeSource {
+  EpisodeSource({
+    required this.provider,
+    required this.embed,
+    this.hls,
+    this.dash,
+    this.download,
+    this.audioNames = const [],
+    this.dubs = const [],
+  });
+
+  final Provider provider;
+  final String embed;
+  final String? hls;
+  final String? dash;
+  final String? download;
+  final List<String> audioNames;
+  final List<Dub> dubs;
+}
+
+class Episode {
+  Episode({
+    required this.season,
+    required this.number,
+    required this.title,
+    this.duration = 0,
+    this.poster,
+    required this.sources,
+  });
+
+  final int season;
+  final String number;
+  String title;
+  double duration;
+  String? poster;
+  final List<EpisodeSource> sources;
+
+  String get id => '$season-$number';
+  bool get isMovie => season == 0;
+  String get shortLabel => isMovie ? 'Фильм' : 'S$season E$number';
+  String get longLabel => isMovie ? title : '$season сезон, $number серия';
+  int get sortKey => season * 100000 + (int.tryParse(number) ?? 0);
+}
+
+class Season {
+  Season(this.number, this.episodes);
+  final int number;
+  final List<Episode> episodes;
+}
+
+class StreamContent {
+  StreamContent.movie(Episode e)
+      : movie = e,
+        seasons = const [];
+  StreamContent.series(this.seasons) : movie = null;
+
+  final Episode? movie;
+  final List<Season> seasons;
+
+  List<Episode> get episodes => movie != null ? [movie!] : [for (final s in seasons) ...s.episodes];
+}
+
+class SiteError implements Exception {
+  const SiteError(this.message);
+  final String message;
+
+  static const timeout = SiteError('Сайт долго не отвечает. Проверь интернет и попробуй ещё раз.');
+  static const noStream = SiteError('Ни один плеер сейчас не отдаёт видео');
+  static const blocked = SiteError('Сайт не пропускает запрос');
+  static const challenge = SiteError('Сайт просит проверку, что ты не робот');
+
+  @override
+  String toString() => message;
+}
+
+class SiteCategory {
+  const SiteCategory(this.name, this.path);
+  final String name;
+  final String path;
+}
+
+const catalogGroups = <(String, List<SiteCategory>)>[
+  ('Фильмы', [
+    SiteCategory('Все фильмы', '/filmy/'),
+    SiteCategory('Зарубежные', '/zarubezhnye-filmy/'),
+    SiteCategory('Российские', '/ru-filmy/'),
+    SiteCategory('Популярные', '/collections/35-populjarnye-filmy/'),
+    SiteCategory('Мультфильмы', '/multfilmy/'),
+    SiteCategory('Аниме', '/anime/'),
+  ]),
+  ('Сериалы', [
+    SiteCategory('Все сериалы', '/serialy/'),
+    SiteCategory('Зарубежные', '/zarubezhnye-serialy/'),
+    SiteCategory('Российские', '/ru-serialy/'),
+    SiteCategory('Турецкие', '/tureckie-serialy/'),
+    SiteCategory('Популярные', '/collections/2-populjarnye-serialy/'),
+    SiteCategory('Аниме сериалы', '/anime-serialy/'),
+    SiteCategory('Мультсериалы', '/multserialy/'),
+    SiteCategory('ТВ-передачи', '/tv-peredachi/'),
+  ]),
+  ('Жанры', [
+    SiteCategory('Боевики', '/boevik/'),
+    SiteCategory('Комедии', '/komedia/'),
+    SiteCategory('Драмы', '/drama/'),
+    SiteCategory('Триллеры', '/trillery/'),
+    SiteCategory('Ужасы', '/uzhasy/'),
+    SiteCategory('Фантастика', '/fantastika/'),
+    SiteCategory('Фэнтези', '/fjentezi/'),
+    SiteCategory('Детективы', '/detektiv/'),
+    SiteCategory('Криминал', '/kriminal/'),
+    SiteCategory('Мелодрамы', '/melodramy/'),
+    SiteCategory('Приключения', '/prikljuchenija/'),
+    SiteCategory('Семейные', '/semejnye/'),
+    SiteCategory('Военные', '/voennye/'),
+    SiteCategory('Исторические', '/istoricheskie/'),
+    SiteCategory('Биографии', '/biografia/'),
+    SiteCategory('Документальные', '/dokumentalnye/'),
+    SiteCategory('Вестерны', '/vestern/'),
+    SiteCategory('Спортивные', '/cportivnye/'),
+    SiteCategory('Мюзиклы', '/mjuzikly/'),
+    SiteCategory('Детские', '/detskie/'),
+  ]),
+  ('Фильмы по годам', [
+    SiteCategory('2026', '/filmy/filmy-2026/'),
+    SiteCategory('2025', '/filmy/filmy-2025/'),
+    SiteCategory('2024', '/filmy/filmy-2024/'),
+    SiteCategory('2023', '/filmy/filmy-2023/'),
+    SiteCategory('2022', '/filmy/filmy-2022/'),
+    SiteCategory('2021', '/filmy/filmy-2021/'),
+    SiteCategory('2020', '/filmy/filmy-2020/'),
+  ]),
+  ('Сериалы по годам', [
+    SiteCategory('2026', '/serialy/serialy-2026/'),
+    SiteCategory('2025', '/serialy/serialy-2025/'),
+    SiteCategory('2024', '/serialy/serialy-2024/'),
+    SiteCategory('2023', '/serialy/serialy-2023/'),
+    SiteCategory('2022', '/serialy/serialy-2022/'),
+    SiteCategory('2021', '/serialy/serialy-2021/'),
+    SiteCategory('2020', '/serialy/serialy-2020/'),
+  ]),
+  ('Студии', [
+    SiteCategory('Netflix', '/xfsearch/netflix/'),
+    SiteCategory('HBO', '/xfsearch/kolekcija/hbo/'),
+    SiteCategory('Marvel', '/xfsearch/Marvel/'),
+    SiteCategory('Disney', '/xfsearch/Disney/'),
+    SiteCategory('Apple TV+', '/xfsearch/Apple%20TV+/'),
+    SiteCategory('Amazon', '/xfsearch/Amazon%20Prime%20Video/'),
+    SiteCategory('Кинопоиск', '/xfsearch/kolekcija/%D0%BA%D0%B8%D0%BD%D0%BE%D0%BF%D0%BE%D0%B8%D1%81%D0%BA/'),
+    SiteCategory('Okko', '/xfsearch/kolekcija/okko/'),
+    SiteCategory('START', '/xfsearch/kolekcija/start/'),
+    SiteCategory('Premier', '/xfsearch/kolekcija/premier/'),
+  ]),
+];
+
+String formatTime(double s) {
+  if (!s.isFinite || s < 0) return '0:00';
+  final t = s.toInt();
+  final h = t ~/ 3600, m = (t % 3600) ~/ 60, sec = t % 60;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
+}

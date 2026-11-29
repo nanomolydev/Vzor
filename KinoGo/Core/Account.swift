@@ -78,29 +78,28 @@ struct SyncPayload: Codable {
     var library: [String: LibraryEntry]
     var tombstones: [String: Date]
 
+    /// Millisecond clock, so the same moment printed with different digits on two devices compares equal.
+    private static func ms(_ d: Date?) -> Double { ((d ?? .distantPast).timeIntervalSinceReferenceDate * 1000).rounded() }
+
+    /// `a` is this device, `b` is the cloud. On a tie the cloud copy wins, so two devices settle on one version
+    /// instead of overwriting each other forever.
     static func merge(_ a: SyncPayload, _ b: SyncPayload) -> SyncPayload {
         let tomb = a.tombstones.merging(b.tombstones) { max($0, $1) }
 
         var history: [String: WatchEntry] = [:]
-        for e in a.history + b.history where (history[e.id]?.updated ?? .distantPast) < e.updated {
-            history[e.id] = e
-        }
+        for e in a.history { if ms(history[e.id]?.updated) < ms(e.updated) { history[e.id] = e } }
+        for e in b.history { if ms(history[e.id]?.updated) <= ms(e.updated) { history[e.id] = e } }
         let mergedHistory = history.values
-            .filter { e in tomb["h:" + e.id].map { $0 < e.updated } ?? true }
-            .sorted { $0.updated > $1.updated }
+            .filter { e in tomb["h:" + e.id].map { ms($0) < ms(e.updated) } ?? true }
+            .sorted { ms($0.updated) != ms($1.updated) ? $0.updated > $1.updated : $0.id < $1.id }
 
         var progress = a.progress
-        for (k, v) in b.progress {
-            guard let old = progress[k] else { progress[k] = v; continue }
-            if (old.updated ?? .distantPast) < (v.updated ?? .distantPast) { progress[k] = v }
-        }
-        progress = progress.filter { k, v in tomb["p:" + k].map { $0 < (v.updated ?? .distantPast) } ?? true }
+        for (k, v) in b.progress where ms(progress[k]?.updated) <= ms(v.updated) { progress[k] = v }
+        progress = progress.filter { k, v in tomb["p:" + k].map { ms($0) < ms(v.updated) } ?? true }
 
         var library = a.library
-        for (k, v) in b.library where (library[k]?.updated ?? .distantPast) < v.updated {
-            library[k] = v
-        }
-        library = library.filter { k, v in tomb["l:" + k].map { $0 < v.updated } ?? true }
+        for (k, v) in b.library where ms(library[k]?.updated) <= ms(v.updated) { library[k] = v }
+        library = library.filter { k, v in tomb["l:" + k].map { ms($0) < ms(v.updated) } ?? true }
 
         let cutoff = Date().addingTimeInterval(-60 * 24 * 3600)
         return SyncPayload(history: Array(mergedHistory.prefix(300)), progress: progress, library: library,
@@ -208,6 +207,9 @@ final class Account: ObservableObject {
                     return e
                 }
                 let changed = remote.payload.map { Self.fingerprint($0) != Self.fingerprint(merged) } ?? true
+                if changed, let r = remote.payload {
+                    Diag.log("account", "diff", Self.diff(r, merged))
+                }
                 if changed {
                     let ok = try await upload(merged, token: token, userID: session.userID, previous: remote.stamp,
                                               exists: remote.exists)
@@ -247,6 +249,23 @@ final class Account: ObservableObject {
             Diag.log("account", "sync-failed", ["error": error.localizedDescription])
         }
     }
+
+    /// Which parts differ between the cloud copy and what we are about to upload.
+    private static func diff(_ r: SyncPayload, _ m: SyncPayload) -> [String: Any] {
+        func fp<T: Encodable>(_ v: T) -> Data? {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys]
+            enc.dateEncodingStrategy = .custom { d, e in var c = e.singleValueContainer(); try c.encode(ms(d)) }
+            return try? enc.encode(v)
+        }
+        let libKeys = Set(r.library.keys).union(m.library.keys).filter { fp(r.library[$0]) != fp(m.library[$0]) }
+        let progKeys = Set(r.progress.keys).union(m.progress.keys).filter { fp(r.progress[$0]) != fp(m.progress[$0]) }
+        return ["library": libKeys.map { String($0.suffix(40)) }.sorted().prefix(5).joined(separator: " "),
+                "progress": progKeys.count, "history": fp(r.history) != fp(m.history),
+                "tombstones": fp(r.tombstones) != fp(m.tombstones)]
+    }
+
+    private nonisolated static func ms(_ d: Date?) -> Double { ((d ?? .distantPast).timeIntervalSinceReferenceDate * 1000).rounded() }
 
     /// Same encoding the cloud copy goes through, so an unchanged payload compares equal.
     private static func fingerprint(_ p: SyncPayload) -> Data? {
@@ -441,7 +460,10 @@ final class RealtimeSync {
               "payload": ["config": ["broadcast": ["ack": false, "self": false], "presence": ["key": ""], "private": false],
                           "access_token": token]])
         heartbeat = Timer.scheduledTimer(withTimeInterval: 25, repeats: true) { _ in
-            Task { @MainActor in RealtimeSync.shared.send(["topic": "phoenix", "event": "heartbeat", "payload": [String: Any]()]) }
+            Task { @MainActor in
+                RealtimeSync.shared.send(["topic": "phoenix", "event": "heartbeat", "payload": [String: Any]()])
+                RealtimeSync.shared.announceDevice()
+            }
         }
         listen(ws)
     }
@@ -454,6 +476,16 @@ final class RealtimeSync {
         socket = nil
         userID = nil
         joined = false
+    }
+
+    /// Tells the account's other devices where this one can be reached in the local network.
+    func announceDevice(ask: Bool = false) {
+        guard socket != nil, joined else { return }
+        let server = TransferServer.shared
+        send(["topic": topic, "event": "broadcast", "join_ref": "1",
+              "payload": ["type": "broadcast", "event": "device",
+                          "payload": ["device": deviceID, "name": TransferServer.deviceName,
+                                      "host": TransferServer.localIPv4() ?? "", "port": server.port, "ask": ask]]])
     }
 
     func notifyChanged() {
@@ -496,11 +528,19 @@ final class RealtimeSync {
             if !joined, (payload?["status"] as? String) == "ok" {
                 joined = true
                 Diag.log("account", "realtime-joined")
+                announceDevice(ask: true)
             } else if (payload?["status"] as? String) == "error" {
                 Diag.log("account", "realtime-error", ["response": "\(payload?["response"] ?? "")".prefix(200).description])
             }
         case "broadcast":
             let inner = payload?["payload"] as? [String: Any]
+            if (payload?["event"] as? String) == "device", let inner, let device = inner["device"] as? String,
+               device != deviceID {
+                TransferServer.shared.noteAccountPeer(device: device, name: inner["name"] as? String ?? "Устройство",
+                                                      host: inner["host"] as? String ?? "",
+                                                      port: (inner["port"] as? NSNumber)?.intValue ?? 0)
+                if (inner["ask"] as? Bool) == true { announceDevice() }
+            }
             if (payload?["event"] as? String) == "changed", (inner?["device"] as? String) != deviceID {
                 Diag.log("account", "realtime-changed")
                 Task { await Account.shared.syncNow() }

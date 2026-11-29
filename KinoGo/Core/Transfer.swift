@@ -67,6 +67,42 @@ final class TransferServer: ObservableObject {
     @Published private(set) var port: Int = 0
 
     private var listener: NWListener?
+    private var bonjourBroken = false
+
+    /// Devices signed in to the same account, announced over the sync channel (works without Bonjour).
+    struct AccountPeer {
+        var name: String
+        var host: String
+        var port: Int
+        var seen: Date
+    }
+    @Published private(set) var accountPeers: [String: AccountPeer] = [:]
+
+    func noteAccountPeer(device: String, name: String, host: String, port: Int) {
+        guard device != RealtimeSync.shared.deviceID, port > 0, !host.isEmpty else { return }
+        accountPeers[device] = AccountPeer(name: name, host: host, port: port, seen: Date())
+    }
+
+    /// This device's address in the local network, for other devices of the account.
+    static func localIPv4() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var best: (rank: Int, ip: String)?
+        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let a = p.pointee
+            guard let sa = a.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET),
+                  (a.ifa_flags & UInt32(IFF_UP)) != 0, (a.ifa_flags & UInt32(IFF_LOOPBACK)) == 0 else { continue }
+            let name = String(cString: a.ifa_name)
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: host)
+            guard ip.hasPrefix("192.168.") || ip.hasPrefix("10.") || ip.hasPrefix("172.") else { continue }
+            let rank = name == "en0" ? 0 : name.hasPrefix("en") ? 1 : name.hasPrefix("bridge") ? 2 : 3
+            if rank < 3, best == nil || rank < best!.rank { best = (rank, ip) }
+        }
+        return best?.ip
+    }
     private let catalog = ShareCatalog()
     private let counter = Counter()
     private let queue = DispatchQueue(label: "kinogo.transfer.server", attributes: .concurrent)
@@ -89,7 +125,7 @@ final class TransferServer: ObservableObject {
             let params = NWParameters.tcp
             params.includePeerToPeer = true
             let l = try NWListener(using: params)
-            l.service = NWListener.Service(name: name, type: Self.serviceType)
+            if !bonjourBroken { l.service = NWListener.Service(name: name, type: Self.serviceType) }
             let catalog = self.catalog, counter = self.counter, pin = self.pin, queue = self.queue
             l.newConnectionHandler = { conn in
                 HTTPPeer(conn: conn, pin: pin, catalog: catalog, counter: counter, queue: queue).start()
@@ -98,10 +134,24 @@ final class TransferServer: ObservableObject {
                 switch state {
                 case .ready:
                     let p = Int(l?.port?.rawValue ?? 0)
-                    Task { @MainActor in self?.port = p }
+                    Task { @MainActor in
+                        self?.port = p
+                        RealtimeSync.shared.announceDevice()
+                    }
                 case .failed(let e):
                     let message = e.localizedDescription
-                    Task { @MainActor in self?.error = message; self?.stopInbox() }
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.stopInbox()
+                        if !self.bonjourBroken {
+                            // Inside LiveContainer Bonjour may be off limits; plain TCP still works.
+                            self.bonjourBroken = true
+                            Diag.log("transfer", "listener-retry-without-bonjour", ["error": message])
+                            self.startInbox()
+                        } else {
+                            self.error = message
+                        }
+                    }
                 default:
                     break
                 }
@@ -347,11 +397,34 @@ struct TransferPeer: Identifiable, Hashable {
 @MainActor
 final class TransferBrowser: ObservableObject {
     @Published private(set) var peers: [TransferPeer] = []
-    @Published var error: String?
+    @Published private var bonjourError: String?
     private var browser: NWBrowser?
+    private var bonjourPeers: [TransferPeer] = []
+    private var ticker: Timer?
+
+    var error: String? { peers.isEmpty ? bonjourError : nil }
+
+    private func rebuild() {
+        let own = TransferServer.shared.name
+        var byName: [String: TransferPeer] = [:]
+        for p in bonjourPeers where p.name != own { byName[p.name] = p }
+        let fresh = Date().addingTimeInterval(-120)
+        for p in TransferServer.shared.accountPeers.values where p.seen > fresh && p.name != own {
+            byName[p.name] = TransferPeer(name: p.name, endpoint: .hostPort(host: NWEndpoint.Host(p.host),
+                                                                            port: NWEndpoint.Port(integerLiteral: UInt16(p.port))))
+        }
+        let list = byName.values.sorted { $0.name < $1.name }
+        if list != peers { peers = list }
+    }
 
     func start() {
         guard browser == nil else { return }
+        TransferServer.shared.startInbox()
+        RealtimeSync.shared.announceDevice(ask: true)
+        rebuild()
+        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.rebuild() }
+        }
         let params = NWParameters()
         params.includePeerToPeer = true
         let b = NWBrowser(for: .bonjour(type: TransferServer.serviceType, domain: nil), using: params)
@@ -361,18 +434,20 @@ final class TransferBrowser: ObservableObject {
                 return nil
             }
             Task { @MainActor in
-                let own = TransferServer.shared.running ? TransferServer.shared.name : ""
-                self?.peers = found.filter { $0.name != own }.sorted { $0.name < $1.name }
+                self?.bonjourPeers = found
+                self?.rebuild()
             }
         }
         b.stateUpdateHandler = { [weak self] state in
             if case .failed(let e) = state {
                 let message = e.localizedDescription
-                Task { @MainActor in self?.error = message }
+                Diag.log("transfer", "bonjour-failed", ["error": message])
+                Task { @MainActor in self?.bonjourError = "Поиск по Bonjour недоступен. Устройства с твоим аккаунтом всё равно появятся здесь, если KinoGo открыт на них. (\(message))" }
             }
             if case .waiting(let e) = state {
-                let message = "Нет доступа к локальной сети. Разреши его в Настройках → KinoGo → Локальная сеть. (\(e.localizedDescription))"
-                Task { @MainActor in self?.error = message }
+                let message = "Нет доступа к локальной сети. Разреши его в Настройках → Конфиденциальность → Локальная сеть (для LiveContainer, если KinoGo запущен в нём). (\(e.localizedDescription))"
+                Diag.log("transfer", "bonjour-waiting", ["error": e.localizedDescription])
+                Task { @MainActor in self?.bonjourError = message }
             }
         }
         b.start(queue: .main)
@@ -382,6 +457,9 @@ final class TransferBrowser: ObservableObject {
     func stop() {
         browser?.cancel()
         browser = nil
+        ticker?.invalidate()
+        ticker = nil
+        bonjourPeers = []
         peers = []
     }
 

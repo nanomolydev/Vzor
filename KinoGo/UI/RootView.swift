@@ -41,7 +41,16 @@ struct RootView: View {
             Task { _ = await DownloadCenter.shared.importFiles([url]) }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active || phase == .background { Task { await Account.shared.syncNow() } }
+            if phase == .active { Task { await Account.shared.syncNow() } }
+            if phase == .background {
+                // Keep the app alive long enough to push the last changes to the cloud.
+                var bg = UIBackgroundTaskIdentifier.invalid
+                bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
+                Task {
+                    await Account.shared.syncNow()
+                    UIApplication.shared.endBackgroundTask(bg)
+                }
+            }
             if phase == .active {
                 Account.shared.startPeriodicSync()
                 TransferServer.shared.startInbox()

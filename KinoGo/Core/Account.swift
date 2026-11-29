@@ -167,43 +167,86 @@ final class Account: ObservableObject {
         }
     }
 
+    private var rerun = false
+    private var running: Task<Void, Never>?
+
+    /// Runs a sync; if one is already running, it is repeated afterwards and this call waits for it.
     func syncNow() async {
-        guard SupabaseConfig.isConfigured, let session, !syncing else { return }
-        syncing = true
-        defer { syncing = false }
+        guard SupabaseConfig.isConfigured, session != nil else { return }
+        if let running {
+            rerun = true
+            await running.value
+            return
+        }
+        let task = Task { @MainActor in
+            syncing = true
+            repeat {
+                rerun = false
+                await syncOnce()
+            } while rerun && session != nil
+            syncing = false
+            running = nil
+        }
+        running = task
+        await task.value
+    }
+
+    private func syncOnce() async {
+        guard let session else { return }
         do {
             let token = try await validToken()
-            let remote = try await fetchRemote(token: token, userID: session.userID)
-            let local = SyncPayload(history: WatchHistory.shared.entries, progress: WatchHistory.shared.progress,
-                                    library: Library.shared.entries, tombstones: Tombstones.all)
-            var merged = remote.map { SyncPayload.merge(local, $0) } ?? local
-            merged.history = merged.history.map { e in
-                var e = e
-                e.episode.sources = []
-                return e
+            var attempt = 0
+            while true {
+                attempt += 1
+                let remote = try await fetchRemote(token: token, userID: session.userID)
+                let local = SyncPayload(history: WatchHistory.shared.entries, progress: WatchHistory.shared.progress,
+                                        library: Library.shared.entries, tombstones: Tombstones.all)
+                var merged = remote.payload.map { SyncPayload.merge(local, $0) } ?? local
+                merged.history = merged.history.map { e in
+                    var e = e
+                    e.episode.sources = []
+                    return e
+                }
+                let changed = remote.payload.map { Self.fingerprint($0) != Self.fingerprint(merged) } ?? true
+                if changed {
+                    let ok = try await upload(merged, token: token, userID: session.userID, previous: remote.stamp,
+                                              exists: remote.exists)
+                    if !ok {
+                        Diag.log("account", "upload-conflict", ["attempt": attempt])
+                        if attempt < 4 { continue }
+                        throw AccountError.server(409, "облако меняется другим устройством, попробую позже")
+                    }
+                }
+                WatchHistory.shared.replace(entries: merged.history, progress: merged.progress)
+                Library.shared.replace(merged.library)
+                Tombstones.replace(merged.tombstones)
+                if changed { RealtimeSync.shared.notifyChanged() }
+                RealtimeSync.shared.connect(userID: session.userID, token: token)
+                lastSync = Date()
+                UserDefaults.standard.set(lastSync, forKey: "account.lastSync")
+                error = nil
+                let watched = merged.progress.values.filter(\.watched).count
+                cloudSummary = "В облаке: \(merged.library.count) в «Моё», \(merged.history.count) в истории, \(watched) просмотренных серий"
+                Diag.log("account", "synced", ["history": merged.history.count, "library": merged.library.count,
+                                               "progress": merged.progress.count, "uploaded": changed,
+                                               "remoteLibrary": remote.payload?.library.count ?? -1,
+                                               "localLibrary": local.library.count, "user": String(session.userID.prefix(8))])
+                return
             }
-            WatchHistory.shared.replace(entries: merged.history, progress: merged.progress)
-            Library.shared.replace(merged.library)
-            Tombstones.replace(merged.tombstones)
-            let enc = JSONEncoder()
-            enc.outputFormatting = [.sortedKeys]
-            let changed = remote.map { (try? enc.encode($0)) != (try? enc.encode(merged)) } ?? true
-            if changed {
-                try await upload(merged, token: token, userID: session.userID)
-                RealtimeSync.shared.notifyChanged()
-            }
-            RealtimeSync.shared.connect(userID: session.userID, token: token)
-            lastSync = Date()
-            UserDefaults.standard.set(lastSync, forKey: "account.lastSync")
-            error = nil
-            let watched = merged.progress.values.filter(\.watched).count
-            cloudSummary = "В облаке: \(merged.library.count) в «Моё», \(merged.history.count) в истории, \(watched) просмотренных серий"
-            Diag.log("account", "synced", ["history": merged.history.count, "library": merged.library.count,
-                                           "progress": merged.progress.count])
         } catch {
             self.error = error.localizedDescription
             Diag.log("account", "sync-failed", ["error": error.localizedDescription])
         }
+    }
+
+    /// Same encoding the cloud copy goes through, so an unchanged payload compares equal.
+    private static func fingerprint(_ p: SyncPayload) -> Data? {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        guard let raw = try? JSONEncoder().encode(p), let obj = try? JSONSerialization.jsonObject(with: raw),
+              let again = try? JSONSerialization.data(withJSONObject: obj),
+              let back = try? JSONDecoder().decode(SyncPayload.self, from: again) else { return nil }
+        return try? enc.encode(back)
     }
 
     private func authenticate(path: String, email: String, password: String) async -> Bool {
@@ -255,29 +298,56 @@ final class Account: ObservableObject {
         return fresh.accessToken
     }
 
-    private func fetchRemote(token: String, userID: String) async throws -> SyncPayload? {
-        let (data, status) = try await raw("/rest/v1/user_data?select=data&user_id=eq.\(userID)", method: "GET",
+    private struct Remote {
+        var payload: SyncPayload?
+        var stamp: String?
+        var exists: Bool
+    }
+
+    private func fetchRemote(token: String, userID: String) async throws -> Remote {
+        let (data, status) = try await raw("/rest/v1/user_data?select=data,updated_at&user_id=eq.\(userID)", method: "GET",
                                            body: nil, token: token)
         guard (200..<300).contains(status) else { throw AccountError.server(status, String(decoding: data, as: UTF8.self)) }
-        guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              let obj = rows.first?["data"], let dict = obj as? [String: Any], !dict.isEmpty,
-              JSONSerialization.isValidJSONObject(obj) else { return nil }
+        guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]], let row = rows.first else {
+            return Remote(payload: nil, stamp: nil, exists: false)
+        }
+        let stamp = row["updated_at"] as? String
+        guard let obj = row["data"], let dict = obj as? [String: Any], !dict.isEmpty,
+              JSONSerialization.isValidJSONObject(obj) else { return Remote(payload: nil, stamp: stamp, exists: true) }
         do {
-            return try JSONDecoder().decode(SyncPayload.self, from: JSONSerialization.data(withJSONObject: obj))
+            let p = try JSONDecoder().decode(SyncPayload.self, from: JSONSerialization.data(withJSONObject: obj))
+            return Remote(payload: p, stamp: stamp, exists: true)
         } catch {
             Diag.log("account", "remote-decode-failed", ["error": "\(error)".prefix(300).description, "bytes": data.count])
             throw AccountError.server(0, "не удалось прочитать данные из облака, они не перезаписаны")
         }
     }
 
-    private func upload(_ payload: SyncPayload, token: String, userID: String) async throws {
+    /// Writes only if nobody changed the cloud copy since we read it; returns false on a lost race.
+    private func upload(_ payload: SyncPayload, token: String, userID: String, previous: String?,
+                        exists: Bool) async throws -> Bool {
         let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))
-        let body: [[String: Any]] = [["user_id": userID, "data": obj,
-                                      "updated_at": ISO8601DateFormatter().string(from: Date())]]
-        let (data, status) = try await raw("/rest/v1/user_data?on_conflict=user_id", method: "POST", body: body,
-                                           token: token, extra: ["Prefer": "resolution=merge-duplicates,return=minimal"])
-        Diag.log("account", "upload", ["status": status, "bytes": (try? JSONSerialization.data(withJSONObject: body).count) ?? 0])
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = fmt.string(from: Date())
+        let data: Data, status: Int
+        if exists {
+            var path = "/rest/v1/user_data?user_id=eq.\(userID)"
+            if let previous, let q = previous.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+                path += "&updated_at=eq.\(q)"
+            }
+            (data, status) = try await raw(path, method: "PATCH", body: ["data": obj, "updated_at": now], token: token,
+                                           extra: ["Prefer": "return=representation"])
+        } else {
+            (data, status) = try await raw("/rest/v1/user_data", method: "POST",
+                                           body: [["user_id": userID, "data": obj, "updated_at": now]], token: token,
+                                           extra: ["Prefer": "return=representation"])
+        }
+        Diag.log("account", "upload", ["status": status, "bytes": data.count, "patch": exists])
+        if status == 409 { return false }
         guard (200..<300).contains(status) else { throw AccountError.server(status, String(decoding: data, as: UTF8.self)) }
+        let rows = (try? JSONSerialization.jsonObject(with: data) as? [Any]) ?? []
+        return !rows.isEmpty
     }
 
     private func call(_ path: String, method: String, body: Any?) async throws -> [String: Any] {

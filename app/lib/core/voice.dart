@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import 'chime.dart';
 import 'diag.dart';
 import 'party.dart';
+import 'settings.dart';
 
 /// Voice in a watch-together room: audio goes straight between devices (WebRTC), the room channel
 /// only introduces them. Everyone with voice on connects to everyone else (fine for 2 to 4 people).
@@ -16,9 +18,13 @@ class Voice extends ChangeNotifier {
     party.onLeft = _close;
     party.addListener(() {
       if (!party.active && on) stop();
+      // Just got into a room: voice first, the video can load while you talk.
+      if (party.active && !_wasActive && Settings.shared.voiceOnJoin) start();
+      _wasActive = party.active;
     });
   }
   static final shared = Voice._();
+  bool _wasActive = false;
 
   static final party = WatchParty.shared;
 
@@ -41,8 +47,157 @@ class Voice extends ChangeNotifier {
   final _pending = <String, List<RTCIceCandidate>>{};
   final _remoteSet = <String>{};
 
+  /// Last voice state heard from each member, to chime on changes (not on the periodic repeats).
+  final _heard = <String, ({bool on, bool muted})>{};
+
   /// Peers with an open audio link, for the little indicators.
   final connected = <String>{};
+
+  /// Who is speaking right now (member ids, [WatchParty.me] for this device), from audio levels.
+  final _talk = <String, _Talk>{};
+  Timer? _levels;
+  bool _gateOpen = true;
+
+  Iterable<String> get talking => _talk.entries.where((e) => e.value.talking).map((e) => e.key);
+  bool get anyoneTalking => talking.isNotEmpty;
+
+  /// The longest unbroken speech right now (short breaths between phrases don't break it).
+  ({String id, Duration length})? get longestTalk {
+    ({String id, Duration length})? best;
+    for (final e in _talk.entries) {
+      final l = e.value.length;
+      if (l > Duration.zero && (best == null || l > best.length)) best = (id: e.key, length: l);
+    }
+    return best;
+  }
+
+  String nameOf(String id) => id == party.me ? 'ты' : (party.members[id]?.name ?? 'Друг');
+
+  /// Microphones the system offers (empty labels until the mic was allowed once).
+  Future<List<MediaDeviceInfo>> inputs() async {
+    try {
+      await _init();
+      return (await navigator.mediaDevices.enumerateDevices()).where((d) => d.kind == 'audioinput').toList();
+    } catch (e) {
+      Diag.log('voice', 'devices-failed', {'error': '$e'});
+      return const [];
+    }
+  }
+
+  static bool _inited = false;
+
+  /// Android: WebRTC's own echo and noise processing instead of the phone's, which on many phones
+  /// is weak on the speaker and can't be switched; must run before any other WebRTC call.
+  static Future<void> _init() async {
+    if (_inited) return;
+    _inited = true;
+    await WebRTC.initialize(options: {'androidUseHardwareAudioProcessing': false});
+  }
+
+  Map<String, dynamic> _constraints() {
+    final st = Settings.shared;
+    final clean = st.noise != NoiseMode.off ? 'true' : 'false';
+    return {
+      'audio': {
+        'mandatory': {
+          'echoCancellation': 'true',
+          'googEchoCancellation': 'true',
+          'autoGainControl': 'true',
+          'googAutoGainControl': 'true',
+          'noiseSuppression': clean,
+          'googNoiseSuppression': clean,
+          'googHighpassFilter': clean,
+        },
+        'optional': [
+          if (st.mic.isNotEmpty) {'sourceId': st.mic},
+        ],
+        if (st.mic.isNotEmpty) 'deviceId': st.mic,
+      },
+      'video': false,
+    };
+  }
+
+  Future<MediaStream> _openMic() async {
+    final m = await navigator.mediaDevices.getUserMedia(_constraints());
+    final id = Settings.shared.mic;
+    if (id.isNotEmpty && (Platform.isIOS || Platform.isAndroid)) {
+      try {
+        await Helper.selectAudioInput(id);
+      } catch (e) {
+        Diag.log('voice', 'select-mic-failed', {'error': '$e'});
+      }
+    }
+    return m;
+  }
+
+  /// New microphone or noise setting while talking: swap the track under the open links.
+  Future<void> reopenMic() async {
+    if (!on) return;
+    try {
+      final fresh = await _openMic();
+      final track = fresh.getAudioTracks().first;
+      for (final pc in _peers.values) {
+        for (final sender in await pc.getSenders()) {
+          if (sender.track?.kind == 'audio') await sender.replaceTrack(track);
+        }
+      }
+      final old = _mic;
+      _mic = fresh;
+      _applyEnabled();
+      for (final t in old?.getTracks() ?? const <MediaStreamTrack>[]) {
+        await t.stop();
+      }
+      await old?.dispose();
+    } catch (e) {
+      Diag.log('voice', 'reopen-failed', {'error': '$e'});
+      error = 'Не получилось переключить микрофон.';
+      notifyListeners();
+    }
+  }
+
+  /// Muted, or in strong noise mode quiet: friends get silence instead of whatever the room sounds like.
+  void _applyEnabled() {
+    final send = !muted && (Settings.shared.noise != NoiseMode.strong || _gateOpen);
+    for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+      if (t.enabled != send) t.enabled = send;
+    }
+  }
+
+  /// Audio levels several times a second: who is talking, and the strong-mode mic gate.
+  Future<void> _poll() async {
+    final now = DateTime.now();
+    var changed = false;
+    double? mine;
+    for (final e in _peers.entries.toList()) {
+      List<StatsReport> stats;
+      try {
+        stats = await e.value.getStats();
+      } catch (_) {
+        continue;
+      }
+      for (final r in stats) {
+        final v = r.values;
+        final level = v['audioLevel'];
+        if (level is! num || (v['kind'] ?? v['mediaType']) != 'audio') continue;
+        if (r.type == 'media-source') {
+          mine = level.toDouble();
+        } else if (r.type == 'inbound-rtp') {
+          changed |= (_talk[e.key] ??= _Talk()).update(level.toDouble(), now);
+        }
+      }
+    }
+    if (mine != null) {
+      final t = _talk[party.me] ??= _Talk();
+      changed |= t.update(muted ? 0 : mine, now);
+      final open = t.talking;
+      if (open != _gateOpen) {
+        _gateOpen = open;
+        _applyEnabled();
+      }
+    }
+    _talk.removeWhere((id, _) => id != party.me && !_peers.containsKey(id));
+    if (changed) notifyListeners();
+  }
 
   Future<void> start() async {
     if (on || starting || !party.active) return;
@@ -50,13 +205,16 @@ class Voice extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      await _init();
       await _audioSession(true);
-      _mic = await navigator.mediaDevices.getUserMedia({
-        'audio': {'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true},
-        'video': false,
-      });
+      _mic = await _openMic();
       on = true;
       muted = false;
+      _gateOpen = true;
+      Chime.joined.play();
+      _applyEnabled();
+      _levels?.cancel();
+      _levels = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
       Diag.log('voice', 'on');
       _announce();
       for (final m in party.members.values.where((m) => m.voice)) {
@@ -75,6 +233,8 @@ class Voice extends ChangeNotifier {
   Future<void> stop() async {
     if (!on) return;
     on = false;
+    _levels?.cancel();
+    _talk.clear();
     Diag.log('voice', 'off');
     _announce();
     for (final id in _peers.keys.toList()) {
@@ -92,9 +252,8 @@ class Voice extends ChangeNotifier {
   void toggleMute() {
     if (!on) return;
     muted = !muted;
-    for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
-      t.enabled = !muted;
-    }
+    _applyEnabled();
+    (muted ? Chime.micOff : Chime.micOn).play();
     _announce();
     notifyListeners();
   }
@@ -174,6 +333,7 @@ class Voice extends ChangeNotifier {
 
   Future<void> _close(String id) async {
     connected.remove(id);
+    _talk.remove(id);
     _remoteSet.remove(id);
     _pending.remove(id);
     final pc = _peers.remove(id);
@@ -186,7 +346,18 @@ class Voice extends ChangeNotifier {
   Future<void> _signal(String event, String from, Map p) async {
     notifyListeners();
     if (event == 'voice') {
-      final theirs = p['on'] == true;
+      final theirs = p['on'] == true, mutedNow = p['muted'] == true;
+      final before = _heard[from] ?? (on: false, muted: false);
+      _heard[from] = (on: theirs, muted: mutedNow);
+      if (on) {
+        if (before.on && !theirs) {
+          Chime.left.play();
+        } else if (!before.on && theirs) {
+          Chime.joined.play();
+        } else if (theirs && before.muted != mutedNow) {
+          (mutedNow ? Chime.micOff : Chime.micOn).play();
+        }
+      }
       if (!theirs) {
         await _close(from);
       } else if (on && !_peers.containsKey(from) && party.me.compareTo(from) < 0) {
@@ -229,5 +400,39 @@ class Voice extends ChangeNotifier {
     for (final c in _pending.remove(id) ?? const <RTCIceCandidate>[]) {
       await pc.addCandidate(c);
     }
+  }
+}
+
+/// Speech detection on one audio level stream. The noise floor follows the room (and film sound
+/// leaking into the mic), speech is a clear rise above it.
+class _Talk {
+  double floor = 0.01;
+  DateTime? lastLoud, start;
+  bool talking = false;
+
+  static const hangover = Duration(milliseconds: 700);
+
+  /// Gaps shorter than this between phrases still count as one speech.
+  static const breath = Duration(milliseconds: 1500);
+
+  /// How long this speech has gone on, zero when quiet.
+  Duration get length {
+    final s = start, l = lastLoud;
+    if (s == null || l == null || DateTime.now().difference(l) > breath) return Duration.zero;
+    return DateTime.now().difference(s);
+  }
+
+  /// Returns true when [talking] flipped.
+  bool update(double level, DateTime now) {
+    final loud = level > (floor * 2.5 + 0.012).clamp(0.02, 0.35);
+    // Down fast, up slowly: speech barely lifts the floor, a steady noise does within seconds.
+    floor = level < floor ? floor + (level - floor) * 0.3 : floor + (level - floor) * (loud ? 0.002 : 0.03);
+    if (loud) {
+      if (lastLoud == null || now.difference(lastLoud!) > breath) start = now;
+      lastLoud = now;
+    }
+    final was = talking;
+    talking = lastLoud != null && now.difference(lastLoud!) < hangover;
+    return was != talking;
   }
 }

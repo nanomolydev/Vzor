@@ -1,10 +1,12 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaDeviceInfo;
 import 'package:share_plus/share_plus.dart';
 
 import '../core/models.dart';
 import '../core/party.dart';
+import '../core/settings.dart';
 import '../core/site.dart';
 import '../core/streams.dart';
 import '../core/voice.dart';
@@ -399,6 +401,114 @@ class _VoiceControls extends StatelessWidget {
           child: Text('С наушниками звук фильма не попадёт в микрофон.',
               style: TextStyle(color: AppColors.secondary, fontSize: 12)),
         ),
+      Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: const ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          title: Text('Настройки голоса', style: TextStyle(fontSize: 14)),
+          children: [VoiceSettings()],
+        ),
+      ),
     ]);
+  }
+}
+
+/// Microphone, noise suppression, film ducking and pause-on-talk. In the room sheet and in Профиль.
+class VoiceSettings extends StatefulWidget {
+  const VoiceSettings({super.key});
+
+  @override
+  State<VoiceSettings> createState() => _VoiceSettingsState();
+}
+
+class _VoiceSettingsState extends State<VoiceSettings> {
+  List<MediaDeviceInfo> mics = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    Voice.shared.inputs().then((m) {
+      if (mounted) setState(() => mics = m);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = Settings.shared;
+    const sub = TextStyle(color: AppColors.secondary, fontSize: 12);
+    final known = mics.any((m) => m.deviceId == st.mic);
+    return ListenableBuilder(
+      listenable: st,
+      builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(CupertinoIcons.mic, color: AppColors.secondary),
+          title: const Text('Микрофон'),
+          trailing: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 190),
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: known ? st.mic : '',
+              underline: const SizedBox.shrink(),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('Как в системе')),
+                for (final (i, m) in mics.indexed)
+                  if (m.deviceId.isNotEmpty && m.deviceId != 'default')
+                    DropdownMenuItem(
+                      value: m.deviceId,
+                      child: Text(m.label.isEmpty ? 'Микрофон ${i + 1}' : m.label, overflow: TextOverflow.ellipsis),
+                    ),
+              ],
+              onChanged: (v) {
+                st.setMic(v ?? '');
+                Voice.shared.reopenMic();
+              },
+            ),
+          ),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(CupertinoIcons.waveform, color: AppColors.secondary),
+          title: const Text('Шумоподавление'),
+          subtitle: Text(st.noise.hint, style: sub),
+          trailing: DropdownButton<NoiseMode>(
+            value: st.noise,
+            underline: const SizedBox.shrink(),
+            items: [for (final m in NoiseMode.values) DropdownMenuItem(value: m, child: Text(m.title))],
+            onChanged: (v) {
+              st.setNoise(v ?? NoiseMode.normal);
+              Voice.shared.reopenMic();
+            },
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(CupertinoIcons.phone_fill, color: AppColors.secondary),
+          title: const Text('Голос сразу при входе в комнату'),
+          subtitle: const Text('Можно говорить, пока грузится видео', style: sub),
+          value: st.voiceOnJoin,
+          onChanged: st.setVoiceOnJoin,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(CupertinoIcons.speaker_1, color: AppColors.secondary),
+          title: const Text('Тише фильм, когда говорят'),
+          value: st.duck,
+          onChanged: st.setDuck,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(CupertinoIcons.pause_circle, color: AppColors.secondary),
+          title: const Text('Пауза, когда долго говорят'),
+          subtitle: Text(
+              'Кто-то говорит дольше ${Settings.talkPauseSecs} с: пауза у всех. '
+              'Все молчат ${Settings.quietResumeSecs} с: фильм продолжается',
+              style: sub),
+          value: st.talkPause,
+          onChanged: st.setTalkPause,
+        ),
+      ]),
+    );
   }
 }

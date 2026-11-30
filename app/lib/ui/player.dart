@@ -70,6 +70,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   DateTime _quietUntil = DateTime(2000);
   PartyState? _pendingRemote;
   PartyState? _otherFilm;
+  bool _switching = false;
   Timer? _tickTimer, _rateTimer;
   Duration _lastPos = Duration.zero;
   DateTime _lastPosAt = DateTime.now();
@@ -102,30 +103,92 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final waiting = party.waitingFor.isNotEmpty;
     if (waiting && started && player.state.playing) {
       _held = true;
-      _hush();
       player.pause();
     } else if (!waiting && _held) {
       _held = false;
-      if (party.state?.playing ?? true) {
-        _hush();
-        player.play();
-      }
+      if (party.state?.playing ?? true) player.play();
     }
     setState(() {});
   }
   void _hush([int ms = 1500]) => _quietUntil = DateTime.now().add(Duration(milliseconds: ms));
 
-  PartyState _snapshot() => PartyState(
+  PartyState _snapshot({bool? playing}) => PartyState(
         url: widget.media.url,
         title: widget.media.title,
         poster: widget.media.poster,
         episode: episode.id,
         pos: player.state.position.inMilliseconds / 1000,
-        playing: player.state.playing || _held,
+        playing: playing ?? (player.state.playing || _held),
+        at: DateTime.now().millisecondsSinceEpoch,
       );
 
   void _publish(String action) {
     if (party.active && started && !_quiet) party.publish(_snapshot(), action: action);
+  }
+
+  /// Where the room is right now, by the last state anyone sent; null if it's another film or episode.
+  double? _roomPos() {
+    final s = party.state;
+    if (s == null || s.url != widget.media.url || s.episode != episode.id) return null;
+    return s.pos + (s.playing ? party.ageOf(s) : 0);
+  }
+
+  // ---- voice: film quieter while someone speaks, pause on long talks
+  double _volume = 100;
+  Timer? _fade, _talkTimer;
+  bool _autoPaused = false;
+  DateTime _lastTalk = DateTime(2000);
+
+  void _onVoice() {
+    final v = Voice.shared;
+    _duckTo(Settings.shared.duck && v.on && v.anyoneTalking ? 60 : 100);
+  }
+
+  void _duckTo(double target) {
+    if (_fade != null && _fadeTarget == target) return;
+    if (_fade == null && _volume == target) return;
+    _fadeTarget = target;
+    _fade?.cancel();
+    // Down quickly so the first words are clear, back up gently.
+    final step = target < _volume ? 10.0 : 3.0;
+    _fade = Timer.periodic(const Duration(milliseconds: 30), (t) {
+      _volume = _volume < target ? (_volume + step).clamp(0, target) : (_volume - step).clamp(target, 100);
+      player.setVolume(_volume);
+      if (_volume == target) {
+        t.cancel();
+        _fade = null;
+      }
+    });
+  }
+
+  double _fadeTarget = 100;
+
+  void _talkCheck() {
+    final v = Voice.shared;
+    if (!mounted || !party.active || !started || !v.on) return;
+    final now = DateTime.now();
+    if (v.anyoneTalking) _lastTalk = now;
+    final t = v.longestTalk;
+    if (Settings.shared.talkPause &&
+        !_autoPaused &&
+        t != null &&
+        t.length.inSeconds >= Settings.talkPauseSecs &&
+        player.state.playing &&
+        !_held) {
+      _autoPaused = true;
+      final mine = t.id == party.me;
+      party.publish(_snapshot(playing: false), action: mine ? 'говорит, пауза' : 'поставил паузу: говорит ${v.nameOf(t.id)}');
+      player.pause();
+      _notice('Пауза, пока говорите. Продолжу, когда все замолчат');
+    } else if (_autoPaused &&
+        !v.anyoneTalking &&
+        now.difference(_lastTalk).inSeconds >= Settings.quietResumeSecs) {
+      _autoPaused = false;
+      if (!player.state.playing && party.state?.playing == false) {
+        party.publish(_snapshot(playing: true), action: 'продолжил: все замолчали');
+        player.play();
+      }
+    }
   }
 
   void _notice(String text) {
@@ -148,7 +211,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _remote(PartyState s, String who) {
     if (!mounted) return;
     if (s.url != widget.media.url) {
-      if (who.isNotEmpty) setState(() => _otherFilm = s);
+      // Someone switched the film: follow them (a periodic clock tick is not a switch).
+      if (who.isEmpty || _switching) return;
+      _switching = true;
+      Navigator.of(context).pushReplacement(
+          MaterialPageRoute(fullscreenDialog: true, builder: (_) => PartyLoader(state: s)));
       return;
     }
     if (!started) {
@@ -167,31 +234,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _applyRemote(s, explicit: who.isNotEmpty);
   }
 
+  /// Brings this player to the room's state. The position is moved forward by how long the message
+  /// travelled (measured from clock pings), so a paused frame matches exactly and playing ones within
+  /// a few hundredths of a second.
   void _applyRemote(PartyState s, {required bool explicit}) {
     final here = player.state.position.inMilliseconds / 1000;
-    final target = s.pos + (s.playing ? 0.2 : 0);
+    final target = s.pos + (s.playing ? party.ageOf(s) : 0);
     final diff = target - here;
     final hold = s.playing && party.waitingFor.isNotEmpty;
     if (hold) _held = true;
     if (!s.playing) _held = false;
+    if (explicit && s.playing) _autoPaused = false;
     final want = s.playing && !hold;
-    if (want != player.state.playing) {
-      _hush();
-      want ? player.play() : player.pause();
-    }
-    if (diff.abs() > (explicit ? 1.0 : 2.0) || (!s.playing && diff.abs() > 0.5)) {
-      _hush(2500);
+    if (want != player.state.playing) want ? player.play() : player.pause();
+    if (!s.playing) {
+      // Paused: the same frame as the one who paused.
+      if (diff.abs() > 0.04) player.seek(Duration(milliseconds: (target * 1000).round()));
+    } else if (diff.abs() > (explicit ? 0.35 : 1.5)) {
       player.seek(Duration(milliseconds: (target * 1000).round()));
-    } else if (s.playing && diff.abs() > 0.4) {
-      // Small drift: catch up by speeding up or slowing down a little instead of a jumpy seek.
+    } else if (diff.abs() > 0.1) {
+      // Small drift: catch up by playing a touch faster or slower instead of a jumpy seek.
+      final speed = (diff.abs() * 0.5).clamp(0.03, 0.12);
       _rateTimer?.cancel();
-      player.setRate(diff > 0 ? 1.1 : 0.9);
-      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / 0.1 * 1000).round().clamp(500, 8000)), () => player.setRate(1.0));
+      player.setRate(1 + (diff > 0 ? speed : -speed));
+      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / speed * 1000).round().clamp(200, 8000)), () => player.setRate(1.0));
     }
   }
 
   void _initParty() {
-    Voice.shared;
+    Voice.shared.addListener(_onVoice);
+    _talkTimer = Timer.periodic(const Duration(milliseconds: 250), (_) => _talkCheck());
     party.onRemote = _remote;
     party.onNotice = _notice;
     party.addListener(_onParty);
@@ -199,9 +271,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _reportLoading();
     subs.add(player.stream.playing.listen((playing) {
       if (!party.active || !started || _quiet || _held) return;
+      // The room is already there: this change came from the room itself, nothing to tell.
+      final s = party.state;
+      if (s != null && s.url == widget.media.url && s.episode == episode.id && s.playing == playing) return;
+      _autoPaused = false;
       _publish(playing ? 'продолжил' : 'поставил на паузу');
     }));
-    _tickTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _tickTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (party.active && started && party.leader && !_quiet) party.tick(_snapshot());
     });
     final s = party.state;
@@ -218,7 +294,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
     _lastPos = p;
     _lastPosAt = now;
-    if (jump > 2500 && party.active && started && !_quiet) {
+    final room = _roomPos();
+    final fromRoom = room != null && (p.inMilliseconds / 1000 - room).abs() < 1.5;
+    if (jump > 2500 && party.active && started && !_quiet && !fromRoom) {
       _publish('перемотал на ${_clock(p.inMilliseconds / 1000)}');
     }
   }
@@ -280,6 +358,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _recoverTimer?.cancel();
     _tickTimer?.cancel();
     _rateTimer?.cancel();
+    _fade?.cancel();
+    _talkTimer?.cancel();
+    Voice.shared.removeListener(_onVoice);
     if (party.onRemote == _remote) party.onRemote = null;
     party.removeListener(_onParty);
     _loadTimer?.cancel();
@@ -504,6 +585,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
               },
             );
         final children = <Widget>[];
+        if (widget.episodes.length > 1) {
+          children.add(title('СЕРИЯ'));
+          children.add(Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(children: [
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: index > 0
+                      ? () {
+                          Navigator.pop(c);
+                          _go(index - 1);
+                        }
+                      : null,
+                  icon: const Icon(CupertinoIcons.backward_end_fill, size: 18),
+                  label: const Text('Предыдущая'),
+                ),
+              ),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: index + 1 < widget.episodes.length
+                      ? () {
+                          Navigator.pop(c);
+                          _go(index + 1);
+                        }
+                      : null,
+                  icon: const Icon(CupertinoIcons.forward_end_fill, size: 18),
+                  label: const Text('Следующая'),
+                ),
+              ),
+            ]),
+          ));
+        }
         if (options.length > 1) {
           children.add(title('ПЛЕЕР'));
           // KINOGO lower qualities are fallbacks; they are picked under «Качество», not here.
@@ -561,23 +674,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   List<Widget> _topBar() {
     final o = current;
+    // Portrait phone: no room for everything, so smaller buttons and the episode arrows go
+    // (episodes are still in the player menu).
+    final narrow = MediaQuery.sizeOf(context).width < 560;
+    final dense = narrow
+        ? IconButton.styleFrom(
+            minimumSize: const Size(36, 36),
+            padding: const EdgeInsets.all(6),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          )
+        : null;
     return [
-      IconButton(icon: const Icon(CupertinoIcons.chevron_back, color: Colors.white), onPressed: () => Navigator.of(context).maybePop()),
+      IconButton(style: dense, icon: const Icon(CupertinoIcons.chevron_back, color: Colors.white), onPressed: () => Navigator.of(context).maybePop()),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(widget.media.title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.offline ? 'офлайн' : o.label].join(' · '),
-              style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
         ]),
       ),
-      if (index > 0)
-        IconButton(
+      if (index > 0 && !narrow)
+        IconButton(style: dense, 
             tooltip: 'Предыдущая серия',
             icon: const Icon(CupertinoIcons.backward_end_fill, color: Colors.white),
             onPressed: () => _go(index - 1)),
-      if (index + 1 < widget.episodes.length)
-        IconButton(
+      if (index + 1 < widget.episodes.length && !narrow)
+        IconButton(style: dense, 
             tooltip: 'Следующая серия',
             icon: const Icon(CupertinoIcons.forward_end_fill, color: Colors.white),
             onPressed: () => _go(index + 1)),
@@ -589,7 +712,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               listenable: Voice.shared,
               builder: (context, _) {
                 final v = Voice.shared;
-                return IconButton(
+                return IconButton(style: dense, 
                   tooltip: !v.on ? 'Включить голос' : (v.muted ? 'Включить микрофон' : 'Выключить микрофон'),
                   onPressed: v.starting ? null : (v.on ? v.toggleMute : v.start),
                   icon: v.starting
@@ -602,7 +725,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               },
             ),
           if (party.active)
-            IconButton(
+            IconButton(style: dense, 
               tooltip: 'Чат',
               onPressed: () => party.setChatOpen(!party.chatOpen),
               icon: Badge(
@@ -612,7 +735,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: const Icon(CupertinoIcons.chat_bubble_2_fill, color: Colors.white),
               ),
             ),
-          IconButton(
+          IconButton(style: dense, 
             tooltip: 'Смотреть вместе',
             onPressed: () => showPartySheet(context, snapshot: _snapshot),
             icon: Badge(
@@ -625,7 +748,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ]),
       ),
       if (Orientation2.phone)
-        IconButton(
+        IconButton(style: dense, 
           tooltip: 'Повернуть',
           onPressed: () {
             final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
@@ -633,12 +756,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
           },
           icon: const Icon(CupertinoIcons.device_phone_landscape, color: Colors.white),
         ),
-      TextButton.icon(
-        onPressed: _settings,
-        style: TextButton.styleFrom(foregroundColor: Colors.white),
-        icon: const Icon(CupertinoIcons.slider_horizontal_3),
-        label: Text(o == null ? 'Плеер' : (o.offline ? 'Офлайн' : o.provider.title)),
-      ),
+      if (narrow)
+        IconButton(
+          style: dense,
+          tooltip: 'Плеер, качество, серии',
+          onPressed: _settings,
+          icon: const Icon(CupertinoIcons.slider_horizontal_3, color: Colors.white),
+        )
+      else
+        TextButton.icon(
+          onPressed: _settings,
+          style: TextButton.styleFrom(foregroundColor: Colors.white),
+          icon: const Icon(CupertinoIcons.slider_horizontal_3),
+          label: Text(o == null ? 'Плеер' : (o.offline ? 'Офлайн' : o.provider.title)),
+        ),
     ];
   }
 

@@ -216,6 +216,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
             ]),
+            _section('Голос в комнате', const [Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: VoiceSettings())]),
             _section('Передача видео', [
               ListTile(
                 leading: _icon(CupertinoIcons.device_phone_portrait, Colors.indigo),

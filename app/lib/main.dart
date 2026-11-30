@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/voice.dart';
 import 'core/account.dart';
 import 'core/diag.dart';
 import 'core/downloads.dart';
@@ -32,6 +33,7 @@ Future<void> main() async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
+  Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Diag.log('app', 'launch', {'version': '2.5.1'});
   Orientation2.app();
   runApp(const VzorApp());

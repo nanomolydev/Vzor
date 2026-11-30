@@ -20,6 +20,9 @@ class PartyState {
     required this.episode,
     required this.pos,
     required this.playing,
+    this.at,
+    this.from,
+    this.received,
   });
 
   final String url, title, poster;
@@ -27,10 +30,24 @@ class PartyState {
   final double pos;
   final bool playing;
 
+  /// Sender's clock (ms) when [pos] was read, and who sent it: to know how old the position is.
+  final int? at;
+  final String? from;
+
+  /// Our clock (ms) when it arrived; null for states made here.
+  final int? received;
+
   MediaItem get media => MediaItem(url: url, title: title, poster: poster);
 
-  Map<String, dynamic> toJson() =>
-      {'url': url, 'title': title, 'poster': poster, 'episode': episode, 'pos': pos, 'playing': playing};
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'title': title,
+        'poster': poster,
+        'episode': episode,
+        'pos': pos,
+        'playing': playing,
+        'at': at ?? DateTime.now().millisecondsSinceEpoch,
+      };
 
   static PartyState? fromJson(Object? j) {
     if (j is! Map || j['url'] is! String || j['episode'] is! String) return null;
@@ -41,6 +58,9 @@ class PartyState {
       episode: j['episode'],
       pos: (j['pos'] as num?)?.toDouble() ?? 0,
       playing: j['playing'] == true,
+      at: (j['at'] as num?)?.toInt(),
+      from: j['from'] as String?,
+      received: DateTime.now().millisecondsSinceEpoch,
     );
   }
 }
@@ -93,6 +113,29 @@ class WatchParty extends ChangeNotifier {
   void Function(String id)? onJoined, onLeft;
 
   bool _loading = false;
+
+  /// Clock difference to each member (their clock minus ours, ms), from ping round trips; the
+  /// sample with the shortest round trip wins, it is the most precise.
+  final _clock = <String, ({int offset, int rtt})>{};
+  Timer? _ping;
+
+  /// How many seconds ago [s] was true on the sender's side: time since it arrived plus how long it
+  /// travelled (from the clock difference measured by pings; half a round trip until there is one).
+  double ageOf(PartyState s) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final rec = s.received;
+    if (rec == null || s.from == null || s.from == me) return s.at == null ? 0 : (now - s.at!) / 1000;
+    final c = _clock[s.from];
+    final double transit;
+    if (c != null && s.at != null) {
+      transit = ((rec - (s.at! - c.offset)) / 1000).clamp(0.0, 2.0);
+    } else {
+      transit = c != null ? c.rtt / 2000 : 0.15;
+    }
+    return (now - rec) / 1000 + transit;
+  }
+
+  void _sendPing() => _broadcast('ping', {'t0': DateTime.now().millisecondsSinceEpoch});
 
   /// Members the room is waiting for (opening the video or buffering), at most a minute each.
   List<PartyMember> get waitingFor {
@@ -169,6 +212,8 @@ class WatchParty extends ChangeNotifier {
     if (code != null) _broadcast('bye', {});
     Diag.log('party', 'leave', {'code': code});
     _here?.cancel();
+    _ping?.cancel();
+    _clock.clear();
     _socket?.close();
     _socket = null;
     code = null;
@@ -224,6 +269,7 @@ class WatchParty extends ChangeNotifier {
       notifyListeners();
     });
     await _socket!.connect();
+    _ping = Timer.periodic(const Duration(seconds: 20), (_) => _sendPing());
     _here = Timer.periodic(const Duration(seconds: 15), (_) {
       _announce();
       _prune();
@@ -268,6 +314,7 @@ class WatchParty extends ChangeNotifier {
       members[from] = PartyMember(from, name, joined);
       _system('$name в комнате');
       onJoined?.call(from);
+      _sendPing();
       // Newcomer: tell them who we are and what is playing.
       _announce();
       if (leader && state != null) _broadcast('state', state!.toJson());
@@ -282,6 +329,20 @@ class WatchParty extends ChangeNotifier {
       m.loading = l;
     }
     switch (event) {
+      case 'ping':
+        final t0 = p['t0'];
+        if (t0 is num) _broadcast('pong', {'to': from, 't0': t0, 't1': DateTime.now().millisecondsSinceEpoch});
+        return;
+      case 'pong':
+        if (p['to'] != me || p['t0'] is! num || p['t1'] is! num) return;
+        final t2 = DateTime.now().millisecondsSinceEpoch;
+        final t0 = (p['t0'] as num).toInt(), t1 = (p['t1'] as num).toInt();
+        final rtt = t2 - t0;
+        final offset = t1 - (t0 + rtt ~/ 2);
+        final old = _clock[from];
+        // Keep the tightest sample, but let a stale one go after a while (clocks drift).
+        if (old == null || rtt <= old.rtt || rtt < 400) _clock[from] = (offset: offset, rtt: rtt);
+        return;
       case 'voice':
       case 'rtc':
         if (event == 'voice') {

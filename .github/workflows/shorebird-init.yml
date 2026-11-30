@@ -20,7 +20,9 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: shorebirdtech/setup-shorebird@v1
       # gradlew is not in the repo; init needs it to read the Android setup.
-      - run: shorebird flutter -- build apk --config-only || ~/.shorebird/bin/cache/flutter/*/bin/flutter build apk --config-only
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.47.9', channel: stable }
+      - run: flutter build apk --config-only
       - name: shorebird init
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}

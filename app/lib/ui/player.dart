@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -18,12 +17,20 @@ import '../core/settings.dart';
 import '../core/streams.dart';
 import 'feedback_screen.dart';
 import 'party_ui.dart';
+import 'player_host.dart';
 import '../core/feedback.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
 class _Option {
-  _Option({required this.source, required this.label, required this.url, this.dub = 0, this.height, this.offline = false});
+  _Option({
+    required this.source,
+    required this.label,
+    required this.url,
+    this.dub = 0,
+    this.height,
+    this.offline = false,
+  });
   final bool offline;
   final EpisodeSource source;
   final String label;
@@ -261,7 +268,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  /// A source that failed at first just arrived: put it in the menu, keep playing what plays.
+  void _lateSources() {
+    if (!mounted) return;
+    final cur = current;
+    final fresh = _optionsFor(episode);
+    final i = cur == null ? -1 : fresh.indexWhere((o) => o.url == cur.url);
+    if (i < 0) return;
+    setState(() {
+      options = fresh;
+      optionIndex = i;
+    });
+  }
+
   void _initParty() {
+    StreamResolver.late.addListener(_lateSources);
     Voice.shared.addListener(_onVoice);
     _talkTimer = Timer.periodic(const Duration(milliseconds: 250), (_) => _talkCheck());
     party.onRemote = _remote;
@@ -305,11 +326,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid || Platform.isIOS) {
-      // No forced turn: the phone's own rotation decides; the button in the top bar locks landscape.
-      Orientation2.player();
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    }
+    // Rotation and the system bars are set by PlayerHost: full screen or the small window.
     _configureMpv();
     subs.add(player.stream.error.listen((e) {
       Diag.log('player', 'error', {'provider': current?.provider.name, 'error': e, 'started': started});
@@ -361,19 +378,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _fade?.cancel();
     _talkTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
+    StreamResolver.late.removeListener(_lateSources);
     if (party.onRemote == _remote) party.onRemote = null;
     party.removeListener(_onParty);
     _loadTimer?.cancel();
     party.setLoading(false);
+    if (party.active && !_switching) party.send('closed', {});
     if (party.onNotice == _notice) party.onNotice = null;
     for (final s in subs) {
       s.cancel();
     }
     player.dispose();
-    if (Platform.isAndroid || Platform.isIOS) {
-      Orientation2.app();
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    }
     super.dispose();
   }
 
@@ -448,7 +463,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // The chosen quality first, then lower ones as fallbacks. Each comes as a plain MP4 file
           // (same link downloads use, starts fast) and as HLS, which sometimes stalls on their side.
           final first = vs.indexWhere((v) => v.height <= cap);
-          for (final v in [...vs.skip(first < 0 ? vs.length - 1 : first)]) {
+          for (final v in vs.skip(first < 0 ? vs.length - 1 : first)) {
             if (v.mp4 != null) {
               out.add(_Option(source: s, label: 'KINOGO ${v.height}p', url: v.mp4!, dub: di, height: v.height));
             }
@@ -456,11 +471,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
       }
     }
-    if (preferred != null) {
-      out.sort((a, b) => a.offline != b.offline
-          ? (a.offline ? -1 : 1)
-          : (a.provider == preferred ? 0 : 1).compareTo(b.provider == preferred ? 0 : 1));
-    }
+    // Downloaded first, then the preferred player with its own fallbacks; the other player stays in
+    // the menu to pick by hand.
+    int rank(_Option o) => o.offline ? 0 : (preferred == null || o.provider == preferred ? 1 : 2);
+    final order = {for (final (i, o) in out.indexed) o: i};
+    out.sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : order[a]!.compareTo(order[b]!);
+    });
     return out;
   }
 
@@ -500,7 +518,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Diag.log('player', 'fallback', {'from': current?.label, 'why': why});
     final at = player.state.position > Duration.zero ? player.state.position : null;
     if (optionIndex + 1 < options.length) {
+      final from = current;
       optionIndex++;
+      final to = current;
+      if (from != null && to != null && !from.offline && from.label.replaceAll(' HLS', '') != to.label.replaceAll(' HLS', '')) {
+        _notice('${from.label.replaceAll(' HLS', '')} не запускается, включаю ${to.label.replaceAll(' HLS', '')}');
+      }
       _openOption(at: at);
     } else {
       startTimer?.cancel();
@@ -516,7 +539,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (index + 1 < widget.episodes.length && Settings.shared.autoNext) {
       _go(index + 1, announce: !party.active || party.leader);
     } else {
-      Navigator.of(context).maybePop();
+      PlayerHost.close();
     }
   }
 
@@ -672,6 +695,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  /// The small window over the app: the picture, play or pause, back to full screen, close.
+  Widget _mini() {
+    Widget round(IconData icon, VoidCallback onTap, {String? tip}) => Material(
+          color: Colors.black54,
+          shape: const CircleBorder(),
+          child: IconButton(
+            tooltip: tip,
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            onPressed: onTap,
+            icon: Icon(icon, color: Colors.white),
+          ),
+        );
+    return Material(
+      color: Colors.black,
+      child: Stack(children: [
+        Positioned.fill(child: Video(controller: controller, controls: NoVideoControls)),
+        Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: PlayerHost.expand)),
+        if (buffering || status != null)
+          const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
+        Positioned(top: 4, right: 4, child: round(CupertinoIcons.xmark, PlayerHost.close, tip: 'Закрыть')),
+        Positioned(
+          left: 4,
+          bottom: 4,
+          child: StreamBuilder<bool>(
+            stream: player.stream.playing,
+            initialData: player.state.playing,
+            builder: (_, snap) => round(
+              snap.data == true ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+              () => snap.data == true ? player.pause() : player.play(),
+            ),
+          ),
+        ),
+        Positioned(top: 4, left: 4, child: round(CupertinoIcons.arrow_up_left_arrow_down_right, PlayerHost.expand, tip: 'Развернуть')),
+      ]),
+    );
+  }
+
   List<Widget> _topBar() {
     final o = current;
     // Portrait phone: no room for everything, so smaller buttons and the episode arrows go
@@ -685,7 +746,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           )
         : null;
     return [
-      IconButton(style: dense, icon: const Icon(CupertinoIcons.chevron_back, color: Colors.white), onPressed: () => Navigator.of(context).maybePop()),
+      IconButton(style: dense, tooltip: 'Свернуть', icon: const Icon(CupertinoIcons.chevron_down, color: Colors.white), onPressed: PlayerHost.minimize),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(widget.media.title,
@@ -775,6 +836,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (PlayerHost.miniOf(context)) return _mini();
     final top = _topBar();
     final mobile = MaterialVideoControlsThemeData(
       topButtonBar: top,
@@ -901,7 +963,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       FilledButton(onPressed: () => _openEpisode(), child: const Text('Повторить')),
                       const SizedBox(width: 8),
-                      OutlinedButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('Закрыть')),
+                      OutlinedButton(onPressed: PlayerHost.close, child: const Text('Закрыть')),
                     ]),
                     TextButton(
                       onPressed: () => openFeedback(context, FeedbackKind.bug,

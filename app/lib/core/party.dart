@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'account.dart';
+import 'chime.dart';
 import 'diag.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -106,6 +107,9 @@ class WatchParty extends ChangeNotifier {
 
   /// The player hooks in here: a remote command to apply, and a short line to show over the video.
   void Function(PartyState s, String who)? onRemote;
+
+  /// Same, when no player is open (it then opens one to follow the room).
+  void Function(PartyState s, String who)? onIdleRemote;
   void Function(String text)? onNotice;
 
   /// Voice chat rides on the room: its own events, and to know who came and went.
@@ -283,9 +287,17 @@ class WatchParty extends ChangeNotifier {
   void _prune() {
     final cutoff = DateTime.now().subtract(const Duration(seconds: 40));
     for (final id in members.keys.where((k) => members[k]!.seen.isBefore(cutoff)).toList()) {
-      members.remove(id);
+      final m = members.remove(id)!;
+      _shout('${m.name} пропал из комнаты: нет связи', Chime.left);
       onLeft?.call(id);
     }
+  }
+
+  /// Something everyone should notice: in the chat, over the player, and a short sound.
+  void _shout(String text, Chime sound) {
+    _system(text);
+    onNotice?.call(text);
+    sound.play();
   }
 
   void _system(String text) {
@@ -303,7 +315,7 @@ class WatchParty extends ChangeNotifier {
     final known = members[from];
     if (event == 'bye') {
       if (members.remove(from) != null) {
-        _system('$name вышел');
+        _shout('$name вышел из комнаты', Chime.left);
         onLeft?.call(from);
       }
       notifyListeners();
@@ -312,7 +324,7 @@ class WatchParty extends ChangeNotifier {
     if (known == null) {
       final joined = (p['joined'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
       members[from] = PartyMember(from, name, joined);
-      _system('$name в комнате');
+      _shout('$name в комнате', Chime.joined);
       onJoined?.call(from);
       _sendPing();
       // Newcomer: tell them who we are and what is playing.
@@ -329,6 +341,9 @@ class WatchParty extends ChangeNotifier {
       m.loading = l;
     }
     switch (event) {
+      case 'closed':
+        _shout('$name закрыл плеер', Chime.left);
+        return;
       case 'ping':
         final t0 = p['t0'];
         if (t0 is num) _broadcast('pong', {'to': from, 't0': t0, 't1': DateTime.now().millisecondsSinceEpoch});
@@ -356,13 +371,19 @@ class WatchParty extends ChangeNotifier {
       case 'tick':
         final s = PartyState.fromJson(p);
         if (s == null) break;
+        final filmChanged = state?.url != s.url;
         state = s;
         final w = _waiting;
         if (w != null && !w.isCompleted) {
           w.complete(s);
           break;
         }
-        onRemote?.call(s, event == 'tick' ? '' : name);
+        final who = event == 'tick' ? '' : name;
+        if (onRemote != null) {
+          onRemote!(s, who);
+        } else if (filmChanged) {
+          onIdleRemote?.call(s, who);
+        }
         final action = p['action'];
         if (action is String && action.isNotEmpty) onNotice?.call('$name $action');
       case 'chat':

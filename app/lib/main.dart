@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/voice.dart';
+import 'ui/player_host.dart';
 import 'core/account.dart';
 import 'core/diag.dart';
 import 'core/downloads.dart';
@@ -81,6 +82,7 @@ class VzorApp extends StatelessWidget {
         snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
         useMaterial3: true,
       ),
+      builder: (context, child) => PlayerHost(key: PlayerHost.hostKey, child: child!),
       home: const RootScreen(),
     );
   }

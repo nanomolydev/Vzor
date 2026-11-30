@@ -13,6 +13,7 @@ import '../core/feedback.dart';
 import 'library_screen.dart';
 import 'server_screen.dart';
 import 'party_ui.dart';
+import 'player_host.dart';
 import '../core/party.dart';
 import 'widgets.dart';
 import '../main.dart' show restartForPatch;
@@ -205,9 +206,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
                     onTap: () {
                       final s = p.state;
-                      if (p.active && s != null) {
-                        Navigator.of(context, rootNavigator: true)
-                            .push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => PartyLoader(state: s)));
+                      if (p.active && PlayerHost.active) {
+                        PlayerHost.expand();
+                      } else if (p.active && s != null) {
+                        PlayerHost.open(PartyLoader(state: s));
                       } else {
                         joinPartyDialog(context);
                       }

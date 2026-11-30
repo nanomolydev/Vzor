@@ -7,6 +7,7 @@ import '../core/downloads.dart';
 import '../core/models.dart';
 import '../core/transfer.dart';
 import 'player.dart';
+import 'player_host.dart';
 import 'widgets.dart';
 
 class DownloadsScreen extends StatelessWidget {
@@ -169,10 +170,7 @@ class DownloadsScreen extends StatelessWidget {
       for (final g in done)
         Episode(season: g.episode.season, number: g.episode.number, title: g.episode.title, duration: g.episode.duration, sources: [])
     ];
-    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (_) => PlayerScreen(media: i.media, episodes: eps, start: done.indexOf(i)),
-    ));
+    PlayerHost.open(PlayerScreen(media: i.media, episodes: eps, start: done.indexOf(i)));
   }
 }
 

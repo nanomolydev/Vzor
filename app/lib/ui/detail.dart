@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/site.dart';
 import '../core/streams.dart';
 import 'player.dart';
+import 'player_host.dart';
 import 'web_player.dart';
 import 'widgets.dart';
 
@@ -88,10 +89,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   void _play(Episode e) {
     final all = content!.episodes;
-    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (_) => PlayerScreen(media: media, episodes: all, start: all.indexOf(e)),
-    ));
+    PlayerHost.open(PlayerScreen(media: media, episodes: all, start: all.indexOf(e)));
   }
 
   Episode? get _resumeEpisode {

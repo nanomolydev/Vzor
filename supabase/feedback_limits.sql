@@ -21,20 +21,20 @@ begin
   new.status := 'new';
   new.created_at := now();
 
-  -- Same device or network: 3 per 10 minutes, 10 per day.
+  -- Same device or network: 10 per 10 minutes, 50 per day.
   select count(*) into n from feedback where client = new.client and created_at > now() - interval '10 minutes';
-  if n >= 3 then
-    raise exception 'rate_limited' using hint = 'Слишком много сообщений подряд. Подожди 10 минут.';
+  if n >= 10 then
+    raise exception 'rate_limited' using hint = 'Слишком много сообщений подряд. Подожди несколько минут.';
   end if;
   select count(*) into n from feedback where client = new.client and created_at > now() - interval '1 day';
-  if n >= 10 then
+  if n >= 50 then
     raise exception 'rate_limited' using hint = 'Лимит сообщений на сегодня исчерпан. Попробуй завтра.';
   end if;
 
-  -- Same account, from any network: 10 per day.
+  -- Same account, from any network: 50 per day.
   if new.user_id is not null then
     select count(*) into n from feedback where user_id = new.user_id and created_at > now() - interval '1 day';
-    if n >= 10 then
+    if n >= 50 then
       raise exception 'rate_limited' using hint = 'Лимит сообщений на сегодня исчерпан. Попробуй завтра.';
     end if;
   end if;

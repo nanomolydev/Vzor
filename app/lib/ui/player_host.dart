@@ -1,0 +1,206 @@
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/party.dart';
+import '../main.dart' show navKey;
+import 'party_ui.dart' show PartyLoader;
+import 'widgets.dart' show Orientation2;
+
+/// The player lives above the whole app: full screen, or a small window in the corner that keeps
+/// playing while you browse. Leaving the player makes it small; the cross on the window closes it.
+class PlayerHost extends StatefulWidget {
+  const PlayerHost({super.key, required this.child});
+  final Widget child;
+
+  static final hostKey = GlobalKey<PlayerHostState>();
+  static PlayerHostState? get _s => hostKey.currentState;
+
+  /// Shows [page] (the player, or the room loader that turns into it) full screen, replacing any
+  /// player that was open.
+  static void open(Widget page) => _s?._open(page);
+  static void minimize() => _s?._setMini(true);
+  static void expand() => _s?._setMini(false);
+  static void close() => _s?._close();
+  static bool get active => _s?._page != null;
+
+  /// For widgets inside the player: shown as the small window.
+  static bool miniOf(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_Scope>()?.mini ?? false;
+
+  @override
+  State<PlayerHost> createState() => PlayerHostState();
+}
+
+class PlayerHostState extends State<PlayerHost> {
+  Widget? _page;
+  GlobalKey<NavigatorState> _nav = GlobalKey();
+  bool _mini = false;
+  bool _dragging = false;
+
+  /// Where the small window is, as distance from the bottom right corner.
+  Offset _corner = const Offset(12, 0);
+  Route<void>? _guard;
+
+  @override
+  void initState() {
+    super.initState();
+    // Someone in the room switched the film while no player is open here: follow them.
+    WatchParty.shared.onIdleRemote = (s, who) {
+      if (who.isNotEmpty && _page == null) _open(PartyLoader(state: s));
+    };
+  }
+
+  void _open(Widget page) {
+    setState(() {
+      _page = page;
+      _nav = GlobalKey();
+      _mini = false;
+    });
+    _guardOn();
+    _phoneMode(player: true);
+  }
+
+  void _close() {
+    if (_page == null) return;
+    _guardOff();
+    setState(() {
+      _page = null;
+      _mini = false;
+    });
+    _phoneMode(player: false);
+  }
+
+  void _setMini(bool mini) {
+    if (_page == null || mini == _mini) return;
+    if (mini) {
+      // Sheets and dialogs over the player would be tiny in the window.
+      _nav.currentState?.popUntil((r) => r.isFirst);
+      _guardOff();
+    } else {
+      _guardOn();
+    }
+    setState(() => _mini = mini);
+    _phoneMode(player: !mini);
+  }
+
+  void _phoneMode({required bool player}) {
+    if (!(Platform.isAndroid || Platform.isIOS)) return;
+    if (player) {
+      Orientation2.player();
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      Orientation2.app();
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+  }
+
+  /// While the player is full screen, the system back button lands on this invisible route of the
+  /// app's navigator: it closes a sheet in the player or makes the player small.
+  void _guardOn() {
+    if (_guard != null) return;
+    final r = PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (_, _, _) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _back();
+        },
+        child: const SizedBox.shrink(),
+      ),
+    );
+    _guard = r;
+    navKey.currentState?.push(r);
+  }
+
+  void _guardOff() {
+    final r = _guard;
+    _guard = null;
+    if (r != null && r.isActive) navKey.currentState?.removeRoute(r);
+  }
+
+  void _back() {
+    final n = _nav.currentState;
+    if (n != null && n.canPop()) {
+      n.maybePop();
+    } else {
+      _setMini(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _page;
+    final full = page != null && !_mini;
+    final mq = MediaQuery.of(context);
+    final size = mq.size;
+    final w = min(size.width * (size.width < 600 ? 0.55 : 0.3), 360.0);
+    final h = w * 9 / 16;
+    final bottom = mq.padding.bottom + 76 + _corner.dy;
+    return Stack(children: [
+      // The app stays alive under a full screen player, it just isn't drawn.
+      Offstage(offstage: full, child: TickerMode(enabled: !full, child: widget.child)),
+      if (page != null)
+        AnimatedPositioned(
+          duration: _dragging ? Duration.zero : const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          left: full ? 0 : size.width - w - _corner.dx,
+          top: full ? 0 : size.height - h - bottom,
+          width: full ? size.width : w,
+          height: full ? size.height : h,
+          child: GestureDetector(
+            onPanStart: _mini ? (_) => setState(() => _dragging = true) : null,
+            onPanUpdate: _mini
+                ? (d) => setState(() => _corner = Offset(
+                      (_corner.dx - d.delta.dx).clamp(0, size.width - w),
+                      (_corner.dy - d.delta.dy).clamp(-mq.padding.bottom - 64, size.height - h - mq.padding.bottom - 140),
+                    ))
+                : null,
+            onPanEnd: _mini
+                ? (_) => setState(() {
+                      _dragging = false;
+                      // Snap to the nearer side.
+                      _corner = Offset(_corner.dx + w / 2 < size.width / 2 ? 12 : size.width - w - 12, _corner.dy);
+                    })
+                : null,
+            child: Container(
+              decoration: full
+                  ? null
+                  : BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 16, offset: Offset(0, 6))],
+                    ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(full ? 0 : 12),
+                child: _Scope(
+                  mini: _mini,
+                  child: MediaQuery(
+                    data: full
+                        ? mq
+                        : mq.copyWith(size: Size(w, h), padding: EdgeInsets.zero, viewPadding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
+                    child: HeroControllerScope.none(
+                      child: Navigator(
+                        key: _nav,
+                        onGenerateInitialRoutes: (_, _) => [MaterialPageRoute<void>(builder: (_) => page)],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
+class _Scope extends InheritedWidget {
+  const _Scope({required this.mini, required super.child});
+  final bool mini;
+
+  @override
+  bool updateShouldNotify(_Scope old) => old.mini != mini;
+}

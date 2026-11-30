@@ -28,8 +28,8 @@ class FeedbackSender {
     bool attachDiagnostics = false,
   }) async {
     final last = _lastSent;
-    if (last != null && DateTime.now().difference(last).inSeconds < 60) {
-      throw Exception('Подожди минуту перед следующим сообщением.');
+    if (last != null && DateTime.now().difference(last).inSeconds < 15) {
+      throw Exception('Подожди несколько секунд перед следующим сообщением.');
     }
     final info = await PackageInfo.fromPlatform();
     String? diag;

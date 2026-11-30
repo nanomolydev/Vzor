@@ -11,6 +11,7 @@ import '../core/site.dart';
 import '../core/streams.dart';
 import '../core/voice.dart';
 import 'player.dart';
+import 'player_host.dart';
 import 'widgets.dart';
 
 /// Asks for a room code, joins, and opens the film the room is watching.
@@ -46,10 +47,7 @@ Future<void> joinPartyDialog(BuildContext context) async {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Код из 6 букв и цифр')));
     return;
   }
-  Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
-    fullscreenDialog: true,
-    builder: (_) => PartyLoader(code: norm),
-  ));
+  PlayerHost.open(PartyLoader(code: norm));
 }
 
 /// Joins a room (or takes the state already known) and loads the film, then hands over to the player.
@@ -108,7 +106,12 @@ class _PartyLoaderState extends State<PartyLoader> {
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, title: const Text('Смотреть вместе')),
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          automaticallyImplyLeading: false,
+          leading: IconButton(icon: const Icon(CupertinoIcons.xmark), onPressed: PlayerHost.close),
+          title: const Text('Смотреть вместе'),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),

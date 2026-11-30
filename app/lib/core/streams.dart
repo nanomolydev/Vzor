@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -79,7 +80,7 @@ class CollapsClient {
             final audio = (e['audio'] is Map ? (e['audio']['names'] as List?) : null)?.map((x) => '$x').toList() ?? [];
             eps.add(Episode(
               season: season,
-              number: epNum,
+              number: int.tryParse(epNum)?.toString() ?? epNum,
               title: '$epNum серия',
               duration: (e['duration'] as num?)?.toDouble() ?? 0,
               poster: e['poster'] as String?,
@@ -288,6 +289,9 @@ class HLS {
 }
 
 class StreamResolver {
+  /// Bumped when a source that failed at first arrived later and was added to the episodes.
+  static final late = ValueNotifier<int>(0);
+
   static Future<StreamContent> load(MediaDetail d) async {
     Future<List<Episode>?> safe(Future<List<Episode>> Function() f) async {
       try {
@@ -298,12 +302,17 @@ class StreamResolver {
       }
     }
 
-    final results = await Future.wait([
-      if (d.collapsURL != null) safe(() => CollapsClient.load(d.collapsURL!)),
-      if (d.kinotonURL != null) safe(() => KinotonClient.load(d.kinotonURL!)),
-    ]);
+    final loaders = <Future<List<Episode>> Function()>[
+      if (d.collapsURL != null) () => CollapsClient.load(d.collapsURL!),
+      if (d.kinotonURL != null) () => KinotonClient.load(d.kinotonURL!),
+    ];
+    final results = await Future.wait([for (final f in loaders) safe(f)]);
     final lists = results.whereType<List<Episode>>().where((l) => l.isNotEmpty).toList();
     if (lists.isEmpty) throw SiteError.noStream;
+    final failed = [
+      for (var i = 0; i < loaders.length; i++)
+        if (results[i] == null || results[i]!.isEmpty) loaders[i]
+    ];
 
     final merged = <String, Episode>{};
     for (final list in lists) {
@@ -320,6 +329,31 @@ class StreamResolver {
       }
     }
     final all = merged.values.toList()..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+    // A source that failed (bad moment, slow network) gets a few more tries in the background; when
+    // it comes, its links join the episodes already on screen and the player menu shows them.
+    if (failed.isNotEmpty) {
+      () async {
+        for (final f in failed) {
+          for (final wait in const [3, 10, 30]) {
+            await Future.delayed(Duration(seconds: wait));
+            final more = await safe(f);
+            if (more == null || more.isEmpty) continue;
+            var added = 0;
+            for (final ep in more) {
+              final ex = merged[ep.id];
+              if (ex == null) continue;
+              final have = ex.sources.map((x) => x.provider).toSet();
+              final fresh = ep.sources.where((x) => !have.contains(x.provider));
+              ex.sources.addAll(fresh);
+              added += fresh.length;
+            }
+            Diag.log('source', 'late', {'added': added});
+            if (added > 0) late.value++;
+            break;
+          }
+        }
+      }();
+    }
     if (all.length == 1 && all.first.isMovie) return StreamContent.movie(all.first);
     final bySeason = <int, List<Episode>>{};
     for (final e in all.where((e) => !e.isMovie)) {

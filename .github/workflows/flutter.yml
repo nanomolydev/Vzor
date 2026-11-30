@@ -69,7 +69,8 @@ jobs:
         with: { name: android, path: out/* }
 
   ios:
-    runs-on: macos-15
+    # Intel Macs: the Apple Silicon queue kept these jobs waiting until GitHub dropped them.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       # Shorebird (when SHOREBIRD_TOKEN and app/shorebird.yaml exist): a new pubspec version makes a
@@ -141,7 +142,8 @@ jobs:
           NOTES: ${{ github.event.head_commit.message }}
 
   macos:
-    runs-on: macos-15
+    # Intel Macs: the Apple Silicon queue kept these jobs waiting until GitHub dropped them.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       # Desktop too: Shorebird release on a new version, over-the-air patch on the same one.

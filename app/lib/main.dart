@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/voice.dart';
+import 'core/links.dart';
 import 'ui/player_host.dart';
+import 'ui/party_ui.dart' show PartyLoader;
 import 'core/account.dart';
 import 'core/diag.dart';
 import 'core/downloads.dart';
@@ -21,7 +23,7 @@ import 'ui/settings_screen.dart';
 import 'ui/web_player.dart';
 import 'ui/widgets.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   await Diag.start();
@@ -35,6 +37,7 @@ Future<void> main() async {
   await TransferServer.shared.init();
   await Settings.shared.load();
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
+  Links.init(args); // invite links: vzor://join/CODE and the join page
   Diag.log('app', 'launch', {'version': '2.5.1'});
   Orientation2.app();
   runApp(const VzorApp());
@@ -106,6 +109,8 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SiteClient.shared.verification.addListener(_verify);
+    // An invite link (now or one the app was opened with): straight into the room.
+    Links.ready((code) => PlayerHost.open(PartyLoader(code: code)));
     TransferServer.shared.addListener(_transfer);
     TransferServer.shared.start();
     Account.shared.startPeriodicSync();

@@ -30,7 +30,7 @@ class Settings extends ChangeNotifier {
   // ---- voice in a room
   /// Microphone device id; empty = the system default.
   String mic = '';
-  NoiseMode noise = NoiseMode.normal;
+  NoiseMode noise = NoiseMode.strong;
 
   /// Turn the film down a little while someone speaks.
   bool duck = true;
@@ -50,9 +50,7 @@ class Settings extends ChangeNotifier {
     autoNext = _p!.getBool('settings.autoNext') ?? true;
     nick = _p!.getString('settings.nick') ?? '';
     mic = _p!.getString('settings.mic') ?? '';
-    noise = NoiseMode.values.where((v) => v.name == _p!.getString('settings.noise')).firstOrNull ?? NoiseMode.normal;
-    // The old strong mode closed the mic for good (no level is measured while it is closed).
-    if (noise == NoiseMode.strong) noise = NoiseMode.normal;
+    noise = NoiseMode.values.where((v) => v.name == _p!.getString('settings.noise')).firstOrNull ?? NoiseMode.strong;
     duck = _p!.getBool('settings.duck') ?? true;
     voiceOnJoin = _p!.getBool('settings.voiceOnJoin') ?? true;
     talkPause = _p!.getBool('settings.talkPause') ?? true;
@@ -117,8 +115,8 @@ class Settings extends ChangeNotifier {
 enum NoiseMode {
   off('Выкл.', 'Микрофон как есть, без обработки шума'),
   normal('Обычное', 'Убирает ровный шум: вентилятор, улицу, гул'),
-  /// Not offered: a mic gate can't hear you while it is closed. Kept so old saved values load.
-  strong('Сильное', '');
+  /// RNNoise, a small neural network, on top of the normal one: keyboard, street, fan, dishes.
+  strong('Нейросеть', 'Убирает клавиатуру, улицу, вентилятор, посуду: как Krisp в Discord');
 
   const NoiseMode(this.title, this.hint);
   final String title, hint;

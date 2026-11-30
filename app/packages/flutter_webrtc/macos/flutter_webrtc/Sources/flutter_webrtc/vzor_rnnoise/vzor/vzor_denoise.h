@@ -1,0 +1,24 @@
+// Vzor: RNNoise on the microphone, called from WebRTC's capture post-processing on every system.
+#ifndef VZOR_DENOISE_H
+#define VZOR_DENOISE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// Noise removal on or off. Speech detection runs either way (it drives film ducking).
+void vzor_denoise_set_enabled(int enabled);
+int vzor_denoise_enabled(void);
+
+/// Voice probability of recent audio, 0..1 (the highest of the last ~100 ms).
+float vzor_denoise_voice(void);
+
+/// One 10 ms mono frame of float samples in int16 range (WebRTC's capture format), changed in
+/// place. Any of WebRTC's rates (16, 32, 48 kHz...); other frame sizes are left untouched.
+void vzor_denoise_process(float* samples, int frames, int sample_rate);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

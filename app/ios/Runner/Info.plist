@@ -2,6 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.kinogo.vzor.join</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>vzor</string>
+			</array>
+		</dict>
+	</array>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Микрофон нужен для голосовой связи, когда смотришь вместе с друзьями.</string>
 	<key>UIFileSharingEnabled</key>

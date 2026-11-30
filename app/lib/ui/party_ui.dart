@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaDeviceInfo;
 import 'package:share_plus/share_plus.dart';
 
+import '../core/links.dart';
 import '../core/models.dart';
 import '../core/party.dart';
 import '../core/settings.dart';
@@ -42,7 +43,8 @@ Future<void> joinPartyDialog(BuildContext context) async {
     ),
   );
   if (code == null || !context.mounted) return;
-  final norm = WatchParty.normalize(code);
+  // A pasted invite link works as well as the code itself.
+  final norm = Links.codeOf(code) ?? WatchParty.normalize(code);
   if (norm == null) {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Код из 6 букв и цифр')));
     return;
@@ -135,7 +137,7 @@ class _PartyLoaderState extends State<PartyLoader> {
 }
 
 String partyInvite(String code, String title) =>
-    'Смотрим вместе «$title» в Vzor. Открой Профиль → Смотреть вместе и введи код: $code';
+    'Смотрим вместе «$title» в Vzor: ${Links.invite(code)}\nИли открой Vzor → Профиль → Смотреть вместе и введи код $code';
 
 /// Room info over the player: the code to share, who is here, leave.
 void showPartySheet(BuildContext context, {required PartyState Function() snapshot}) {
@@ -478,10 +480,7 @@ class _VoiceSettingsState extends State<VoiceSettings> {
           trailing: DropdownButton<NoiseMode>(
             value: st.noise,
             underline: const SizedBox.shrink(),
-            items: [
-              for (final m in NoiseMode.values)
-                if (m != NoiseMode.strong) DropdownMenuItem(value: m, child: Text(m.title)),
-            ],
+            items: [for (final m in NoiseMode.values) DropdownMenuItem(value: m, child: Text(m.title))],
             onChanged: (v) {
               st.setNoise(v ?? NoiseMode.normal);
               Voice.shared.reopenMic();

@@ -139,6 +139,7 @@ class Voice extends ChangeNotifier {
 
   /// New microphone or noise setting while talking: swap the track under the open links.
   Future<void> reopenMic() async {
+    await _applyNoiseFilter();
     if (!on) return;
     try {
       final fresh = await _openMic();
@@ -188,15 +189,47 @@ class Voice extends ChangeNotifier {
         if (r.type == 'media-source') {
           mine = level.toDouble();
         } else if (r.type == 'inbound-rtp') {
-          changed |= (_talk[e.key] ??= _Talk()).update(level.toDouble(), now);
+          final t = _talk[e.key] ??= _Talk();
+          // Friends on 2.9+ say themselves when they speak (speech, not noise); level is the fallback.
+          if (!t.reported) changed |= t.update(level.toDouble(), now);
         }
       }
     }
-    if (mine != null) {
-      changed |= (_talk[party.me] ??= _Talk()).update(muted ? 0 : mine, now);
+    final me = _talk[party.me] ??= _Talk();
+    final was = me.talking;
+    final voice = await _voiceProbability();
+    if (voice != null) {
+      changed |= me.updateVoice(muted ? 0 : voice, now);
+    } else if (mine != null) {
+      changed |= me.update(muted ? 0 : mine, now);
     }
+    if (me.talking != was && voice != null) party.send('talk', {'on': me.talking});
     _talk.removeWhere((id, _) => id != party.me && !_peers.containsKey(id));
     if (changed) notifyListeners();
+  }
+
+  bool _noVad = false;
+
+  /// RNNoise's speech probability for the mic (0..1), null where the native part is missing.
+  Future<double?> _voiceProbability() async {
+    if (_noVad) return null;
+    try {
+      final v = await WebRTC.invokeMethod<double, dynamic>('vzorVoice');
+      if (v == null || v < 0) _noVad = true;
+      return _noVad ? null : v;
+    } catch (_) {
+      _noVad = true;
+      return null;
+    }
+  }
+
+  /// RNNoise noise removal on or off, as the noise setting says.
+  Future<void> _applyNoiseFilter() async {
+    try {
+      await WebRTC.invokeMethod<void, dynamic>('vzorNoiseFilter', {'enabled': Settings.shared.noise == NoiseMode.strong});
+    } catch (e) {
+      Diag.log('voice', 'noise-filter-failed', {'error': '$e'});
+    }
   }
 
   Timer? _recover;
@@ -226,6 +259,7 @@ class Voice extends ChangeNotifier {
     notifyListeners();
     try {
       await _init();
+      await _applyNoiseFilter();
       await _audioSession(true);
       _mic = await _openMic();
       on = true;
@@ -365,6 +399,10 @@ class Voice extends ChangeNotifier {
 
   Future<void> _signal(String event, String from, Map p) async {
     notifyListeners();
+    if (event == 'talk') {
+      if ((_talk[from] ??= _Talk()).report(p['on'] == true, DateTime.now())) notifyListeners();
+      return;
+    }
     if (event == 'voice') {
       final theirs = p['on'] == true, mutedNow = p['muted'] == true;
       final before = _heard[from] ?? (on: false, muted: false);
@@ -438,15 +476,39 @@ class _Talk {
   /// How long this speech has gone on, zero when quiet.
   Duration get length {
     final s = start, l = lastLoud;
-    if (s == null || l == null || DateTime.now().difference(l) > breath) return Duration.zero;
+    if (s == null || l == null) return Duration.zero;
+    if (!talking && DateTime.now().difference(l) > breath) return Duration.zero;
     return DateTime.now().difference(s);
   }
 
+  /// From a plain audio level (friends on an older version): any clear rise above the noise floor.
   /// Returns true when [talking] flipped.
   bool update(double level, DateTime now) {
     final loud = level > (floor * 2.5 + 0.012).clamp(0.02, 0.35);
     // Down fast, up slowly: speech barely lifts the floor, a steady noise does within seconds.
     floor = level < floor ? floor + (level - floor) * 0.3 : floor + (level - floor) * (loud ? 0.002 : 0.03);
+    return _step(loud, now);
+  }
+
+  /// From RNNoise's voice probability on this device: speech only, not noise.
+  bool updateVoice(double p, DateTime now) => _step(p > 0.8, now);
+
+  /// What a friend's device reported about its own speech.
+  bool reported = false;
+  bool report(bool on, DateTime now) {
+    reported = true;
+    final was = talking;
+    if (on) {
+      if (lastLoud == null || now.difference(lastLoud!) > breath) start = now;
+      talking = true;
+    } else {
+      talking = false;
+    }
+    lastLoud = now;
+    return was != talking;
+  }
+
+  bool _step(bool loud, DateTime now) {
     if (loud) {
       if (lastLoud == null || now.difference(lastLoud!) > breath) start = now;
       lastLoud = now;

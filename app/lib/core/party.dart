@@ -360,6 +360,7 @@ class WatchParty extends ChangeNotifier {
         return;
       case 'voice':
       case 'rtc':
+      case 'talk':
         if (event == 'voice') {
           m.voice = p['on'] == true;
           m.muted = p['muted'] == true;

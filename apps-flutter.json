@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.7.0",
+          "version": "2.7.1",
           "date": "2026-11-30",
-          "localizedDescription": "Vzor 2.7.0: watch together, LAN discovery on any network, Shorebird, site",
+          "localizedDescription": "Vzor 2.7.1: first Shorebird release; update check waits for its own files",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 16846936,
+          "size": 16997032,
           "minOSVersion": "15.0"
         }
       ]

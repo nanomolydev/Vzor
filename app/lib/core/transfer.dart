@@ -74,37 +74,133 @@ class TransferServer extends ChangeNotifier {
       prefs.setString('transfer.name', name);
     }
     pin = (Random.secure().nextInt(9000) + 1000).toString();
-    Realtime.shared.deviceInfo = () => (name, _localIP ?? '', port);
-    Realtime.shared.onDevice = (device, n, host, p) {
-      if (p <= 0 || host.isEmpty) return;
-      final old = peers[device];
-      if (old == null || old.host != host || old.port != p) Diag.log('transfer', 'account-peer', {'name': n, 'host': host, 'port': p});
-      peers[device] = Peer(device: device, name: n, host: host, port: p, seen: DateTime.now());
-      notifyListeners();
+    Realtime.shared.deviceInfo = () => (name, _localIPs.firstOrNull ?? '', port, _localIPs);
+    Realtime.shared.onDevice = (device, n, hosts, p) {
+      if (p <= 0 || hosts.isEmpty) return;
+      _learn(device, n, hosts, p);
     };
   }
 
-  String? _localIP;
+  /// The well-known port, so devices can find each other by scanning the local network.
+  static const lanPort = 47810;
+
+  /// Every address this device has on a local network, best first: Wi-Fi, then a hotspot it
+  /// shares itself (iPhone bridge100, Android ap0/swlan0), then cable and the rest. Cellular and VPN
+  /// interfaces are skipped: nobody nearby can reach them.
+  List<String> _localIPs = [];
+
+  static final _skip = RegExp(r'^(lo|pdp_ip|rmnet|ccmni|clat|v4-|utun|ipsec|tun|ppp|awdl|llw|gif|stf|anpi|docker|veth|br-|virbr|vmnet|vboxnet|zt|tailscale|wg)');
+
+  static bool _private(String ip) {
+    if (ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('169.254.')) return true;
+    if (ip.startsWith('172.')) {
+      final b = int.tryParse(ip.split('.')[1]) ?? 0;
+      return b >= 16 && b <= 31;
+    }
+    return false;
+  }
 
   Future<void> _refreshIP() async {
     try {
       final list = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      String? best;
-      var rank = 9;
+      final ranked = <(int, String)>[];
       for (final iface in list) {
+        final n = iface.name.toLowerCase();
+        if (_skip.hasMatch(n)) continue;
         for (final a in iface.addresses) {
           final ip = a.address;
-          if (!(ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.'))) continue;
-          final n = iface.name.toLowerCase();
-          final r = n == 'en0' || n.startsWith('wlan') || n.contains('wi-fi') ? 0 : n.startsWith('en') || n.startsWith('eth') ? 1 : 2;
-          if (r < rank) {
-            rank = r;
-            best = ip;
-          }
+          if (!_private(ip)) continue;
+          final r = ip.startsWith('169.254.')
+              ? 5
+              : n == 'en0' || n.startsWith('wlan0') || n.contains('wi-fi') || n.contains('wireless')
+                  ? 0
+                  : n.startsWith('bridge') || n.startsWith('ap') || n.startsWith('swlan') || n.startsWith('wlan') || n.contains('hotspot')
+                      ? 1
+                      : n.startsWith('en') || n.startsWith('eth') || n.contains('ethernet')
+                          ? 2
+                          : 3;
+          ranked.add((r, ip));
         }
       }
-      _localIP = best;
+      ranked.sort((a, b) => a.$1.compareTo(b.$1));
+      final ips = [for (final x in ranked) x.$2];
+      if (ips.join(',') != _localIPs.join(',')) {
+        _localIPs = ips;
+        Diag.log('transfer', 'addresses', {'ips': ips});
+        Realtime.shared.announce();
+      }
     } catch (_) {}
+  }
+
+  /// Another device told us its addresses: keep the first one we can actually reach.
+  Future<void> _learn(String device, String n, List<String> hosts, int p) async {
+    var host = hosts.first;
+    if (hosts.length > 1) {
+      final reached = await Future.wait(hosts.map((h) => _hello(h, p).then((ok) => ok == null ? null : h)));
+      host = reached.whereType<String>().firstOrNull ?? host;
+    }
+    final old = peers[device];
+    if (old == null || old.host != host || old.port != p) {
+      Diag.log('transfer', 'peer', {'name': n, 'host': host, 'port': p, 'offered': hosts.length});
+    }
+    peers[device] = Peer(device: device, name: n, host: host, port: p, seen: DateTime.now());
+    notifyListeners();
+  }
+
+  static Future<Map?> _hello(String host, int port, [Duration timeout = const Duration(milliseconds: 1500)]) async {
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(Uri.parse('http://$host:$port/hello')).timeout(timeout);
+      final resp = await req.close().timeout(timeout);
+      if (resp.statusCode != 200) return null;
+      final j = jsonDecode(await utf8.decoder.bind(resp).join());
+      return j is Map && j['app'] == 'vzor' ? j : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  bool scanning = false;
+
+  /// Finds Vzor on the same local network without the cloud: works on a hotspot without internet,
+  /// a home router, a cable, whatever connects the devices. Probes every address of each local /24.
+  Future<void> scan() async {
+    if (scanning) return;
+    scanning = true;
+    notifyListeners();
+    try {
+      await start();
+      await _refreshIP();
+      final mine = _localIPs.where((ip) => !ip.startsWith('169.254.')).toSet();
+      final targets = <String>{};
+      for (final ip in mine) {
+        final pre = ip.substring(0, ip.lastIndexOf('.') + 1);
+        for (var i = 1; i < 255; i++) {
+          final t = '$pre$i';
+          if (!mine.contains(t)) targets.add(t);
+        }
+      }
+      final list = targets.toList();
+      var next = 0;
+      Future<void> worker() async {
+        while (next < list.length) {
+          final h = list[next++];
+          final j = await _hello(h, lanPort, const Duration(milliseconds: 800));
+          if (j == null || j['device'] == Realtime.shared.deviceID) continue;
+          final p = (j['port'] as num?)?.toInt() ?? lanPort;
+          peers['${j['device']}'] = Peer(device: '${j['device']}', name: '${j['name'] ?? h}', host: h, port: p, seen: DateTime.now());
+          Diag.log('transfer', 'scan-found', {'host': h, 'name': j['name']});
+          notifyListeners();
+        }
+      }
+
+      await Future.wait(List.generate(48, (_) => worker()));
+    } finally {
+      scanning = false;
+      notifyListeners();
+    }
   }
 
   List<Peer> get visiblePeers {
@@ -116,9 +212,13 @@ class TransferServer extends ChangeNotifier {
     if (_server != null) return;
     await _refreshIP();
     try {
-      _server = await HttpServer.bind(InternetAddress.anyIPv4, 0, shared: false);
+      try {
+        _server = await HttpServer.bind(InternetAddress.anyIPv4, lanPort, shared: false);
+      } catch (_) {
+        _server = await HttpServer.bind(InternetAddress.anyIPv4, 0, shared: false);
+      }
       _server!.listen(_handle, onError: (_) {});
-      Diag.log('transfer', 'server', {'port': port, 'ip': _localIP});
+      Diag.log('transfer', 'server', {'port': port, 'ips': _localIPs});
       _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
       Realtime.shared.announce(ask: true);
     } catch (e) {
@@ -151,6 +251,11 @@ class TransferServer extends ChangeNotifier {
     final r = req.response;
     try {
       final path = req.uri.path;
+      if (path == '/hello') {
+        r.headers.contentType = ContentType.json;
+        r.write(jsonEncode({'app': 'vzor', 'device': Realtime.shared.deviceID, 'name': name, 'port': port}));
+        return;
+      }
       if (req.method == 'POST' && path == '/offer') {
         final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
         final host = req.connectionInfo?.remoteAddress.address ?? '';
@@ -285,7 +390,10 @@ class TransferServer extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _ticks = 0;
+
   void _tick() {
+    if (++_ticks % 15 == 0) _refreshIP();
     final o = outgoing;
     final delta = sentBytes - _lastSent;
     _lastSent = sentBytes;

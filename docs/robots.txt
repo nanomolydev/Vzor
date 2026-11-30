@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nanomolydev.github.io/vzor/sitemap.xml

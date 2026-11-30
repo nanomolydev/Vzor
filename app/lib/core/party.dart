@@ -1,0 +1,370 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import 'account.dart';
+import 'diag.dart';
+import 'models.dart';
+import 'transfer.dart';
+
+/// What everyone in the room should be watching right now.
+class PartyState {
+  PartyState({
+    required this.url,
+    required this.title,
+    required this.poster,
+    required this.episode,
+    required this.pos,
+    required this.playing,
+  });
+
+  final String url, title, poster;
+  final String episode;
+  final double pos;
+  final bool playing;
+
+  MediaItem get media => MediaItem(url: url, title: title, poster: poster);
+
+  Map<String, dynamic> toJson() =>
+      {'url': url, 'title': title, 'poster': poster, 'episode': episode, 'pos': pos, 'playing': playing};
+
+  static PartyState? fromJson(Object? j) {
+    if (j is! Map || j['url'] is! String || j['episode'] is! String) return null;
+    return PartyState(
+      url: j['url'],
+      title: '${j['title'] ?? ''}',
+      poster: '${j['poster'] ?? ''}',
+      episode: j['episode'],
+      pos: (j['pos'] as num?)?.toDouble() ?? 0,
+      playing: j['playing'] == true,
+    );
+  }
+}
+
+class PartyMember {
+  PartyMember(this.id, this.name, this.joined);
+  final String id;
+  String name;
+  final int joined;
+  DateTime seen = DateTime.now();
+}
+
+class PartyMessage {
+  PartyMessage(this.name, this.text, {this.mine = false, this.system = false});
+  final String name, text;
+  final bool mine, system;
+  final DateTime at = DateTime.now();
+}
+
+/// Watching together: a room is a public Realtime channel on the shared Vzor server, joined by a
+/// 6-character code. Only commands travel (play, pause, seek, episode, chat); everyone streams the
+/// video from their own source. The longest-present member is the leader and sends the clock.
+class WatchParty extends ChangeNotifier {
+  WatchParty._();
+  static final shared = WatchParty._();
+
+  static const _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  String? code;
+  PartyState? state;
+  final members = <String, PartyMember>{};
+  final messages = <PartyMessage>[];
+  int unread = 0;
+  bool chatOpen = false;
+  bool connected = false;
+
+  /// The player hooks in here: a remote command to apply, and a short line to show over the video.
+  void Function(PartyState s, String who)? onRemote;
+  void Function(String text)? onNotice;
+
+  late final String me = _randomId();
+  int _joinedAt = 0;
+  _Socket? _socket;
+  Timer? _here;
+  Completer<PartyState?>? _waiting;
+
+  bool get active => code != null;
+  String get myName => TransferServer.shared.name;
+
+  /// The member who keeps the clock: the one who has been in the room the longest.
+  bool get leader {
+    _prune();
+    return !members.values.any((m) => m.joined < _joinedAt || (m.joined == _joinedAt && m.id.compareTo(me) < 0));
+  }
+
+  static String _randomId() {
+    final r = Random.secure();
+    return List.generate(12, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static String? normalize(String input) {
+    final c = input.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    return c.length == 6 ? c : null;
+  }
+
+  Future<String> create(PartyState s) async {
+    final r = Random.secure();
+    final c = List.generate(6, (_) => _alphabet[r.nextInt(_alphabet.length)]).join();
+    state = s;
+    await _open(c);
+    _system('Комната $c создана. Отправь код друзьям.');
+    return c;
+  }
+
+  /// Joins and waits for the current film from someone already there; null if the room is empty.
+  Future<PartyState?> join(String c) async {
+    state = null;
+    await _open(c);
+    final w = _waiting = Completer<PartyState?>();
+    _broadcast('hello', {'ask': true});
+    final s = await w.future.timeout(const Duration(seconds: 8), onTimeout: () => null);
+    _waiting = null;
+    if (s == null) {
+      leave();
+      return null;
+    }
+    _system('Ты в комнате $c');
+    return s;
+  }
+
+  void leave() {
+    if (code != null) _broadcast('bye', {});
+    Diag.log('party', 'leave', {'code': code});
+    _here?.cancel();
+    _socket?.close();
+    _socket = null;
+    code = null;
+    state = null;
+    connected = false;
+    members.clear();
+    messages.clear();
+    unread = 0;
+    chatOpen = false;
+    notifyListeners();
+  }
+
+  /// A local action in the player (play, pause, seek, new episode): everyone follows.
+  void publish(PartyState s, {String? action}) {
+    if (!active) return;
+    state = s;
+    _broadcast('state', {...s.toJson(), if (action != null) 'action': action});
+  }
+
+  /// The leader's clock, every few seconds while playing, so others can correct drift.
+  void tick(PartyState s) {
+    if (!active || !leader) return;
+    state = s;
+    _broadcast('tick', s.toJson());
+  }
+
+  void say(String text) {
+    final t = text.trim();
+    if (t.isEmpty || !active) return;
+    final cut = t.length > 500 ? t.substring(0, 500) : t;
+    messages.add(PartyMessage(myName, cut, mine: true));
+    _broadcast('chat', {'text': cut});
+    notifyListeners();
+  }
+
+  void setChatOpen(bool open) {
+    chatOpen = open;
+    if (open) unread = 0;
+    notifyListeners();
+  }
+
+  // ---- internals
+
+  Future<void> _open(String c) async {
+    leave();
+    code = c;
+    _joinedAt = DateTime.now().millisecondsSinceEpoch;
+    Diag.log('party', 'open', {'code': c});
+    _socket = _Socket('realtime:vzor-party-$c', _handle, (ok) {
+      connected = ok;
+      if (ok) _announce();
+      notifyListeners();
+    });
+    await _socket!.connect();
+    _here = Timer.periodic(const Duration(seconds: 15), (_) {
+      _announce();
+      _prune();
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void _announce() => _broadcast('here', {'joined': _joinedAt});
+
+  void _prune() {
+    final cutoff = DateTime.now().subtract(const Duration(seconds: 40));
+    members.removeWhere((_, m) => m.seen.isBefore(cutoff));
+  }
+
+  void _system(String text) {
+    messages.add(PartyMessage('', text, system: true));
+    notifyListeners();
+  }
+
+  void _broadcast(String event, Map<String, dynamic> payload) =>
+      _socket?.broadcast(event, {...payload, 'from': me, 'name': myName});
+
+  void _handle(String event, Map p) {
+    final from = p['from'];
+    if (from is! String || from == me) return;
+    final name = '${p['name'] ?? 'Друг'}';
+    final known = members[from];
+    if (event == 'bye') {
+      if (members.remove(from) != null) _system('$name вышел');
+      notifyListeners();
+      return;
+    }
+    if (known == null) {
+      final joined = (p['joined'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+      members[from] = PartyMember(from, name, joined);
+      _system('$name в комнате');
+      // Newcomer: tell them who we are and what is playing.
+      _announce();
+      if (leader && state != null) _broadcast('state', state!.toJson());
+    } else {
+      known.seen = DateTime.now();
+      known.name = name;
+    }
+    switch (event) {
+      case 'hello':
+        if (p['ask'] == true && state != null && leader) _broadcast('state', state!.toJson());
+      case 'state':
+      case 'tick':
+        final s = PartyState.fromJson(p);
+        if (s == null) break;
+        state = s;
+        final w = _waiting;
+        if (w != null && !w.isCompleted) {
+          w.complete(s);
+          break;
+        }
+        onRemote?.call(s, event == 'tick' ? '' : name);
+        final action = p['action'];
+        if (action is String && action.isNotEmpty) onNotice?.call('$name $action');
+      case 'chat':
+        final text = '${p['text'] ?? ''}';
+        if (text.isEmpty) break;
+        messages.add(PartyMessage(name, text.length > 500 ? text.substring(0, 500) : text));
+        if (messages.length > 300) messages.removeAt(0);
+        if (!chatOpen) {
+          unread++;
+          onNotice?.call('$name: $text');
+        }
+    }
+    notifyListeners();
+  }
+}
+
+/// A Phoenix channel on the shared Supabase Realtime server, reconnecting with backoff.
+class _Socket {
+  _Socket(this.topic, this.onEvent, this.onState);
+  final String topic;
+  final void Function(String event, Map payload) onEvent;
+  final void Function(bool connected) onState;
+
+  WebSocket? _ws;
+  Timer? _beat, _retry;
+  int _ref = 0, _attempts = 0;
+  String _joinRef = '';
+  bool _closed = false;
+
+  Future<void> connect() async {
+    if (_closed) return;
+    try {
+      final ws = await WebSocket.connect(
+              '${Supabase.defaultUrl.replaceFirst('https://', 'wss://')}/realtime/v1/websocket?apikey=${Supabase.defaultKey}&vsn=1.0.0')
+          .timeout(const Duration(seconds: 12));
+      if (_closed) {
+        ws.close();
+        return;
+      }
+      _ws = ws;
+      _joinRef = '${_ref + 1}';
+      _send({
+        'topic': topic,
+        'event': 'phx_join',
+        'join_ref': '1',
+        'payload': {
+          'config': {
+            'broadcast': {'ack': false, 'self': false},
+            'presence': {'key': ''},
+            'private': false
+          },
+        }
+      });
+      _beat = Timer.periodic(const Duration(seconds: 25), (_) => _send({'topic': 'phoenix', 'event': 'heartbeat', 'payload': {}}));
+      ws.listen(_handle, onDone: _lost, onError: (_) => _lost(), cancelOnError: true);
+    } catch (e) {
+      Diag.log('party', 'connect-failed', {'error': '$e'});
+      _lost();
+    }
+  }
+
+  void broadcast(String event, Map<String, dynamic> payload) => _send({
+        'topic': topic,
+        'event': 'broadcast',
+        'join_ref': '1',
+        'payload': {'type': 'broadcast', 'event': event, 'payload': payload}
+      });
+
+  void close() {
+    _closed = true;
+    _retry?.cancel();
+    _beat?.cancel();
+    _ws?.close();
+    _ws = null;
+  }
+
+  void _lost() {
+    _beat?.cancel();
+    _ws = null;
+    if (_closed) return;
+    onState(false);
+    _attempts++;
+    final secs = min(60, 2 * pow(2, min(_attempts - 1, 5)).toInt());
+    _retry = Timer(Duration(seconds: secs), connect);
+  }
+
+  void _send(Map<String, dynamic> m) {
+    final ws = _ws;
+    if (ws == null) return;
+    _ref++;
+    try {
+      ws.add(jsonEncode({...m, 'ref': '$_ref'}));
+    } catch (_) {}
+  }
+
+  void _handle(dynamic text) {
+    if (text is! String) return;
+    Map obj;
+    try {
+      obj = jsonDecode(text) as Map;
+    } catch (_) {
+      return;
+    }
+    final payload = obj['payload'] is Map ? obj['payload'] as Map : const {};
+    if (obj['event'] == 'phx_reply' && obj['topic'] == topic && obj['ref'] == _joinRef) {
+      final ok = payload['status'] == 'ok';
+      if (ok) _attempts = 0;
+      Diag.log('party', ok ? 'joined' : 'refused', {'reason': '${payload['response']}'});
+      if (ok) {
+        onState(true);
+      } else {
+        _ws?.close();
+      }
+      return;
+    }
+    if (obj['event'] == 'broadcast') {
+      final inner = payload['payload'];
+      final event = payload['event'];
+      if (inner is Map && event is String) onEvent(event, inner);
+    }
+  }
+}

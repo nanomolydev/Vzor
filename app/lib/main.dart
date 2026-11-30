@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -226,15 +227,24 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      Text('Доступна версия ${Updater.shared.available!.version}',
+                      Text(
+                          Updater.shared.available != null
+                              ? 'Доступна версия ${Updater.shared.available!.version}'
+                              : 'Обновление загружено',
                           style: const TextStyle(fontWeight: FontWeight.w600)),
-                      if (Updater.shared.available!.notes.isNotEmpty)
+                      if (Updater.shared.available == null)
+                        const Text('Перезапусти Vzor, чтобы применить. Скачивать ничего не нужно.',
+                            maxLines: 2, style: TextStyle(fontSize: 12, color: AppColors.secondary))
+                      else if (Updater.shared.available!.notes.isNotEmpty)
                         Text(Updater.shared.available!.notes,
                             maxLines: 2, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12, color: AppColors.secondary)),
                     ]),
                   ),
-                  TextButton(onPressed: Updater.shared.install, child: const Text('Обновить')),
+                  TextButton(
+                    onPressed: Updater.shared.available != null ? Updater.shared.install : () => restartForPatch(context),
+                    child: Text(Updater.shared.available != null ? 'Обновить' : 'Перезапустить'),
+                  ),
                   IconButton(
                     icon: const Icon(CupertinoIcons.xmark, size: 18, color: AppColors.secondary),
                     onPressed: Updater.shared.dismiss,
@@ -323,5 +333,27 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         },
       ),
     );
+  }
+}
+
+
+/// Applies a downloaded code patch: Android relaunches itself, elsewhere the app closes and is opened again.
+Future<void> restartForPatch(BuildContext context) async {
+  if (await Updater.shared.restart()) return;
+  if (!context.mounted) return;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Перезапуск'),
+      content: const Text('Vzor закроется. Открой его снова, и обновление уже будет на месте.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Позже')),
+        TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Закрыть Vzor')),
+      ],
+    ),
+  );
+  if (ok == true) {
+    await Account.shared.syncNow();
+    exit(0);
   }
 }

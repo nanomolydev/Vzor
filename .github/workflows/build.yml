@@ -3,7 +3,8 @@ name: Build IPA
 on:
   push:
     branches: [main]
-    paths-ignore: ['app/**', '.github/workflows/flutter.yml', 'apps-flutter.json']
+    # Archived Swift app: build only when its own code changes.
+    paths: ['KinoGo/**', 'project.yml', '.github/workflows/build.yml']
   workflow_dispatch:
 
 permissions:

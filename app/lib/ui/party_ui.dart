@@ -1,0 +1,340 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../core/models.dart';
+import '../core/party.dart';
+import '../core/site.dart';
+import '../core/streams.dart';
+import 'player.dart';
+import 'widgets.dart';
+
+/// Asks for a room code, joins, and opens the film the room is watching.
+Future<void> joinPartyDialog(BuildContext context) async {
+  final c = TextEditingController();
+  final code = await showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Смотреть вместе'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Введи код комнаты, который прислал друг.', style: TextStyle(color: AppColors.secondary, fontSize: 13)),
+        const SizedBox(height: 12),
+        TextField(
+          controller: c,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          maxLength: 7,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 26, letterSpacing: 6, fontWeight: FontWeight.w700),
+          decoration: const InputDecoration(counterText: '', hintText: 'ABC234'),
+          onSubmitted: (v) => Navigator.pop(d, v),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+        TextButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Войти')),
+      ],
+    ),
+  );
+  if (code == null || !context.mounted) return;
+  final norm = WatchParty.normalize(code);
+  if (norm == null) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Код из 6 букв и цифр')));
+    return;
+  }
+  Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
+    fullscreenDialog: true,
+    builder: (_) => PartyLoader(code: norm),
+  ));
+}
+
+/// Joins a room (or takes the state already known) and loads the film, then hands over to the player.
+class PartyLoader extends StatefulWidget {
+  const PartyLoader({super.key, this.code, this.state});
+  final String? code;
+  final PartyState? state;
+
+  @override
+  State<PartyLoader> createState() => _PartyLoaderState();
+}
+
+class _PartyLoaderState extends State<PartyLoader> {
+  String status = 'Подключаюсь к комнате…';
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _run();
+  }
+
+  Future<void> _run() async {
+    setState(() => error = null);
+    try {
+      var s = widget.state;
+      if (s == null) {
+        s = await WatchParty.shared.join(widget.code!);
+        if (s == null) throw Exception('Комната не найдена: проверь код. Тот, кто её создал, должен быть в плеере.');
+      }
+      if (!mounted) return;
+      setState(() => status = 'Открываю «${s!.title}»…');
+      final d = await SiteClient.shared.detail(s.url);
+      final content = await StreamResolver.load(d);
+      final eps = content.episodes;
+      final i = eps.indexWhere((e) => e.id == s!.episode);
+      if (eps.isEmpty) throw Exception('Не удалось найти видео для «${s.title}»');
+      final media = MediaItem(
+        url: s.url,
+        title: d.title.isNotEmpty ? d.title : s.title,
+        year: d.year,
+        poster: d.poster.isNotEmpty ? d.poster : s.poster,
+        genre: d.genre,
+        kp: d.kp,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => PlayerScreen(media: media, episodes: eps, start: i < 0 ? 0 : i, party: s),
+      ));
+    } catch (e) {
+      if (mounted) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, title: const Text('Смотреть вместе')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: error == null
+                ? Column(mainAxisSize: MainAxisSize.min, children: [
+                    const CircularProgressIndicator(color: AppColors.accent),
+                    const SizedBox(height: 16),
+                    Text(status, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                  ])
+                : Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(CupertinoIcons.person_2, size: 48, color: AppColors.secondary),
+                    const SizedBox(height: 12),
+                    Text(error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 16),
+                    if (widget.state != null || widget.code != null)
+                      FilledButton(onPressed: _run, child: const Text('Повторить')),
+                  ]),
+          ),
+        ),
+      );
+}
+
+String partyInvite(String code, String title) =>
+    'Смотрим вместе «$title» в Vzor. Открой Профиль → Смотреть вместе и введи код: $code';
+
+/// Room info over the player: the code to share, who is here, leave.
+void showPartySheet(BuildContext context, {required PartyState Function() snapshot}) {
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: AppColors.card,
+    constraints: const BoxConstraints(maxWidth: 520),
+    isScrollControlled: true,
+    builder: (c) => ListenableBuilder(
+      listenable: WatchParty.shared,
+      builder: (c, _) {
+        final p = WatchParty.shared;
+        if (!p.active) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(CupertinoIcons.person_2_fill, size: 40, color: AppColors.accent),
+                const SizedBox(height: 12),
+                const Text('Смотреть вместе', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                const Text(
+                  'Пауза, перемотка и серии будут общими, а в комнате есть чат. Видео каждый смотрит со своего интернета.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.secondary, fontSize: 13),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.accent, minimumSize: const Size.fromHeight(46)),
+                  onPressed: () => p.create(snapshot()),
+                  icon: const Icon(CupertinoIcons.add),
+                  label: const Text('Создать комнату'),
+                ),
+              ]),
+            ),
+          );
+        }
+        final others = p.members.values.toList();
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('КОД КОМНАТЫ', textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+              const SizedBox(height: 4),
+              SelectableText(p.code!,
+                  textAlign: TextAlign.center, style: const TextStyle(fontSize: 34, letterSpacing: 8, fontWeight: FontWeight.w800)),
+              if (!p.connected)
+                const Text('Нет связи с комнатой, переподключаюсь…',
+                    textAlign: TextAlign.center, style: TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: p.code!));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Код скопирован')));
+                    },
+                    icon: const Icon(CupertinoIcons.doc_on_doc, size: 18),
+                    label: const Text('Копировать'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
+                    onPressed: () => SharePlus.instance.share(ShareParams(text: partyInvite(p.code!, snapshot().title))),
+                    icon: const Icon(CupertinoIcons.share, size: 18),
+                    label: const Text('Пригласить'),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 16),
+              Text('В КОМНАТЕ: ${others.length + 1}', style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(CupertinoIcons.person_crop_circle_fill, color: AppColors.accent),
+                title: Text('${p.myName} (ты)'),
+                trailing: p.leader ? const Text('ведущий', style: TextStyle(color: AppColors.secondary, fontSize: 12)) : null,
+              ),
+              for (final m in others)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(CupertinoIcons.person_crop_circle, color: AppColors.secondary),
+                  title: Text(m.name),
+                ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () {
+                  p.leave();
+                  Navigator.pop(c);
+                },
+                icon: const Icon(CupertinoIcons.square_arrow_left, color: Colors.redAccent),
+                label: const Text('Выйти из комнаты', style: TextStyle(color: Colors.redAccent)),
+              ),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+/// Chat over the right side of the video.
+class PartyChat extends StatefulWidget {
+  const PartyChat({super.key, required this.onClose});
+  final VoidCallback onClose;
+
+  @override
+  State<PartyChat> createState() => _PartyChatState();
+}
+
+class _PartyChatState extends State<PartyChat> {
+  final input = TextEditingController();
+  final scroll = ScrollController();
+
+  void _send() {
+    WatchParty.shared.say(input.text);
+    input.clear();
+  }
+
+  @override
+  void dispose() {
+    input.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.82),
+      child: SafeArea(
+        left: false,
+        child: Column(children: [
+          Row(children: [
+            const SizedBox(width: 14),
+            const Expanded(child: Text('Чат комнаты', style: TextStyle(fontWeight: FontWeight.w700))),
+            IconButton(icon: const Icon(CupertinoIcons.xmark, size: 18), onPressed: widget.onClose),
+          ]),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: WatchParty.shared,
+              builder: (context, _) {
+                final msgs = WatchParty.shared.messages;
+                return ListView.builder(
+                  controller: scroll,
+                  reverse: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  itemCount: msgs.length,
+                  itemBuilder: (_, i) {
+                    final m = msgs[msgs.length - 1 - i];
+                    if (m.system) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(m.text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                      );
+                    }
+                    return Align(
+                      alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        constraints: const BoxConstraints(maxWidth: 240),
+                        decoration: BoxDecoration(
+                          color: m.mine ? AppColors.accent.withValues(alpha: 0.85) : const Color(0xFF2C2C30),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          if (!m.mine)
+                            Text(m.name, style: const TextStyle(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                          Text(m.text, style: const TextStyle(fontSize: 14)),
+                        ]),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 6, 10),
+            child: Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: input,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  maxLength: 500,
+                  decoration: InputDecoration(
+                    counterText: '',
+                    isDense: true,
+                    hintText: 'Сообщение',
+                    filled: true,
+                    fillColor: const Color(0xFF2C2C30),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                  ),
+                ),
+              ),
+              IconButton(icon: const Icon(CupertinoIcons.arrow_up_circle_fill, color: AppColors.accent, size: 30), onPressed: _send),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}

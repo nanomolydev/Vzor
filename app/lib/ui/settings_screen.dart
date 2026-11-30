@@ -12,7 +12,10 @@ import 'feedback_screen.dart';
 import '../core/feedback.dart';
 import 'library_screen.dart';
 import 'server_screen.dart';
+import 'party_ui.dart';
+import '../core/party.dart';
 import 'widgets.dart';
+import '../main.dart' show restartForPatch;
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -151,6 +154,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: st.setAutoNext,
               ),
             ]),
+            _section('Вместе', [
+              ListenableBuilder(
+                listenable: WatchParty.shared,
+                builder: (context, _) {
+                  final p = WatchParty.shared;
+                  return ListTile(
+                    leading: _icon(CupertinoIcons.person_2_fill, Colors.pink),
+                    title: Text(p.active ? 'Комната ${p.code}' : 'Смотреть вместе'),
+                    subtitle: Text(
+                        p.active
+                            ? 'В комнате: ${p.members.length + 1}. Нажми, чтобы вернуться к просмотру'
+                            : 'Войти по коду от друга. Создать комнату можно в плеере',
+                        style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+                    trailing: p.active
+                        ? IconButton(
+                            tooltip: 'Выйти из комнаты',
+                            icon: const Icon(CupertinoIcons.square_arrow_left, color: Colors.redAccent, size: 20),
+                            onPressed: p.leave)
+                        : const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                    onTap: () {
+                      final s = p.state;
+                      if (p.active && s != null) {
+                        Navigator.of(context, rootNavigator: true)
+                            .push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => PartyLoader(state: s)));
+                      } else {
+                        joinPartyDialog(context);
+                      }
+                    },
+                  );
+                },
+              ),
+            ]),
             _section('Передача видео', [
               ListTile(
                 leading: _icon(CupertinoIcons.device_phone_portrait, Colors.indigo),
@@ -181,12 +216,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _section('Приложение', [
               ListTile(
                 leading: _icon(CupertinoIcons.arrow_down_circle_fill, Colors.orange),
-                title: Text(up.available != null ? 'Обновить до ${up.available!.version}' : 'Проверить обновления'),
-                subtitle: Text('Установлена версия ${up.current.isEmpty ? '…' : up.current}',
+                title: Text(up.available != null
+                    ? 'Обновить до ${up.available!.version}'
+                    : up.patchReady
+                        ? 'Перезапустить и обновить'
+                        : 'Проверить обновления'),
+                subtitle: Text('Установлена версия ${up.current.isEmpty ? '…' : up.currentLabel}',
                     style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
                 trailing: checking ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
                 onTap: () async {
                   if (up.available != null) return up.install();
+                  if (up.patchReady) return restartForPatch(context);
                   setState(() => checking = true);
                   await up.check(force: true);
                   if (!mounted) return;

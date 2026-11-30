@@ -12,9 +12,11 @@ import '../core/models.dart';
 import '../core/net.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/party.dart';
 import '../core/settings.dart';
 import '../core/streams.dart';
 import 'feedback_screen.dart';
+import 'party_ui.dart';
 import '../core/feedback.dart';
 import 'widgets.dart';
 
@@ -31,10 +33,13 @@ class _Option {
 }
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.media, required this.episodes, required this.start});
+  const PlayerScreen({super.key, required this.media, required this.episodes, required this.start, this.party});
   final MediaItem media;
   final List<Episode> episodes;
   final int start;
+
+  /// Joined a room: start where the room is, not where this device stopped.
+  final PartyState? party;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -58,6 +63,120 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int preferredDub = 0;
 
   Episode get episode => widget.episodes[index];
+
+  // ---- watching together
+  final party = WatchParty.shared;
+  DateTime _quietUntil = DateTime(2000);
+  PartyState? _pendingRemote;
+  PartyState? _otherFilm;
+  Timer? _tickTimer, _rateTimer;
+  Duration _lastPos = Duration.zero;
+  DateTime _lastPosAt = DateTime.now();
+  final _notices = <(int, String)>[];
+  int _noticeId = 0;
+
+  bool get _quiet => DateTime.now().isBefore(_quietUntil);
+  void _hush([int ms = 1500]) => _quietUntil = DateTime.now().add(Duration(milliseconds: ms));
+
+  PartyState _snapshot() => PartyState(
+        url: widget.media.url,
+        title: widget.media.title,
+        poster: widget.media.poster,
+        episode: episode.id,
+        pos: player.state.position.inMilliseconds / 1000,
+        playing: player.state.playing,
+      );
+
+  void _publish(String action) {
+    if (party.active && started && !_quiet) party.publish(_snapshot(), action: action);
+  }
+
+  void _notice(String text) {
+    if (!mounted) return;
+    final id = ++_noticeId;
+    setState(() => _notices.add((id, text.length > 120 ? '${text.substring(0, 120)}…' : text)));
+    Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _notices.removeWhere((n) => n.$1 == id));
+    });
+  }
+
+  static String _clock(double secs) {
+    final t = secs.round();
+    final h = t ~/ 3600, m = (t % 3600) ~/ 60, s = t % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
+  }
+
+  /// Someone else in the room played, paused, seeked or switched episodes.
+  void _remote(PartyState s, String who) {
+    if (!mounted) return;
+    if (s.url != widget.media.url) {
+      if (who.isNotEmpty) setState(() => _otherFilm = s);
+      return;
+    }
+    if (!started) {
+      _pendingRemote = s;
+      return;
+    }
+    if (s.episode != episode.id) {
+      final i = widget.episodes.indexWhere((e) => e.id == s.episode);
+      if (i >= 0) {
+        _hush(4000);
+        _go(i, at: Duration(milliseconds: (s.pos * 1000).round()), announce: false);
+        _pendingRemote = s;
+      }
+      return;
+    }
+    _applyRemote(s, explicit: who.isNotEmpty);
+  }
+
+  void _applyRemote(PartyState s, {required bool explicit}) {
+    final here = player.state.position.inMilliseconds / 1000;
+    final target = s.pos + (s.playing ? 0.2 : 0);
+    final diff = target - here;
+    if (s.playing != player.state.playing) {
+      _hush();
+      s.playing ? player.play() : player.pause();
+    }
+    if (diff.abs() > (explicit ? 1.0 : 2.0) || (!s.playing && diff.abs() > 0.5)) {
+      _hush(2500);
+      player.seek(Duration(milliseconds: (target * 1000).round()));
+    } else if (s.playing && diff.abs() > 0.4) {
+      // Small drift: catch up by speeding up or slowing down a little instead of a jumpy seek.
+      _rateTimer?.cancel();
+      player.setRate(diff > 0 ? 1.1 : 0.9);
+      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / 0.1 * 1000).round().clamp(500, 8000)), () => player.setRate(1.0));
+    }
+  }
+
+  void _initParty() {
+    party.onRemote = _remote;
+    party.onNotice = _notice;
+    subs.add(player.stream.playing.listen((playing) {
+      if (!party.active || !started || _quiet) return;
+      _publish(playing ? 'продолжил' : 'поставил на паузу');
+    }));
+    _tickTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (party.active && started && party.leader && !_quiet) party.tick(_snapshot());
+    });
+    final s = party.state;
+    if (party.active && widget.party == null && s != null && s.url != widget.media.url) {
+      // Opened a different film while in a room: the room follows.
+      _hush(0);
+      Timer(const Duration(seconds: 1), () => party.publish(_snapshot(), action: 'включил «${widget.media.title}»'));
+    }
+  }
+
+  /// Seeks show up as a jump in position much bigger than the time that passed.
+  void _watchSeek(Duration p) {
+    final now = DateTime.now();
+    final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
+    _lastPos = p;
+    _lastPosAt = now;
+    if (jump > 2500 && party.active && started && !_quiet) {
+      _publish('перемотал на ${_clock(p.inMilliseconds / 1000)}');
+    }
+  }
   _Option? get current => optionIndex < options.length ? options[optionIndex] : null;
 
   @override
@@ -77,8 +196,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
     subs.add(player.stream.position.listen((p) {
+      _watchSeek(p);
       if (!started && p > Duration.zero) {
         started = true;
+        _hush(2000);
+        final pending = _pendingRemote ?? widget.party;
+        _pendingRemote = null;
+        if (pending != null && party.active && pending.episode == episode.id) {
+          Timer(const Duration(milliseconds: 300), () => _applyRemote(party.state?.url == widget.media.url ? party.state! : pending, explicit: true));
+        }
         startTimer?.cancel();
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label});
         if (mounted) setState(() => status = null);
@@ -94,7 +220,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted) setState(() {});
     }));
     saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
-    _openEpisode();
+    _initParty();
+    final p = widget.party;
+    _openEpisode(at: p == null ? null : Duration(milliseconds: (p.pos * 1000).round()));
   }
 
   @override
@@ -103,6 +231,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     startTimer?.cancel();
     saveTimer?.cancel();
     _recoverTimer?.cancel();
+    _tickTimer?.cancel();
+    _rateTimer?.cancel();
+    if (party.onRemote == _remote) party.onRemote = null;
+    if (party.onNotice == _notice) party.onNotice = null;
     for (final s in subs) {
       s.cancel();
     }
@@ -205,6 +337,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _openOption({Duration? at, bool quiet = false}) async {
     final o = current;
     started = false;
+    _hush(3000);
     if (!quiet) _recoveries = 0;
     startTimer?.cancel();
     if (o == null) {
@@ -242,16 +375,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _ended() {
     _save(force: true);
     if (index + 1 < widget.episodes.length && Settings.shared.autoNext) {
-      _go(index + 1);
+      _go(index + 1, announce: !party.active || party.leader);
     } else {
       Navigator.of(context).maybePop();
     }
   }
 
-  void _go(int i) {
+  void _go(int i, {Duration? at, bool announce = true}) {
     _save(force: true);
     setState(() => index = i);
-    _openEpisode();
+    _openEpisode(at: at);
+    if (announce && party.active) {
+      final e = widget.episodes[i];
+      party.publish(
+          PartyState(url: widget.media.url, title: widget.media.title, poster: widget.media.poster, episode: e.id, pos: (at?.inMilliseconds ?? 0) / 1000, playing: true),
+          action: 'включил ${e.longLabel}');
+    }
   }
 
   void _choose(_Option o) {
@@ -380,6 +519,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
             tooltip: 'Следующая серия',
             icon: const Icon(CupertinoIcons.forward_end_fill, color: Colors.white),
             onPressed: () => _go(index + 1)),
+      ListenableBuilder(
+        listenable: party,
+        builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+          if (party.active)
+            IconButton(
+              tooltip: 'Чат',
+              onPressed: () => party.setChatOpen(!party.chatOpen),
+              icon: Badge(
+                isLabelVisible: party.unread > 0,
+                label: Text('${party.unread}'),
+                backgroundColor: AppColors.accent,
+                child: const Icon(CupertinoIcons.chat_bubble_2_fill, color: Colors.white),
+              ),
+            ),
+          IconButton(
+            tooltip: 'Смотреть вместе',
+            onPressed: () => showPartySheet(context, snapshot: _snapshot),
+            icon: Badge(
+              isLabelVisible: party.active,
+              label: Text('${party.members.length + 1}'),
+              backgroundColor: party.connected ? Colors.green : Colors.orange,
+              child: Icon(party.active ? CupertinoIcons.person_2_fill : CupertinoIcons.person_2, color: Colors.white),
+            ),
+          ),
+        ]),
+      ),
       TextButton.icon(
         onPressed: _settings,
         style: TextButton.styleFrom(foregroundColor: Colors.white),
@@ -427,6 +592,64 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ]),
                 ),
               ),
+            Positioned(
+              left: 16,
+              bottom: 90,
+              child: IgnorePointer(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (final n in _notices)
+                    Container(
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(10)),
+                      child: Text(n.$2, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                    ),
+                ]),
+              ),
+            ),
+            if (_otherFilm != null)
+              Positioned(
+                top: 70,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Material(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(child: Text('В комнате включили «${_otherFilm!.title}»', style: const TextStyle(color: Colors.white))),
+                        TextButton(
+                          onPressed: () {
+                            final s = _otherFilm!;
+                            Navigator.of(context).pushReplacement(
+                                MaterialPageRoute(fullscreenDialog: true, builder: (_) => PartyLoader(state: s)));
+                          },
+                          child: const Text('Перейти'),
+                        ),
+                        IconButton(
+                          icon: const Icon(CupertinoIcons.xmark, size: 16, color: Colors.white70),
+                          onPressed: () => setState(() => _otherFilm = null),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: (MediaQuery.sizeOf(context).width * 0.42).clamp(260.0, 360.0),
+              child: ListenableBuilder(
+                listenable: party,
+                builder: (context, _) => !party.active || !party.chatOpen
+                    ? const SizedBox.shrink()
+                    : PartyChat(onClose: () => party.setChatOpen(false)),
+              ),
+            ),
             if (error != null)
               Center(
                 child: Container(

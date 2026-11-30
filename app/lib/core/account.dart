@@ -634,8 +634,8 @@ class Realtime {
   String deviceID = '';
 
   /// Filled by the transfer server: how other devices reach this one. Returns name, host, port.
-  (String, String, int) Function()? deviceInfo;
-  void Function(String device, String name, String host, int port)? onDevice;
+  (String, String, int, List<String>) Function()? deviceInfo;
+  void Function(String device, String name, List<String> hosts, int port)? onDevice;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -707,7 +707,7 @@ class Realtime {
   void announce({bool ask = false}) {
     final info = deviceInfo?.call();
     if (info == null || !_joined) return;
-    _broadcast('device', {'device': deviceID, 'name': info.$1, 'host': info.$2, 'port': info.$3, 'ask': ask});
+    _broadcast('device', {'device': deviceID, 'name': info.$1, 'host': info.$2, 'hosts': info.$4, 'port': info.$3, 'ask': ask});
   }
 
   void _broadcast(String event, Map<String, dynamic> payload) {
@@ -755,8 +755,10 @@ class Realtime {
         final inner = payload['payload'] is Map ? payload['payload'] as Map : const {};
         if (inner['device'] == deviceID) return;
         if (payload['event'] == 'device' && inner['device'] is String) {
-          onDevice?.call(inner['device'], '${inner['name'] ?? 'Устройство'}', '${inner['host'] ?? ''}',
-              (inner['port'] as num?)?.toInt() ?? 0);
+          final hosts = inner['hosts'] is List
+              ? [for (final h in inner['hosts'] as List) if (h is String && h.isNotEmpty) h]
+              : [if ('${inner['host'] ?? ''}'.isNotEmpty) '${inner['host']}'];
+          onDevice?.call(inner['device'], '${inner['name'] ?? 'Устройство'}', hosts, (inner['port'] as num?)?.toInt() ?? 0);
           if (inner['ask'] == true) announce();
         }
         if (payload['event'] == 'changed') {

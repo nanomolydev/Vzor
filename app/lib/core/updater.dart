@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'diag.dart';
@@ -26,13 +29,60 @@ class Updater extends ChangeNotifier {
   String? dismissed;
   DateTime _lastCheck = DateTime(2000);
 
-  bool get show => available != null && available!.version != dismissed;
+  /// Over-the-air code patch (Shorebird): downloaded in the background, applied on restart.
+  final _patches = ShorebirdUpdater();
+  int? patch;
+  bool patchReady = false;
+  bool _patching = false;
+
+  bool get show => (available != null && available!.version != dismissed) || (patchReady && dismissed != 'patch');
+
+  /// "2.6.0" or "2.6.0, патч 3".
+  String get currentLabel => patch == null ? current : '$current, патч $patch';
+
+  Future<void> _checkPatch() async {
+    if (_patching || patchReady || !_patches.isAvailable) return;
+    _patching = true;
+    try {
+      patch ??= (await _patches.readCurrentPatch())?.number;
+      var status = await _patches.checkForUpdate();
+      if (status == UpdateStatus.outdated) {
+        Diag.log('app', 'patch-downloading', {'current': patch});
+        await _patches.update();
+        status = await _patches.checkForUpdate();
+      }
+      if (status == UpdateStatus.restartRequired) {
+        patchReady = true;
+        Diag.log('app', 'patch-ready', {'next': (await _patches.readNextPatch())?.number});
+        notifyListeners();
+      }
+    } catch (e) {
+      Diag.log('app', 'patch-failed', {'error': '$e'});
+    } finally {
+      _patching = false;
+    }
+  }
+
+  static const _channel = MethodChannel('vzor/app');
+
+  /// Applies a downloaded patch. Android relaunches by itself; elsewhere the app closes and is opened again.
+  Future<bool> restart() async {
+    Diag.log('app', 'restart-for-patch');
+    if (Platform.isAndroid) {
+      try {
+        await _channel.invokeMethod('restart');
+        return true;
+      } catch (_) {}
+    }
+    return false;
+  }
 
   Future<void> check({bool force = false}) async {
     if (!force && DateTime.now().difference(_lastCheck).inMinutes < 10) return;
     _lastCheck = DateTime.now();
     try {
       if (current.isEmpty) current = (await PackageInfo.fromPlatform()).version;
+      unawaited(_checkPatch().then((_) => notifyListeners()));
       final text = await _fetchSource();
       final v = ((jsonDecode(text) as Map)['apps'] as List).first['versions'][0] as Map;
       final latest = '${v['version']}';
@@ -102,7 +152,7 @@ class Updater extends ChangeNotifier {
   }
 
   void dismiss() {
-    dismissed = available?.version;
+    dismissed = available?.version ?? (patchReady ? 'patch' : null);
     notifyListeners();
   }
 }

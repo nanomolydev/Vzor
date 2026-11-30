@@ -1,0 +1,33 @@
+name: Shorebird setup
+
+# Run once by hand after adding the SHOREBIRD_TOKEN secret: registers the app with Shorebird and
+# commits app/shorebird.yaml. From then on "Build Vzor" makes Shorebird releases and patches.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  init:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shorebirdtech/setup-shorebird@v1
+      - name: shorebird init
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          test -f shorebird.yaml && { echo "already set up"; cat shorebird.yaml; exit 0; }
+          shorebird init --force --display-name Vzor </dev/null
+          cat shorebird.yaml
+          grep -n "shorebird.yaml" pubspec.yaml
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add shorebird.yaml pubspec.yaml
+          git diff --cached --quiet || { git commit -m "Shorebird: app id" && git push; }

@@ -201,6 +201,7 @@ class _SendSheetState extends State<_SendSheet> {
   void initState() {
     super.initState();
     Realtime.shared.announce(ask: true);
+    TransferServer.shared.scan();
   }
 
   Future<void> _send(Peer p) async {
@@ -239,16 +240,18 @@ class _SendSheetState extends State<_SendSheet> {
                 style: TextStyle(color: AppColors.secondary, fontSize: 13),
               ),
               const SizedBox(height: 12),
-              if (Account.shared.session == null)
-                const Text('Войди в аккаунт во вкладке «Моё», чтобы видеть свои устройства.',
-                    style: TextStyle(color: Colors.orangeAccent))
-              else if (peers.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
+              if (peers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Row(children: [
-                    SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                    SizedBox(width: 12),
-                    Expanded(child: Text('Ищу устройства… Открой Vzor на другом устройстве в той же Wi-Fi сети.')),
+                    if (TransferServer.shared.scanning)
+                      const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    else
+                      const Icon(CupertinoIcons.wifi_exclamationmark, color: AppColors.secondary),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text('Ищу устройства… Открой Vzor на другом устройстве в той же сети: Wi-Fi, точка доступа или кабель.'),
+                    ),
                   ]),
                 )
               else
@@ -262,7 +265,16 @@ class _SendSheetState extends State<_SendSheet> {
                         : const Icon(CupertinoIcons.paperplane_fill),
                     onTap: sending == null ? () => _send(p) : null,
                   ),
-              if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+              if (!TransferServer.shared.scanning)
+                TextButton.icon(
+                  onPressed: TransferServer.shared.scan,
+                  icon: const Icon(CupertinoIcons.arrow_clockwise, size: 16),
+                  label: const Text('Искать ещё раз'),
+                ),
+              if (Account.shared.session == null)
+                const Text('Совет: войди в один аккаунт на обоих устройствах, тогда видео будет приниматься без вопросов.',
+                    style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                            if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
             ]),
           ),
         );

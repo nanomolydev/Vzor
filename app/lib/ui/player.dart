@@ -268,6 +268,46 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  // ---- download the episode being watched, then play it from the device
+  bool _swapWhenPaused = false;
+
+  DownloadItem? get _dl => DownloadCenter.shared.item(widget.media.url, episode.id);
+
+  void _download() {
+    final o = current;
+    if (o == null || o.offline) return;
+    final s = o.source;
+    final dub = o.provider == Provider.kinoton && s.dubs.isNotEmpty ? s.dubs[o.dub.clamp(0, s.dubs.length - 1)].name : null;
+    DownloadCenter.shared.enqueue(widget.media, [episode],
+        provider: o.provider, dubName: dub, height: o.provider == Provider.kinoton ? o.height : null);
+    _notice('Серия скачивается. Когда загрузится, видео пойдёт с устройства');
+  }
+
+  /// The episode finished downloading: switch to the file (now if paused, else at the next pause, so
+  /// nobody in the room waits mid-scene).
+  void _onDownloads() {
+    if (!mounted) return;
+    setState(() {});
+    final o = current;
+    if (o == null || o.offline || DownloadCenter.shared.localFile(widget.media.url, episode.id) == null) return;
+    if (!started || !player.state.playing) {
+      _toLocal();
+    } else if (!_swapWhenPaused) {
+      _swapWhenPaused = true;
+      _notice('Серия скачана: с ближайшей паузы видео пойдёт с устройства');
+    }
+  }
+
+  void _toLocal() {
+    _swapWhenPaused = false;
+    final at = player.state.position;
+    final fresh = _optionsFor(episode);
+    if (fresh.isEmpty || !fresh.first.offline) return;
+    options = fresh;
+    optionIndex = 0;
+    _openOption(at: at > Duration.zero ? at : null);
+  }
+
   /// A source that failed at first just arrived: put it in the menu, keep playing what plays.
   void _lateSources() {
     if (!mounted) return;
@@ -283,6 +323,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _initParty() {
     StreamResolver.late.addListener(_lateSources);
+    DownloadCenter.shared.addListener(_onDownloads);
+    subs.add(player.stream.playing.listen((playing) {
+      if (!playing && _swapWhenPaused && started) _toLocal();
+    }));
     // Video sound starting takes the microphone away on iPhone; voice reconnects.
     subs.add(player.stream.audioParams.listen((_) => Voice.shared.recoverSoon()));
     Voice.shared.addListener(_onVoice);
@@ -381,6 +425,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _talkTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
     StreamResolver.late.removeListener(_lateSources);
+    DownloadCenter.shared.removeListener(_onDownloads);
     if (party.onRemote == _remote) party.onRemote = null;
     party.removeListener(_onParty);
     _loadTimer?.cancel();
@@ -610,6 +655,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
               },
             );
         final children = <Widget>[];
+        final d = _dl;
+        if (o != null && !o.offline) {
+          children.add(ListTile(
+            dense: true,
+            leading: Icon(
+              d?.state == DownloadState.done ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.arrow_down_circle,
+              color: d?.state == DownloadState.done ? Colors.greenAccent : AppColors.accent,
+            ),
+            title: Text(d == null || d.state == DownloadState.failed
+                ? (widget.episodes.length > 1 ? 'Скачать эту серию' : 'Скачать фильм')
+                : d.state == DownloadState.done
+                    ? 'Скачано'
+                    : 'Скачивается: ${(d.progress * 100).round()}%'),
+            subtitle: const Text('Потом видео пойдёт с устройства, без задержек в комнате',
+                style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+            onTap: d == null || d.state == DownloadState.failed
+                ? () {
+                    Navigator.pop(c);
+                    _download();
+                  }
+                : null,
+          ));
+        }
         if (widget.episodes.length > 1) {
           children.add(title('СЕРИЯ'));
           children.add(Padding(
@@ -697,6 +765,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  Widget _downloadButton(ButtonStyle? style) {
+    final o = current;
+    final d = _dl;
+    if (o != null && o.offline || d?.state == DownloadState.done) {
+      return IconButton(
+        style: style,
+        tooltip: 'Серия скачана',
+        onPressed: null,
+        icon: const Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent),
+      );
+    }
+    if (d != null && d.state != DownloadState.failed) {
+      return IconButton(
+        style: style,
+        tooltip: 'Скачивается: ${(d.progress * 100).round()}%',
+        onPressed: null,
+        icon: SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(
+              value: d.progress > 0 ? d.progress : null, strokeWidth: 2.5, color: Colors.white, backgroundColor: Colors.white24),
+        ),
+      );
+    }
+    return IconButton(
+      style: style,
+      tooltip: 'Скачать эту серию',
+      onPressed: _download,
+      icon: const Icon(CupertinoIcons.arrow_down_circle, color: Colors.white),
+    );
+  }
+
   /// The small window over the app: the picture, play or pause, back to full screen, close.
   Widget _mini() {
     Widget round(IconData icon, VoidCallback onTap, {String? tip}) => Material(
@@ -767,6 +867,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             tooltip: 'Следующая серия',
             icon: const Icon(CupertinoIcons.forward_end_fill, color: Colors.white),
             onPressed: () => _go(index + 1)),
+      if (!narrow && o != null) _downloadButton(dense),
       ListenableBuilder(
         listenable: party,
         builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [

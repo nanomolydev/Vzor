@@ -202,3 +202,7 @@ jobs:
           gh release view flutter-latest >/dev/null 2>&1 || \
             gh release create flutter-latest --title "Vzor" --notes "Сборки для всех устройств"
           gh release upload flutter-latest files/* --clobber
+          # Written last: Android and desktop see a new version only once their files are uploaded.
+          ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//; s/+.*//')
+          printf '{"version":"%s","notes":%s}\n' "$ver" "$(git log -1 --format=%s | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))')" > latest.json
+          gh release upload flutter-latest latest.json --clobber

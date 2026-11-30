@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.5.1",
-          "date": "2026-11-29",
-          "localizedDescription": "Vzor 2.5.1: fresh update check, feedback limits",
+          "version": "2.6.0",
+          "date": "2026-11-30",
+          "localizedDescription": "Vzor 2.6.0: own Supabase server, sync queue on overload",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 16772514,
+          "size": 16785252,
           "minOSVersion": "15.0"
         }
       ]

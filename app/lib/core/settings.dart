@@ -51,6 +51,8 @@ class Settings extends ChangeNotifier {
     nick = _p!.getString('settings.nick') ?? '';
     mic = _p!.getString('settings.mic') ?? '';
     noise = NoiseMode.values.where((v) => v.name == _p!.getString('settings.noise')).firstOrNull ?? NoiseMode.normal;
+    // The old strong mode closed the mic for good (no level is measured while it is closed).
+    if (noise == NoiseMode.strong) noise = NoiseMode.normal;
     duck = _p!.getBool('settings.duck') ?? true;
     voiceOnJoin = _p!.getBool('settings.voiceOnJoin') ?? true;
     talkPause = _p!.getBool('settings.talkPause') ?? true;
@@ -115,7 +117,8 @@ class Settings extends ChangeNotifier {
 enum NoiseMode {
   off('Выкл.', 'Микрофон как есть, без обработки шума'),
   normal('Обычное', 'Убирает ровный шум: вентилятор, улицу, гул'),
-  strong('Сильное', 'Плюс микрофон открывается только когда ты говоришь: фильм из динамика не уйдёт друзьям эхом');
+  /// Not offered: a mic gate can't hear you while it is closed. Kept so old saved values load.
+  strong('Сильное', '');
 
   const NoiseMode(this.title, this.hint);
   final String title, hint;

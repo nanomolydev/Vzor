@@ -478,7 +478,10 @@ class _VoiceSettingsState extends State<VoiceSettings> {
           trailing: DropdownButton<NoiseMode>(
             value: st.noise,
             underline: const SizedBox.shrink(),
-            items: [for (final m in NoiseMode.values) DropdownMenuItem(value: m, child: Text(m.title))],
+            items: [
+              for (final m in NoiseMode.values)
+                if (m != NoiseMode.strong) DropdownMenuItem(value: m, child: Text(m.title)),
+            ],
             onChanged: (v) {
               st.setNoise(v ?? NoiseMode.normal);
               Voice.shared.reopenMic();

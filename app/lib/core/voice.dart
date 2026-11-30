@@ -56,7 +56,6 @@ class Voice extends ChangeNotifier {
   /// Who is speaking right now (member ids, [WatchParty.me] for this device), from audio levels.
   final _talk = <String, _Talk>{};
   Timer? _levels;
-  bool _gateOpen = true;
 
   Iterable<String> get talking => _talk.entries.where((e) => e.value.talking).map((e) => e.key);
   bool get anyoneTalking => talking.isNotEmpty;
@@ -118,17 +117,25 @@ class Voice extends ChangeNotifier {
   }
 
   Future<MediaStream> _openMic() async {
-    final m = await navigator.mediaDevices.getUserMedia(_constraints());
-    final id = Settings.shared.mic;
-    if (id.isNotEmpty && (Platform.isIOS || Platform.isAndroid)) {
+    // Chosen explicitly on every system: the library ignores the id in getUserMedia on macOS (its
+    // "not an iPhone" check is always false) and on phones the route is set separately anyway.
+    var id = Settings.shared.mic;
+    if (id.isEmpty && _pickedOnce) {
+      // Back to the system one after a pick: the first input the system lists is its default.
+      id = (await inputs()).firstOrNull?.deviceId ?? '';
+    }
+    if (id.isNotEmpty) {
+      _pickedOnce = true;
       try {
         await Helper.selectAudioInput(id);
       } catch (e) {
         Diag.log('voice', 'select-mic-failed', {'error': '$e'});
       }
     }
-    return m;
+    return navigator.mediaDevices.getUserMedia(_constraints());
   }
+
+  bool _pickedOnce = false;
 
   /// New microphone or noise setting while talking: swap the track under the open links.
   Future<void> reopenMic() async {
@@ -155,15 +162,14 @@ class Voice extends ChangeNotifier {
     }
   }
 
-  /// Muted, or in strong noise mode quiet: friends get silence instead of whatever the room sounds like.
   void _applyEnabled() {
-    final send = !muted && (Settings.shared.noise != NoiseMode.strong || _gateOpen);
+    final send = !muted;
     for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
       if (t.enabled != send) t.enabled = send;
     }
   }
 
-  /// Audio levels several times a second: who is talking, and the strong-mode mic gate.
+  /// Audio levels several times a second: who is talking (for ducking and pause on talk).
   Future<void> _poll() async {
     final now = DateTime.now();
     var changed = false;
@@ -187,13 +193,7 @@ class Voice extends ChangeNotifier {
       }
     }
     if (mine != null) {
-      final t = _talk[party.me] ??= _Talk();
-      changed |= t.update(muted ? 0 : mine, now);
-      final open = t.talking;
-      if (open != _gateOpen) {
-        _gateOpen = open;
-        _applyEnabled();
-      }
+      changed |= (_talk[party.me] ??= _Talk()).update(muted ? 0 : mine, now);
     }
     _talk.removeWhere((id, _) => id != party.me && !_peers.containsKey(id));
     if (changed) notifyListeners();
@@ -230,7 +230,6 @@ class Voice extends ChangeNotifier {
       _mic = await _openMic();
       on = true;
       muted = false;
-      _gateOpen = true;
       if (!quiet) Chime.joined.play();
       _applyEnabled();
       _levels?.cancel();

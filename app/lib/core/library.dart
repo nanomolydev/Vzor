@@ -292,15 +292,19 @@ class WatchEntry {
 }
 
 class EpisodeProgress {
-  EpisodeProgress({required this.position, required this.duration, this.updated});
+  EpisodeProgress({required this.position, required this.duration, this.updated, this.resume});
   final double position;
   final double duration;
   final double? updated;
 
+  /// Where the viewer really was before marking the episode watched by hand, so unmarking restores it.
+  final double? resume;
+
   double get fraction => duration > 0 ? (position / duration).clamp(0, 1).toDouble() : 0;
   bool get watched => duration > 0 && position / duration > 0.92;
 
-  Map<String, dynamic> toJson() => {'position': position, 'duration': duration, if (updated != null) 'updated': updated};
+  Map<String, dynamic> toJson() =>
+      {'position': position, 'duration': duration, if (updated != null) 'updated': updated, if (resume != null) 'resume': resume};
 
   static EpisodeProgress? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -308,6 +312,7 @@ class EpisodeProgress {
       position: (j['position'] as num?)?.toDouble() ?? 0,
       duration: (j['duration'] as num?)?.toDouble() ?? 0,
       updated: (j['updated'] as num?)?.toDouble(),
+      resume: (j['resume'] as num?)?.toDouble(),
     );
   }
 }
@@ -362,9 +367,15 @@ class WatchHistory extends ChangeNotifier {
   void setWatched(MediaItem media, List<Episode> episodes, bool watched) {
     for (final ep in episodes) {
       final k = key(media.url, ep.id);
+      final old = progress[k];
       if (watched) {
-        final d = ep.duration > 0 ? ep.duration : 1.0;
-        progress[k] = EpisodeProgress(position: d, duration: d, updated: nowRef());
+        if (old?.watched ?? false) continue;
+        final d = (old?.duration ?? 0) > 1 ? old!.duration : (ep.duration > 0 ? ep.duration : 1.0);
+        final at = old != null && old.position > 10 ? old.position : null;
+        progress[k] = EpisodeProgress(position: d, duration: d, updated: nowRef(), resume: at);
+      } else if (old?.resume != null && old!.duration > 1) {
+        // Unmarked by hand: back to where playback really stopped.
+        progress[k] = EpisodeProgress(position: old.resume!, duration: old.duration, updated: nowRef());
       } else {
         progress.remove(k);
         Tombstones.mark('p:$k');

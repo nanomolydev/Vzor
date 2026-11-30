@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/site.dart';
@@ -342,4 +344,29 @@ String formatBytes(int b) {
 String formatMinutes(double s) {
   final m = (s / 60).floor();
   return m >= 60 ? '${m ~/ 60} ч ${m % 60} мин' : '$m мин';
+}
+
+
+/// Phones keep the app upright; the player may turn. Tablets and computers turn freely.
+class Orientation2 {
+  static bool get phone {
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isEmpty || !(Platform.isIOS || Platform.isAndroid)) return false;
+    final v = views.first;
+    return v.physicalSize.shortestSide / v.devicePixelRatio < 600;
+  }
+
+  static void app() {
+    if (phone) SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  }
+
+  /// null: follows the phone; true or false: locks landscape or portrait (the rotate button).
+  static void player({bool? landscape}) {
+    if (!phone) return;
+    SystemChrome.setPreferredOrientations(switch (landscape) {
+      true => [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+      false => [DeviceOrientation.portraitUp],
+      null => [DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+    });
+  }
 }

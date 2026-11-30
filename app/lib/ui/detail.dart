@@ -268,7 +268,11 @@ class _DetailScreenState extends State<DetailScreen> {
                 : resume.isMovie
                     ? 'Смотреть'
                     : 'Смотреть ${resume.shortLabel}';
-    final web = d?.players.where((p) => p.source != 'collapse' && p.source != 'kinoton').toList() ?? <PlayerTab>[];
+    // ACDN (Alloha) answers "not available in your region" everywhere, so it is not offered.
+    final web = d?.players
+            .where((p) => p.source != 'collapse' && p.source != 'kinoton' && !'${p.name} ${p.source} ${p.url}'.toLowerCase().contains(RegExp('acdn|alloha')))
+            .toList() ??
+        <PlayerTab>[];
     final dl = content?.movie == null ? null : DownloadCenter.shared.item(url, content!.movie!.id);
     Widget square(Widget child, VoidCallback? onTap, {String? tooltip}) => Tooltip(
           message: tooltip ?? '',
@@ -382,13 +386,66 @@ class _DetailScreenState extends State<DetailScreen> {
     ];
   }
 
+  /// Long press on an episode: what you can do with it, in one place.
+  void _episodeMenu(Episode e) {
+    final p = WatchHistory.shared.of(url, e.id);
+    final watched = p?.watched ?? false;
+    final dl = DownloadCenter.shared.item(url, e.id);
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.card,
+      constraints: const BoxConstraints(maxWidth: 520),
+      builder: (c) {
+        Widget item(IconData icon, String text, VoidCallback onTap, {Color? color}) => ListTile(
+              leading: Icon(icon, color: color ?? Colors.white),
+              title: Text(text, style: TextStyle(color: color)),
+              onTap: () {
+                Navigator.pop(c);
+                onTap();
+              },
+            );
+        return SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+              child: Text(e.longLabel, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+            item(CupertinoIcons.play_fill,
+                p != null && !watched && p.position > 10 ? 'Продолжить с ${formatTime(p.position)}' : 'Смотреть', () => _play(e)),
+            if (p != null && !watched && p.position > 10)
+              item(CupertinoIcons.backward_end_fill, 'Смотреть с начала', () {
+                WatchHistory.shared.setWatched(media, [e], false);
+                _play(e);
+              }),
+            if (dl == null && content != null)
+              item(CupertinoIcons.arrow_down_to_line, 'Скачать', () => showDownloadSheet(context, media, content!, initial: e)),
+            if (dl != null && dl.state == DownloadState.done)
+              item(CupertinoIcons.checkmark_circle_fill, 'Уже скачано', () {}, color: Colors.greenAccent),
+            item(watched ? CupertinoIcons.eye_slash : CupertinoIcons.checkmark_circle,
+                watched ? 'Снять отметку «просмотрено»' : 'Отметить просмотренной', () {
+              WatchHistory.shared.setWatched(media, [e], !watched);
+              setState(() {});
+            }),
+            if (!e.isMovie && content != null)
+              item(CupertinoIcons.checkmark_seal, 'Отметить все до этой серии', () {
+                final eps = content!.episodes;
+                WatchHistory.shared.setWatched(media, eps.sublist(0, eps.indexOf(e) + 1), true);
+                setState(() {});
+              }),
+            const SizedBox(height: 8),
+          ]),
+        );
+      },
+    );
+  }
+
   Widget _episodeRow(Episode e) {
     final p = WatchHistory.shared.of(url, e.id);
     final watched = p?.watched ?? false;
     final dl = DownloadCenter.shared.item(url, e.id);
     return InkWell(
       onTap: () => _play(e),
-      onLongPress: () => WatchHistory.shared.setWatched(media, [e], !watched),
+      onLongPress: () => _episodeMenu(e),
       borderRadius: BorderRadius.circular(10),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -440,7 +497,7 @@ class _DetailScreenState extends State<DetailScreen> {
 }
 
 /// Choose source, voice, quality and (for series) episodes, then queue the download.
-void showDownloadSheet(BuildContext context, MediaItem media, StreamContent content) {
+void showDownloadSheet(BuildContext context, MediaItem media, StreamContent content, {Episode? initial}) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -448,13 +505,14 @@ void showDownloadSheet(BuildContext context, MediaItem media, StreamContent cont
     builder: (_) => DraggableScrollableSheet(
       expand: false,
       initialChildSize: content.movie != null ? 0.5 : 0.85,
-      builder: (c, scroll) => _DownloadSheet(media: media, content: content, scroll: scroll),
+      builder: (c, scroll) => _DownloadSheet(media: media, content: content, scroll: scroll, initial: initial),
     ),
   );
 }
 
 class _DownloadSheet extends StatefulWidget {
-  const _DownloadSheet({required this.media, required this.content, required this.scroll});
+  const _DownloadSheet({required this.media, required this.content, required this.scroll, this.initial});
+  final Episode? initial;
   final MediaItem media;
   final StreamContent content;
   final ScrollController scroll;
@@ -486,6 +544,12 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   void initState() {
     super.initState();
     if (widget.content.movie != null) selected.add(widget.content.movie!.id);
+    final first = widget.initial;
+    if (first != null) {
+      selected.add(first.id);
+      final i = widget.content.seasons.indexWhere((s) => s.number == first.season);
+      if (i >= 0) season = i;
+    }
   }
 
   @override

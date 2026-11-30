@@ -183,7 +183,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     if (Platform.isAndroid || Platform.isIOS) {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+      // No forced turn: the phone's own rotation decides; the button in the top bar locks landscape.
+      Orientation2.player();
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
     _configureMpv();
@@ -240,7 +241,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     player.dispose();
     if (Platform.isAndroid || Platform.isIOS) {
-      SystemChrome.setPreferredOrientations([]);
+      Orientation2.app();
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     super.dispose();
@@ -314,8 +315,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
           final di = preferredDub.clamp(0, s.dubs.length - 1);
           final vs = s.dubs[di].variants;
           final cap = preferredHeight ?? 1080;
-          final v = vs.firstWhere((v) => v.height <= cap, orElse: () => vs.last);
-          out.add(_Option(source: s, label: 'KINOGO ${v.height}p', url: v.hls, dub: di, height: v.height));
+          // The chosen quality first, then lower ones as fallbacks. Each comes as a plain MP4 file
+          // (same link downloads use, starts fast) and as HLS, which sometimes stalls on their side.
+          final first = vs.indexWhere((v) => v.height <= cap);
+          for (final v in [...vs.skip(first < 0 ? vs.length - 1 : first)]) {
+            if (v.mp4 != null) {
+              out.add(_Option(source: s, label: 'KINOGO ${v.height}p', url: v.mp4!, dub: di, height: v.height));
+            }
+            out.add(_Option(source: s, label: 'KINOGO ${v.height}p HLS', url: v.hls, dub: di, height: v.height));
+          }
       }
     }
     if (preferred != null) {
@@ -448,7 +456,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final children = <Widget>[];
         if (options.length > 1) {
           children.add(title('ПЛЕЕР'));
-          for (final x in options) {
+          // KINOGO lower qualities are fallbacks; they are picked under «Качество», not here.
+          final kh = o != null && o.provider == Provider.kinoton
+              ? o.height
+              : options.where((x) => x.provider == Provider.kinoton).firstOrNull?.height;
+          for (final x in options.where((x) => x.provider != Provider.kinoton || x.offline || x.height == kh)) {
             children.add(item(x.label, x == o, () => _choose(x)));
           }
         }
@@ -545,6 +557,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ]),
       ),
+      if (Orientation2.phone)
+        IconButton(
+          tooltip: 'Повернуть',
+          onPressed: () {
+            final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
+            Orientation2.player(landscape: portrait);
+          },
+          icon: const Icon(CupertinoIcons.device_phone_landscape, color: Colors.white),
+        ),
       TextButton.icon(
         onPressed: _settings,
         style: TextButton.styleFrom(foregroundColor: Colors.white),

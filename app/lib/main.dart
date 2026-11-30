@@ -33,6 +33,7 @@ Future<void> main() async {
   await TransferServer.shared.init();
   await Settings.shared.load();
   Diag.log('app', 'launch', {'version': '2.5.1'});
+  Orientation2.app();
   runApp(const VzorApp());
 }
 

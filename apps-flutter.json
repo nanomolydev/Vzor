@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.8.0",
+          "version": "2.9.1",
           "date": "2026-11-30",
-          "localizedDescription": "Vzor 2.8.0: voice in watch-together rooms, wait for everyone to load, nickname",
+          "localizedDescription": "RNNoise: add os_support.h (OPUS_CLEAR and friends)",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 23536404,
+          "size": 24813367,
           "minOSVersion": "15.0"
         }
       ]

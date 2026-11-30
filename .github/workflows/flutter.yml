@@ -28,7 +28,8 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17', cache: gradle }
       # Shorebird (when SHOREBIRD_TOKEN and app/shorebird.yaml exist): a new pubspec version makes a
-      # full release, the same version ships the Dart changes as an over-the-air patch.
+      # full release, the same version ships the Dart changes as an over-the-air patch. Icons are not
+      # tree-shaken: a patch can't change the icon font, so it must already hold every icon.
       - name: Build mode
         id: mode
         env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
@@ -55,14 +56,14 @@ jobs:
       - if: steps.mode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          shorebird release android --artifact apk --no-confirm
+          shorebird release android --artifact apk --no-confirm -- --no-tree-shake-icons
           mkdir -p ../out
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-android-arm64.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-android-armv7.apk
           git tag "sb-android-${{ steps.mode.outputs.ver }}" && git push origin "sb-android-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch android --release-version='${{ steps.mode.outputs.ver }}' --no-confirm
+        run: shorebird patch android --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
@@ -72,7 +73,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Shorebird (when SHOREBIRD_TOKEN and app/shorebird.yaml exist): a new pubspec version makes a
-      # full release, the same version ships the Dart changes as an over-the-air patch.
+      # full release, the same version ships the Dart changes as an over-the-air patch. Icons are not
+      # tree-shaken: a patch can't change the icon font, so it must already hold every icon.
       - name: Build mode
         id: mode
         env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
@@ -101,14 +103,14 @@ jobs:
       - if: steps.mode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          shorebird release ios --no-codesign --no-confirm
+          shorebird release ios --no-codesign --no-confirm -- --no-tree-shake-icons
           mkdir -p ../out Payload
           cp -r build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app Payload/Vzor.app
           zip -qry ../out/Vzor-ios-unsigned.ipa Payload
           git tag "sb-ios-${{ steps.mode.outputs.ver }}" && git push origin "sb-ios-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch ios --release-version='${{ steps.mode.outputs.ver }}' --no-codesign --no-confirm
+        run: shorebird patch ios --release-version='${{ steps.mode.outputs.ver }}' --no-codesign --no-confirm -- --no-tree-shake-icons
       - name: Publish IPA and update LiveContainer source
         if: steps.mode.outputs.mode != 'patch'
         working-directory: .

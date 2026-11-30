@@ -24,11 +24,15 @@ class Settings extends ChangeNotifier {
   CollapsMode collaps = CollapsMode.auto;
   bool autoNext = true;
 
+  /// Name shown to friends in a watch-together room. Empty = taken from the account email.
+  String nick = '';
+
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
     provider = Provider.values.where((v) => v.name == _p!.getString('settings.provider')).firstOrNull;
     collaps = CollapsMode.values.where((v) => v.name == _p!.getString('settings.collaps')).firstOrNull ?? CollapsMode.auto;
     autoNext = _p!.getBool('settings.autoNext') ?? true;
+    nick = _p!.getString('settings.nick') ?? '';
   }
 
   void setProvider(Provider? v) {
@@ -46,6 +50,12 @@ class Settings extends ChangeNotifier {
   void setAutoNext(bool v) {
     autoNext = v;
     _p?.setBool('settings.autoNext', v);
+    notifyListeners();
+  }
+
+  void setNick(String v) {
+    nick = v.trim().length > 32 ? v.trim().substring(0, 32) : v.trim();
+    nick.isEmpty ? _p?.remove('settings.nick') : _p?.setString('settings.nick', nick);
     notifyListeners();
   }
 }

@@ -54,6 +54,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Icon(i, size: 18, color: Colors.white),
       );
 
+  Future<void> _editNick() async {
+    final c = TextEditingController(text: Settings.shared.nick);
+    final nick = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Ник'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLength: 32,
+          decoration: InputDecoration(hintText: WatchParty.shared.myName, helperText: 'Так тебя увидят друзья в комнате'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    if (nick == null) return;
+    Settings.shared.setNick(nick);
+    setState(() {});
+  }
+
   Future<void> _rename() async {
     final c = TextEditingController(text: TransferServer.shared.name);
     final name = await showDialog<String>(
@@ -155,6 +178,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ]),
             _section('Вместе', [
+              ListTile(
+                leading: _icon(CupertinoIcons.at, Colors.deepPurple),
+                title: const Text('Ник'),
+                subtitle: Text(WatchParty.shared.myName, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: const Icon(CupertinoIcons.pencil, size: 18, color: AppColors.secondary),
+                onTap: _editNick,
+              ),
               ListenableBuilder(
                 listenable: WatchParty.shared,
                 builder: (context, _) {

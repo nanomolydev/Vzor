@@ -13,6 +13,7 @@ import '../core/net.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/party.dart';
+import '../core/voice.dart';
 import '../core/settings.dart';
 import '../core/streams.dart';
 import 'feedback_screen.dart';
@@ -75,7 +76,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _notices = <(int, String)>[];
   int _noticeId = 0;
 
+  /// Paused because someone in the room is still loading; resumes by itself when they are ready.
+  bool _held = false;
+  Timer? _loadTimer;
+
   bool get _quiet => DateTime.now().isBefore(_quietUntil);
+
+  /// Tell the room when this device is opening the video or stuck buffering (after a short grace).
+  void _reportLoading() {
+    if (!party.active) return;
+    final loading = !started || buffering;
+    _loadTimer?.cancel();
+    if (!loading) {
+      party.setLoading(false);
+    } else {
+      _loadTimer = Timer(Duration(milliseconds: started ? 1200 : 0), () {
+        if (mounted && (!started || buffering)) party.setLoading(true);
+      });
+    }
+  }
+
+  /// Someone else is loading: hold here. Everyone ready again: carry on if the room is playing.
+  void _onParty() {
+    if (!mounted || !party.active) return;
+    final waiting = party.waitingFor.isNotEmpty;
+    if (waiting && started && player.state.playing) {
+      _held = true;
+      _hush();
+      player.pause();
+    } else if (!waiting && _held) {
+      _held = false;
+      if (party.state?.playing ?? true) {
+        _hush();
+        player.play();
+      }
+    }
+    setState(() {});
+  }
   void _hush([int ms = 1500]) => _quietUntil = DateTime.now().add(Duration(milliseconds: ms));
 
   PartyState _snapshot() => PartyState(
@@ -84,7 +121,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         poster: widget.media.poster,
         episode: episode.id,
         pos: player.state.position.inMilliseconds / 1000,
-        playing: player.state.playing,
+        playing: player.state.playing || _held,
       );
 
   void _publish(String action) {
@@ -134,9 +171,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final here = player.state.position.inMilliseconds / 1000;
     final target = s.pos + (s.playing ? 0.2 : 0);
     final diff = target - here;
-    if (s.playing != player.state.playing) {
+    final hold = s.playing && party.waitingFor.isNotEmpty;
+    if (hold) _held = true;
+    if (!s.playing) _held = false;
+    final want = s.playing && !hold;
+    if (want != player.state.playing) {
       _hush();
-      s.playing ? player.play() : player.pause();
+      want ? player.play() : player.pause();
     }
     if (diff.abs() > (explicit ? 1.0 : 2.0) || (!s.playing && diff.abs() > 0.5)) {
       _hush(2500);
@@ -150,10 +191,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _initParty() {
+    Voice.shared;
     party.onRemote = _remote;
     party.onNotice = _notice;
+    party.addListener(_onParty);
+    subs.add(player.stream.buffering.listen((_) => _reportLoading()));
+    _reportLoading();
     subs.add(player.stream.playing.listen((playing) {
-      if (!party.active || !started || _quiet) return;
+      if (!party.active || !started || _quiet || _held) return;
       _publish(playing ? 'продолжил' : 'поставил на паузу');
     }));
     _tickTimer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -201,6 +246,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!started && p > Duration.zero) {
         started = true;
         _hush(2000);
+        _reportLoading();
         final pending = _pendingRemote ?? widget.party;
         _pendingRemote = null;
         if (pending != null && party.active && pending.episode == episode.id) {
@@ -235,6 +281,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _tickTimer?.cancel();
     _rateTimer?.cancel();
     if (party.onRemote == _remote) party.onRemote = null;
+    party.removeListener(_onParty);
+    _loadTimer?.cancel();
+    party.setLoading(false);
     if (party.onNotice == _notice) party.onNotice = null;
     for (final s in subs) {
       s.cancel();
@@ -346,6 +395,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final o = current;
     started = false;
     _hush(3000);
+    _reportLoading();
     if (!quiet) _recoveries = 0;
     startTimer?.cancel();
     if (o == null) {
@@ -535,6 +585,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
         listenable: party,
         builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
           if (party.active)
+            ListenableBuilder(
+              listenable: Voice.shared,
+              builder: (context, _) {
+                final v = Voice.shared;
+                return IconButton(
+                  tooltip: !v.on ? 'Включить голос' : (v.muted ? 'Включить микрофон' : 'Выключить микрофон'),
+                  onPressed: v.starting ? null : (v.on ? v.toggleMute : v.start),
+                  icon: v.starting
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Icon(
+                          !v.on ? CupertinoIcons.mic_slash : (v.muted ? CupertinoIcons.mic_slash_fill : CupertinoIcons.mic_fill),
+                          color: !v.on ? Colors.white : (v.muted ? Colors.redAccent : Colors.greenAccent),
+                        ),
+                );
+              },
+            ),
+          if (party.active)
             IconButton(
               tooltip: 'Чат',
               onPressed: () => party.setChatOpen(!party.chatOpen),
@@ -629,6 +696,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ]),
               ),
             ),
+            if (party.active && party.waitingFor.isNotEmpty && started)
+              Positioned(
+                top: 70,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accent)),
+                        const SizedBox(width: 10),
+                        Text('Ждём: у ${party.waitingFor.map((m) => m.name).join(', ')} загружается видео',
+                            style: const TextStyle(color: Colors.white)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
             if (_otherFilm != null)
               Positioned(
                 top: 70,

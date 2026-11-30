@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/party.dart';
 import '../core/site.dart';
 import '../core/streams.dart';
+import '../core/voice.dart';
 import 'player.dart';
 import 'widgets.dart';
 
@@ -139,7 +140,7 @@ void showPartySheet(BuildContext context, {required PartyState Function() snapsh
     constraints: const BoxConstraints(maxWidth: 520),
     isScrollControlled: true,
     builder: (c) => ListenableBuilder(
-      listenable: WatchParty.shared,
+      listenable: Listenable.merge([WatchParty.shared, Voice.shared]),
       builder: (c, _) {
         final p = WatchParty.shared;
         if (!p.active) {
@@ -202,13 +203,16 @@ void showPartySheet(BuildContext context, {required PartyState Function() snapsh
                 ),
               ]),
               const SizedBox(height: 16),
+              const _VoiceControls(),
+              const SizedBox(height: 12),
               Text('В КОМНАТЕ: ${others.length + 1}', style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(CupertinoIcons.person_crop_circle_fill, color: AppColors.accent),
                 title: Text('${p.myName} (ты)'),
-                trailing: p.leader ? const Text('ведущий', style: TextStyle(color: AppColors.secondary, fontSize: 12)) : null,
+                subtitle: p.leader ? const Text('ведущий', style: TextStyle(color: AppColors.secondary, fontSize: 12)) : null,
+                trailing: _micIcon(Voice.shared.on, Voice.shared.muted),
               ),
               for (final m in others)
                 ListTile(
@@ -216,6 +220,10 @@ void showPartySheet(BuildContext context, {required PartyState Function() snapsh
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(CupertinoIcons.person_crop_circle, color: AppColors.secondary),
                   title: Text(m.name),
+                  subtitle: m.loading
+                      ? const Text('загружает видео…', style: TextStyle(color: Colors.orangeAccent, fontSize: 12))
+                      : null,
+                  trailing: _micIcon(m.voice, m.muted, linked: Voice.shared.connected.contains(m.id)),
                 ),
               const SizedBox(height: 8),
               TextButton.icon(
@@ -336,5 +344,61 @@ class _PartyChatState extends State<PartyChat> {
         ]),
       ),
     );
+  }
+}
+
+Widget _micIcon(bool on, bool muted, {bool linked = true}) => Icon(
+      !on ? CupertinoIcons.mic_slash : (muted ? CupertinoIcons.mic_slash_fill : CupertinoIcons.mic_fill),
+      size: 18,
+      color: !on ? AppColors.secondary : (muted ? Colors.redAccent : (linked ? Colors.greenAccent : Colors.orangeAccent)),
+    );
+
+/// Voice on or off, microphone on or off.
+class _VoiceControls extends StatelessWidget {
+  const _VoiceControls();
+
+  @override
+  Widget build(BuildContext context) {
+    final v = Voice.shared;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(
+          child: v.on
+              ? OutlinedButton.icon(
+                  onPressed: v.stop,
+                  icon: const Icon(CupertinoIcons.phone_down_fill, color: Colors.redAccent, size: 18),
+                  label: const Text('Выйти из голоса'),
+                )
+              : FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.green),
+                  onPressed: v.starting ? null : v.start,
+                  icon: const Icon(CupertinoIcons.mic_fill, size: 18),
+                  label: Text(v.starting ? 'Подключаю…' : 'Включить голос'),
+                ),
+        ),
+        if (v.on) ...[
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: v.muted ? Colors.redAccent : const Color(0xFF3A3A3E)),
+              onPressed: v.toggleMute,
+              icon: Icon(v.muted ? CupertinoIcons.mic_slash_fill : CupertinoIcons.mic_fill, size: 18),
+              label: Text(v.muted ? 'Микрофон выкл.' : 'Микрофон вкл.'),
+            ),
+          ),
+        ],
+      ]),
+      if (v.error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(v.error!, style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+        )
+      else if (v.on)
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('С наушниками звук фильма не попадёт в микрофон.',
+              style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+        ),
+    ]);
   }
 }

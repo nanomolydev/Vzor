@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'account.dart';
 import 'diag.dart';
 import 'models.dart';
+import 'settings.dart';
 import 'transfer.dart';
 
 /// What everyone in the room should be watching right now.
@@ -50,6 +51,13 @@ class PartyMember {
   String name;
   final int joined;
   DateTime seen = DateTime.now();
+
+  /// Opening the video or buffering: the room waits for them.
+  bool loading = false;
+  DateTime? loadingSince;
+
+  bool voice = false;
+  bool muted = false;
 }
 
 class PartyMessage {
@@ -80,6 +88,26 @@ class WatchParty extends ChangeNotifier {
   void Function(PartyState s, String who)? onRemote;
   void Function(String text)? onNotice;
 
+  /// Voice chat rides on the room: its own events, and to know who came and went.
+  void Function(String event, String from, Map payload)? onSignal;
+  void Function(String id)? onJoined, onLeft;
+
+  bool _loading = false;
+
+  /// Members the room is waiting for (opening the video or buffering), at most a minute each.
+  List<PartyMember> get waitingFor {
+    final limit = DateTime.now().subtract(const Duration(seconds: 60));
+    return members.values.where((m) => m.loading && (m.loadingSince?.isAfter(limit) ?? false)).toList();
+  }
+
+  void setLoading(bool v) {
+    if (v == _loading || !active) return;
+    _loading = v;
+    _broadcast('load', {'loading': v});
+  }
+
+  void send(String event, Map<String, dynamic> payload) => _broadcast(event, payload);
+
   late final String me = _randomId();
   int _joinedAt = 0;
   _Socket? _socket;
@@ -87,7 +115,14 @@ class WatchParty extends ChangeNotifier {
   Completer<PartyState?>? _waiting;
 
   bool get active => code != null;
-  String get myName => TransferServer.shared.name;
+  /// The nickname from Profile, else the part of the account email before @, else the device name.
+  String get myName {
+    final n = Settings.shared.nick;
+    if (n.isNotEmpty) return n;
+    final email = Account.shared.session?.email ?? '';
+    if (email.contains('@')) return email.split('@').first;
+    return TransferServer.shared.name;
+  }
 
   /// The member who keeps the clock: the one who has been in the room the longest.
   bool get leader {
@@ -139,6 +174,7 @@ class WatchParty extends ChangeNotifier {
     code = null;
     state = null;
     connected = false;
+    _loading = false;
     members.clear();
     messages.clear();
     unread = 0;
@@ -196,11 +232,14 @@ class WatchParty extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _announce() => _broadcast('here', {'joined': _joinedAt});
+  void _announce() => _broadcast('here', {'joined': _joinedAt, 'loading': _loading});
 
   void _prune() {
     final cutoff = DateTime.now().subtract(const Duration(seconds: 40));
-    members.removeWhere((_, m) => m.seen.isBefore(cutoff));
+    for (final id in members.keys.where((k) => members[k]!.seen.isBefore(cutoff)).toList()) {
+      members.remove(id);
+      onLeft?.call(id);
+    }
   }
 
   void _system(String text) {
@@ -217,7 +256,10 @@ class WatchParty extends ChangeNotifier {
     final name = '${p['name'] ?? 'Друг'}';
     final known = members[from];
     if (event == 'bye') {
-      if (members.remove(from) != null) _system('$name вышел');
+      if (members.remove(from) != null) {
+        _system('$name вышел');
+        onLeft?.call(from);
+      }
       notifyListeners();
       return;
     }
@@ -225,6 +267,7 @@ class WatchParty extends ChangeNotifier {
       final joined = (p['joined'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
       members[from] = PartyMember(from, name, joined);
       _system('$name в комнате');
+      onJoined?.call(from);
       // Newcomer: tell them who we are and what is playing.
       _announce();
       if (leader && state != null) _broadcast('state', state!.toJson());
@@ -232,7 +275,20 @@ class WatchParty extends ChangeNotifier {
       known.seen = DateTime.now();
       known.name = name;
     }
+    final m = members[from]!;
+    if (p['loading'] is bool && (event == 'here' || event == 'load')) {
+      final l = p['loading'] as bool;
+      if (l && !m.loading) m.loadingSince = DateTime.now();
+      m.loading = l;
+    }
     switch (event) {
+      case 'voice':
+      case 'rtc':
+        if (event == 'voice') {
+          m.voice = p['on'] == true;
+          m.muted = p['muted'] == true;
+        }
+        onSignal?.call(event, from, p);
       case 'hello':
         if (p['ask'] == true && state != null && leader) _broadcast('state', state!.toJson());
       case 'state':

@@ -283,6 +283,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _initParty() {
     StreamResolver.late.addListener(_lateSources);
+    // Video sound starting takes the microphone away on iPhone; voice reconnects.
+    subs.add(player.stream.audioParams.listen((_) => Voice.shared.recoverSoon()));
     Voice.shared.addListener(_onVoice);
     _talkTimer = Timer.periodic(const Duration(milliseconds: 250), (_) => _talkCheck());
     party.onRemote = _remote;

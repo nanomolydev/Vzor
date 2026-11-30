@@ -144,31 +144,87 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      # Desktop too: Shorebird release on a new version, over-the-air patch on the same one.
+      - name: Build mode
+        id: mode
+        env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          if [ -n "$SB" ] && [ -f shorebird.yaml ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/sb-macos-$ver" >/dev/null; then m=patch; else m=release; fi
+          else m=flutter; fi
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+          echo "Build mode: $m ($ver)"
+      - if: steps.mode.outputs.mode != 'flutter'
+        uses: shorebirdtech/setup-shorebird@v1
+        with: { cache: true }
+      - if: steps.mode.outputs.mode == 'flutter'
+        uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - uses: actions/cache@v4
         with: { path: app/macos/Pods, key: 'macpods-${{ hashFiles(''app/pubspec.lock'') }}' }
-      - run: flutter build macos --release
-      - run: |
+      - if: steps.mode.outputs.mode == 'flutter'
+        run: flutter build macos --release
+      - if: steps.mode.outputs.mode == 'release'
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          shorebird release macos --no-confirm -- --no-tree-shake-icons
+          git tag "sb-macos-${{ steps.mode.outputs.ver }}" && git push origin "sb-macos-${{ steps.mode.outputs.ver }}"
+      - if: steps.mode.outputs.mode == 'patch'
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: shorebird patch macos --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+      - if: steps.mode.outputs.mode != 'patch'
+        run: |
           mkdir -p ../out dmg
           cp -R build/macos/Build/Products/Release/Vzor.app dmg/
           ln -s /Applications dmg/Applications
           hdiutil create -volname Vzor -srcfolder dmg -ov -format UDZO ../out/Vzor-macos.dmg
-      - uses: actions/upload-artifact@v4
+      - if: steps.mode.outputs.mode != 'patch'
+        uses: actions/upload-artifact@v4
         with: { name: macos, path: out/* }
 
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Build mode
+        id: mode
+        shell: bash
+        env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          if [ -n "$SB" ] && [ -f shorebird.yaml ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/sb-windows-$ver" >/dev/null; then m=patch; else m=release; fi
+          else m=flutter; fi
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+          echo "Build mode: $m ($ver)"
+      - if: steps.mode.outputs.mode != 'flutter'
+        uses: shorebirdtech/setup-shorebird@v1
+        with: { cache: true }
+      - if: steps.mode.outputs.mode == 'flutter'
+        uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - run: flutter build windows --release
-      - shell: pwsh
+      - if: steps.mode.outputs.mode == 'flutter'
+        run: flutter build windows --release
+      - if: steps.mode.outputs.mode == 'release'
+        shell: bash
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          shorebird release windows --no-confirm -- --no-tree-shake-icons
+          git tag "sb-windows-${{ steps.mode.outputs.ver }}" && git push origin "sb-windows-${{ steps.mode.outputs.ver }}"
+      - if: steps.mode.outputs.mode == 'patch'
+        shell: bash
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: shorebird patch windows --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+      - if: steps.mode.outputs.mode != 'patch'
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force ../out | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../out/Vzor-windows.zip
-      - uses: actions/upload-artifact@v4
+      - if: steps.mode.outputs.mode != 'patch'
+        uses: actions/upload-artifact@v4
         with: { name: windows, path: out/* }
 
   linux:
@@ -177,13 +233,39 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv
         working-directory: .
-      - uses: subosito/flutter-action@v2
+      - name: Build mode
+        id: mode
+        env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          if [ -n "$SB" ] && [ -f shorebird.yaml ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/sb-linux-$ver" >/dev/null; then m=patch; else m=release; fi
+          else m=flutter; fi
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+          echo "Build mode: $m ($ver)"
+      - if: steps.mode.outputs.mode != 'flutter'
+        uses: shorebirdtech/setup-shorebird@v1
+        with: { cache: true }
+      - if: steps.mode.outputs.mode == 'flutter'
+        uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - run: flutter build linux --release
-      - run: |
+      - if: steps.mode.outputs.mode == 'flutter'
+        run: flutter build linux --release
+      - if: steps.mode.outputs.mode == 'release'
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          shorebird release linux --no-confirm -- --no-tree-shake-icons
+          git tag "sb-linux-${{ steps.mode.outputs.ver }}" && git push origin "sb-linux-${{ steps.mode.outputs.ver }}"
+      - if: steps.mode.outputs.mode == 'patch'
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: shorebird patch linux --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+      - if: steps.mode.outputs.mode != 'patch'
+        run: |
           mkdir -p ../out
           tar -C build/linux/x64/release -czf ../out/Vzor-linux-x64.tar.gz bundle
-      - uses: actions/upload-artifact@v4
+      - if: steps.mode.outputs.mode != 'patch'
+        uses: actions/upload-artifact@v4
         with: { name: linux, path: out/* }
 
   release:
@@ -200,7 +282,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la files
+          ls -la files 2>/dev/null || true
+          if [ -z "$(ls -A files 2>/dev/null)" ]; then echo "Only patches this time, no files to publish"; exit 0; fi
           gh release view flutter-latest >/dev/null 2>&1 || \
             gh release create flutter-latest --title "Vzor" --notes "Сборки для всех устройств"
           gh release upload flutter-latest files/* --clobber

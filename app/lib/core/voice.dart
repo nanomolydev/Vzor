@@ -199,7 +199,27 @@ class Voice extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  Future<void> start() async {
+  Timer? _recover;
+  bool _recovering = false;
+
+  /// iPhone: the video player switches the phone's audio to playback-only whenever its sound starts
+  /// (a new video, another episode), and that silences the microphone. Reconnect voice right after.
+  void recoverSoon() {
+    if (!Platform.isIOS || !on) return;
+    _recover?.cancel();
+    _recover = Timer(const Duration(milliseconds: 700), () async {
+      if (!on || _recovering) return;
+      _recovering = true;
+      final wasMuted = muted;
+      Diag.log('voice', 'recover');
+      await stop(quiet: true);
+      await start(quiet: true);
+      if (wasMuted && on && !muted) toggleMute(quiet: true);
+      _recovering = false;
+    });
+  }
+
+  Future<void> start({bool quiet = false}) async {
     if (on || starting || !party.active) return;
     starting = true;
     error = null;
@@ -211,12 +231,12 @@ class Voice extends ChangeNotifier {
       on = true;
       muted = false;
       _gateOpen = true;
-      Chime.joined.play();
+      if (!quiet) Chime.joined.play();
       _applyEnabled();
       _levels?.cancel();
       _levels = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
       Diag.log('voice', 'on');
-      _announce();
+      _announce(quiet: quiet);
       for (final m in party.members.values.where((m) => m.voice)) {
         if (party.me.compareTo(m.id) < 0) _call(m.id);
       }
@@ -230,13 +250,13 @@ class Voice extends ChangeNotifier {
     }
   }
 
-  Future<void> stop() async {
+  Future<void> stop({bool quiet = false}) async {
     if (!on) return;
     on = false;
     _levels?.cancel();
     _talk.clear();
     Diag.log('voice', 'off');
-    _announce();
+    _announce(quiet: quiet);
     for (final id in _peers.keys.toList()) {
       await _close(id);
     }
@@ -249,17 +269,18 @@ class Voice extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleMute() {
+  void toggleMute({bool quiet = false}) {
     if (!on) return;
     muted = !muted;
     _applyEnabled();
-    (muted ? Chime.micOff : Chime.micOn).play();
-    _announce();
+    if (!quiet) (muted ? Chime.micOff : Chime.micOn).play();
+    _announce(quiet: quiet);
     notifyListeners();
   }
 
-  void _announce() {
-    if (party.active) party.send('voice', {'on': on, 'muted': muted});
+  /// [quiet]: a reconnect, not a real change, so friends hear no sound for it.
+  void _announce({bool quiet = false}) {
+    if (party.active) party.send('voice', {'on': on, 'muted': muted, if (quiet) 'quiet': true});
   }
 
   /// Phone audio: voice and the film both through the speaker (or headphones), with echo cancelling.
@@ -349,7 +370,7 @@ class Voice extends ChangeNotifier {
       final theirs = p['on'] == true, mutedNow = p['muted'] == true;
       final before = _heard[from] ?? (on: false, muted: false);
       _heard[from] = (on: theirs, muted: mutedNow);
-      if (on) {
+      if (on && p['quiet'] != true) {
         if (before.on && !theirs) {
           Chime.left.play();
         } else if (!before.on && theirs) {

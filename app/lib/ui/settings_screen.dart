@@ -11,6 +11,7 @@ import 'diagnostics.dart';
 import 'feedback_screen.dart';
 import '../core/feedback.dart';
 import 'library_screen.dart';
+import 'server_screen.dart';
 import 'widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -103,8 +104,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : Text('Последняя: ${TimeOfDay.fromDateTime(a.lastSync!).format(context)}',
                           style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
                   trailing: a.syncing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
-                  onTap: a.syncing ? null : a.syncNow,
+                  onTap: a.syncing ? null : () => a.syncNow(force: true),
                 ),
+              ListTile(
+                leading: _icon(CupertinoIcons.cloud_fill, Colors.cyan),
+                title: const Text('Сервер синхронизации'),
+                subtitle: Text(Supabase.isCustom ? 'Свой: ${Uri.parse(Supabase.url).host}' : 'Общий Vzor',
+                    style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                onTap: () async {
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ServerScreen()));
+                  if (mounted) setState(() {});
+                },
+              ),
             ]),
             _section('Плеер', [
               ListTile(

@@ -9,9 +9,90 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'diag.dart';
 import 'library.dart';
 
+/// Which Supabase project the account and sync live in: the shared Vzor one or the user's own.
 class Supabase {
-  static const url = 'https://fpzaiysqbblkdtryqzle.supabase.co';
-  static const anonKey = 'sb_publishable_KTPlIsSo97VV11Dw10UggQ_YqwNTHm8';
+  static const defaultUrl = 'https://fpzaiysqbblkdtryqzle.supabase.co';
+  static const defaultKey = 'sb_publishable_KTPlIsSo97VV11Dw10UggQ_YqwNTHm8';
+
+  static String _url = defaultUrl;
+  static String _key = defaultKey;
+
+  static String get url => _url;
+  static String get anonKey => _key;
+  static bool get isCustom => _url != defaultUrl;
+
+  static Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final u = prefs.getString('backend.url'), k = prefs.getString('backend.key');
+    if (u != null && k != null && u.isNotEmpty && k.isNotEmpty) {
+      _url = u;
+      _key = k;
+    }
+  }
+
+  /// Accepts "https://xyz.supabase.co", a bare project ref, or a dashboard link with the ref in it.
+  static String? normalize(String input) {
+    var s = input.trim();
+    if (s.isEmpty) return null;
+    final ref = RegExp(r'^[a-z0-9]{20}$');
+    if (ref.hasMatch(s)) return 'https://$s.supabase.co';
+    final dash = RegExp(r'supabase\.com/dashboard/project/([a-z0-9]{20})').firstMatch(s);
+    if (dash != null) return 'https://${dash.group(1)}.supabase.co';
+    if (!s.startsWith('http')) s = 'https://$s';
+    final uri = Uri.tryParse(s);
+    if (uri == null || uri.host.isEmpty) return null;
+    return '${uri.scheme}://${uri.host}${uri.hasPort && uri.port != 443 && uri.port != 80 ? ':${uri.port}' : ''}';
+  }
+
+  /// Checks that the project answers and has the sync table; null means ready, otherwise the problem.
+  static Future<String?> probe(String url, String key) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    Future<(int, String)> get(String path) async {
+      final req = await client.getUrl(Uri.parse('$url$path'));
+      req.headers.set('apikey', key);
+      final r = await req.close().timeout(const Duration(seconds: 15));
+      return (r.statusCode, await r.transform(utf8.decoder).join());
+    }
+
+    try {
+      final (a, _) = await get('/auth/v1/settings');
+      if (a == 401 || a == 403) return 'Ключ не подходит. Нужен publishable (anon) ключ из Settings → API Keys.';
+      if (a != 200) return 'Сервер ответил $a. Проверь адрес проекта.';
+      final (t, body) = await get('/rest/v1/user_data?select=user_id&limit=1');
+      if (t == 404 || body.contains('42P01') || body.contains('PGRST205')) {
+        return 'Таблица не создана. Выполни supabase/setup.sql в SQL Editor своего проекта.';
+      }
+      if (t < 200 || t >= 300) return 'Таблица user_data ответила $t: ${body.length > 120 ? body.substring(0, 120) : body}';
+      return null;
+    } on SocketException {
+      return 'Не удаётся подключиться. Проверь адрес и интернет.';
+    } on TimeoutException {
+      return 'Сервер не отвечает.';
+    } catch (e) {
+      return 'Ошибка: $e';
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Switches servers. The session belongs to the old one, so it ends; local data stays and is
+  /// uploaded to the new server after signing in there.
+  static Future<void> use(String? url, String? key) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (url == null || key == null) {
+      _url = defaultUrl;
+      _key = defaultKey;
+      await prefs.remove('backend.url');
+      await prefs.remove('backend.key');
+    } else {
+      _url = url;
+      _key = key;
+      await prefs.setString('backend.url', url);
+      await prefs.setString('backend.key', key);
+    }
+    Diag.log('account', 'backend', {'custom': isCustom});
+    Account.shared.signOut();
+  }
 }
 
 class AuthSession {
@@ -47,6 +128,10 @@ class AccountError implements Exception {
   AccountError(this.code, this.message);
   final int code;
   final String message;
+
+  /// The server is overloaded or unreachable: worth waiting and retrying, not a real failure.
+  bool get transient =>
+      code == 429 || code >= 500 || message == 'Облако долго не отвечает' || message == 'Нет связи с облаком';
 
   @override
   String toString() {
@@ -163,9 +248,19 @@ class Account extends ChangeNotifier {
   Future<void>? _running;
   bool _rerun = false;
 
+  /// Cloud row stamp and local fingerprint at the last full sync: if neither moved, only the
+  /// stamp is fetched, not the whole library (keeps the shared server light).
+  String? _stamp;
+  String? _syncedFingerprint;
+
+  /// Backoff while the server is overloaded: automatic syncs wait in line, manual ones go through.
+  DateTime? busyUntil;
+  int _failures = 0;
+
   File get _sessionFile => File('${DiskStore.dir.path}/.session.json');
 
   Future<void> load() async {
+    await Supabase.load();
     try {
       if (_sessionFile.existsSync()) session = AuthSession.fromJson(jsonDecode(_sessionFile.readAsStringSync()));
     } catch (_) {}
@@ -178,7 +273,13 @@ class Account extends ChangeNotifier {
 
   void startPeriodicSync() {
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 30), (_) => syncNow());
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
+      // With Realtime up, other devices announce their changes, so polling can be rare.
+      final last = lastSync;
+      final every = Realtime.shared.joined ? const Duration(minutes: 3) : const Duration(seconds: 60);
+      if (last != null && DateTime.now().difference(last) < every) return;
+      syncNow();
+    });
   }
 
   void stopPeriodicSync() {
@@ -249,6 +350,11 @@ class Account extends ChangeNotifier {
     } catch (_) {}
     lastSync = null;
     cloudSummary = null;
+    _stamp = null;
+    _syncedFingerprint = null;
+    busyUntil = null;
+    _failures = 0;
+    error = null;
     notifyListeners();
   }
 
@@ -259,8 +365,10 @@ class Account extends ChangeNotifier {
   }
 
   /// Runs a sync; a call during a running one makes it repeat once more afterwards.
-  Future<void> syncNow() async {
+  Future<void> syncNow({bool force = false}) async {
     if (session == null) return;
+    final wait = busyUntil;
+    if (!force && wait != null && DateTime.now().isBefore(wait)) return;
     if (_running != null) {
       _rerun = true;
       return _running;
@@ -287,14 +395,21 @@ class Account extends ChangeNotifier {
     if (s == null) return;
     try {
       final token = await _validToken();
+      if (await _unchanged(token, s.userID)) {
+        _ok();
+        Realtime.shared.connect(s.userID, token);
+        return;
+      }
       for (var attempt = 1;; attempt++) {
         final remote = await _fetchRemote(token, s.userID);
         final local = SyncPayload.local();
         final merged = remote.payload == null ? local : SyncPayload.merge(local, remote.payload!);
         final changed = remote.payload == null || remote.payload!.fingerprint() != merged.fingerprint();
+        if (!changed) _stamp = remote.stamp;
         if (changed) {
-          final ok = await _upload(merged, token, s.userID, remote.stamp, remote.exists);
-          if (!ok) {
+          final stamp = await _upload(merged, token, s.userID, remote.stamp, remote.exists);
+          _stamp = stamp;
+          if (stamp == null) {
             Diag.log('account', 'upload-conflict', {'attempt': attempt});
             if (attempt < 4) continue;
             throw AccountError(-1, 'Облако меняется другим устройством, попробую позже');
@@ -310,9 +425,8 @@ class Account extends ChangeNotifier {
         Tombstones.replace(result.tombstones);
         if (changed) Realtime.shared.notifyChanged();
         Realtime.shared.connect(s.userID, token);
-        lastSync = DateTime.now();
-        (await SharedPreferences.getInstance()).setString('account.lastSync', lastSync!.toIso8601String());
-        error = null;
+        _syncedFingerprint = edited ? null : result.fingerprint();
+        _ok();
         final watched = result.progress.values.where((p) => p.watched).length;
         cloudSummary = 'В облаке: ${result.library.length} в «Моё», ${result.history.length} в истории, $watched просмотренных серий';
         Diag.log('account', 'synced', {
@@ -326,9 +440,36 @@ class Account extends ChangeNotifier {
         return;
       }
     } catch (e) {
-      error = '$e';
-      Diag.log('account', 'sync-failed', {'error': '$e'});
+      if (e is AccountError && e.transient) {
+        _failures++;
+        final secs = min(600, 30 * pow(2, _failures - 1).toInt()) + Random().nextInt(15);
+        busyUntil = DateTime.now().add(Duration(seconds: secs));
+        error = _failures < 2
+            ? '$e, повторю через $secs с'
+            : 'Сервер синхронизации ${Supabase.isCustom ? '' : 'сейчас '}загружен, ты в очереди: повтор через ${(secs / 60).ceil()} мин';
+      } else {
+        error = '$e';
+      }
+      Diag.log('account', 'sync-failed', {'error': '$e', 'failures': _failures});
     }
+  }
+
+  void _ok() {
+    lastSync = DateTime.now();
+    SharedPreferences.getInstance().then((p) => p.setString('account.lastSync', lastSync!.toIso8601String()));
+    error = null;
+    busyUntil = null;
+    _failures = 0;
+  }
+
+  /// Cheap check: nothing changed here since the last full sync and the cloud row has the same stamp.
+  Future<bool> _unchanged(String token, String uid) async {
+    final stamp = _stamp, fp = _syncedFingerprint;
+    if (stamp == null || fp == null || SyncPayload.local().fingerprint() != fp) return false;
+    final r = await _raw('/rest/v1/user_data?select=updated_at&user_id=eq.$uid', 'GET', null, token);
+    if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
+    final rows = jsonDecode(r.body);
+    return rows is List && rows.isNotEmpty && (rows.first as Map)['updated_at'] == stamp;
   }
 
   Future<bool> _authenticate(String path, String email, String password) async {
@@ -420,8 +561,8 @@ class Account extends ChangeNotifier {
     }
   }
 
-  /// Writes only if nobody changed the cloud copy since we read it; false means we lost a race.
-  Future<bool> _upload(SyncPayload p, String token, String uid, String? previous, bool exists) async {
+  /// Writes only if nobody changed the cloud copy since we read it. Returns the new stamp; null means we lost a race.
+  Future<String?> _upload(SyncPayload p, String token, String uid, String? previous, bool exists) async {
     final now = DateTime.now().toUtc().toIso8601String();
     final ({int status, String body}) r;
     if (exists) {
@@ -434,10 +575,11 @@ class Account extends ChangeNotifier {
       ], token, {'Prefer': 'return=representation'});
     }
     Diag.log('account', 'upload', {'status': r.status, 'bytes': r.body.length, 'patch': exists});
-    if (r.status == 409) return false;
+    if (r.status == 409) return null;
     if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
     final rows = jsonDecode(r.body);
-    return rows is List && rows.isNotEmpty;
+    if (rows is! List || rows.isEmpty) return null;
+    return '${(rows.first as Map)['updated_at'] ?? now}';
   }
 
   Future<Map<String, dynamic>> _call(String path, String method, Object? body) async {
@@ -485,6 +627,10 @@ class Realtime {
   String _topic = '';
   int _ref = 0;
   bool _joined = false;
+  int _beats = 0;
+  int _attempts = 0;
+
+  bool get joined => _joined;
   String deviceID = '';
 
   /// Filled by the transfer server: how other devices reach this one. Returns name, host, port.
@@ -525,7 +671,8 @@ class Realtime {
       });
       _heartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
         _send({'topic': 'phoenix', 'event': 'heartbeat', 'payload': {}});
-        announce();
+        // Peers ask on join, so a refresh every ~5 minutes is enough and saves messages.
+        if (++_beats % 12 == 0) announce();
       });
       ws.listen(_handle, onDone: _lost, onError: (_) => _lost(), cancelOnError: true);
     } catch (e) {
@@ -546,9 +693,13 @@ class Realtime {
 
   void _lost() {
     final uid = _uid;
-    disconnect();
+    // Already handled (or disconnected on purpose): a late onDone must not cancel the retry.
     if (uid == null) return;
-    _reconnect = Timer(const Duration(seconds: 10), Account.shared.syncNow);
+    disconnect();
+    // Back off when the server keeps refusing (connection limit on the shared project).
+    _attempts++;
+    final secs = min(300, 10 * pow(2, min(_attempts - 1, 5)).toInt()) + Random().nextInt(10);
+    _reconnect = Timer(Duration(seconds: secs), Account.shared.syncNow);
   }
 
   void notifyChanged() => _broadcast('changed', {'device': deviceID});
@@ -589,8 +740,14 @@ class Realtime {
     final payload = obj['payload'] is Map ? obj['payload'] as Map : const {};
     switch (obj['event']) {
       case 'phx_reply':
+        if (!_joined && payload['status'] == 'error') {
+          Diag.log('account', 'realtime-refused', {'reason': '${payload['response']}'});
+          _lost();
+          return;
+        }
         if (!_joined && payload['status'] == 'ok') {
           _joined = true;
+          _attempts = 0;
           Diag.log('account', 'realtime-joined');
           announce(ask: true);
         }

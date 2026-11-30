@@ -38,12 +38,13 @@ class FeedbackSender {
       // Newest events matter most: keep the tail.
       diag = all.length > _maxDiag ? all.substring(all.length - _maxDiag) : all;
     }
-    final session = Account.shared.session;
+    // Reports always go to the Vzor project, even when sync uses the user's own server.
+    final session = Supabase.isCustom ? null : Account.shared.session;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final req = await client.postUrl(Uri.parse('${Supabase.url}/rest/v1/feedback'));
-      req.headers.set('apikey', Supabase.anonKey);
-      req.headers.set('Authorization', 'Bearer ${session?.accessToken ?? Supabase.anonKey}');
+      final req = await client.postUrl(Uri.parse('${Supabase.defaultUrl}/rest/v1/feedback'));
+      req.headers.set('apikey', Supabase.defaultKey);
+      req.headers.set('Authorization', 'Bearer ${session?.accessToken ?? Supabase.defaultKey}');
       req.headers.set('Prefer', 'return=minimal');
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode({

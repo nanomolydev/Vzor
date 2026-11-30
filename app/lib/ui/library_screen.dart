@@ -409,7 +409,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
               const SizedBox(height: 20),
               FilledButton.icon(
-                onPressed: a.syncing ? null : a.syncNow,
+                onPressed: a.syncing ? null : () => a.syncNow(force: true),
                 icon: a.syncing
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(CupertinoIcons.arrow_2_circlepath),

@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.1",
-          "date": "2026-11-30",
+          "version": "2.9.2",
+          "date": "2026-12-01",
           "localizedDescription": "RNNoise: add os_support.h (OPUS_CLEAR and friends)",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 24813367,
+          "size": 24819743,
           "minOSVersion": "15.0"
         }
       ]

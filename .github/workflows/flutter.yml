@@ -10,6 +10,10 @@ on:
         description: 'Systems to build, e.g. "ios" or "android windows" (empty: all)'
         required: false
         default: ''
+      apple_runner:
+        description: 'Apple machine type (macos-15, macos-26, macos-14); another pool helps when one is busy'
+        required: false
+        default: 'macos-15'
 
 permissions:
   contents: write
@@ -121,7 +125,7 @@ jobs:
   apple:
     needs: plan
     if: contains(needs.plan.outputs.platforms, ' ios ') || contains(needs.plan.outputs.platforms, ' macos ')
-    runs-on: macos-15
+    runs-on: ${{ github.event.inputs.apple_runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       # Desktop too: Shorebird release on a new version, over-the-air patch on the same one.

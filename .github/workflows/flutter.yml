@@ -3,8 +3,13 @@ name: Build Vzor
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/flutter.yml']
+    paths: ['app/**']
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'Systems to build, e.g. "ios" or "android windows" (empty: all)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -21,7 +26,51 @@ defaults:
     working-directory: app
 
 jobs:
+  # Which systems this push needs. Dart code, assets and pubspec are shared, so a change there builds
+  # all of them; a change only under one system's folder (the app's or a package's) builds just it.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.p.outputs.platforms }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: p
+        env:
+          PICK: ${{ github.event.inputs.platforms }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          all="android ios macos windows linux"
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            sel="${PICK:-$all}"
+          elif [ -z "$BEFORE" ] || ! files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- app 2>/dev/null); then
+            sel="$all"
+          else
+            sel=""
+            for f in $files; do
+              case "$f" in
+                app/android/*|app/packages/*/android/*) sel="$sel android" ;;
+                app/ios/*|app/packages/*/ios/*) sel="$sel ios" ;;
+                app/macos/*|app/packages/*/macos/*) sel="$sel macos" ;;
+                app/windows/*|app/packages/*/windows/*) sel="$sel windows" ;;
+                app/linux/*|app/packages/*/linux/*) sel="$sel linux" ;;
+                app/packages/flutter_webrtc/common/*) sel="$sel windows linux" ;;
+                app/packages/flutter_webrtc/third_party/*) sel="$sel android windows linux" ;;
+                app/test/*|*.md) ;;
+                *) sel="$all" ;;
+              esac
+            done
+          fi
+          sel=$(echo $sel | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          echo "platforms= $sel " >> "$GITHUB_OUTPUT"
+          echo "Building: ${sel:-nothing}"
+
   android:
+    needs: plan
+    if: contains(needs.plan.outputs.platforms, ' android ')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,34 +98,80 @@ jobs:
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - if: steps.mode.outputs.mode == 'flutter'
         run: |
-          flutter build apk --release --split-per-abi
+          bash ../.github/retry.sh flutter build apk --release --split-per-abi
           mkdir -p ../out
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../out/Vzor-android-arm64.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../out/Vzor-android-armv7.apk
       - if: steps.mode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          shorebird release android --artifact apk --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release android --artifact apk --no-confirm -- --no-tree-shake-icons
           mkdir -p ../out
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-android-arm64.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-android-armv7.apk
           git tag "sb-android-${{ steps.mode.outputs.ver }}" && git push origin "sb-android-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch android --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch android --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
 
-  ios:
+  # iPhone and Mac on one Apple machine, one after the other (Mac first: its patch is quicker).
+  apple:
+    needs: plan
+    if: contains(needs.plan.outputs.platforms, ' ios ') || contains(needs.plan.outputs.platforms, ' macos ')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      # Desktop too: Shorebird release on a new version, over-the-air patch on the same one.
+      - name: Build mode (macos)
+        if: contains(needs.plan.outputs.platforms, ' macos ')
+        id: macmode
+        env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          if [ -n "$SB" ] && [ -f shorebird.yaml ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/sb-macos-$ver" >/dev/null; then m=patch; else m=release; fi
+          else m=flutter; fi
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+          echo "Build mode: $m ($ver)"
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode != 'flutter'
+        uses: shorebirdtech/setup-shorebird@v1
+        with: { cache: true }
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'flutter'
+        uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - if: contains(needs.plan.outputs.platforms, ' macos ')
+        uses: actions/cache@v4
+        with: { path: app/macos/Pods, key: 'macpods-${{ hashFiles(''app/pubspec.lock'') }}' }
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'flutter'
+        run: bash ../.github/retry.sh flutter build macos --release
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'release'
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: |
+          bash ../.github/retry.sh shorebird release macos --no-confirm -- --no-tree-shake-icons
+          git tag "sb-macos-${{ steps.macmode.outputs.ver }}" && git push origin "sb-macos-${{ steps.macmode.outputs.ver }}"
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'patch'
+        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
+        run: bash ../.github/retry.sh shorebird patch macos --release-version='${{ steps.macmode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode != 'patch'
+        run: |
+          mkdir -p ../out dmg
+          cp -R build/macos/Build/Products/Release/Vzor.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Vzor -srcfolder dmg -ov -format UDZO ../out/Vzor-macos.dmg
+      - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode != 'patch'
+        uses: actions/upload-artifact@v4
+        with: { name: macos, path: out/* }
       # Shorebird (when SHOREBIRD_TOKEN and app/shorebird.yaml exist): a new pubspec version makes a
       # full release, the same version ships the Dart changes as an over-the-air patch. Icons are not
       # tree-shaken: a patch can't change the icon font, so it must already hold every icon.
-      - name: Build mode
-        id: mode
+      - name: Build mode (ios)
+        # iPhone goes on even if the Mac part failed.
+        if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ')"
+        id: iosmode
         env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
           ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
@@ -86,33 +181,34 @@ jobs:
           else m=flutter; fi
           echo "mode=$m" >> "$GITHUB_OUTPUT"
           echo "Build mode: $m ($ver)"
-      - if: steps.mode.outputs.mode != 'flutter'
+      - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode != 'flutter'"
         uses: shorebirdtech/setup-shorebird@v1
         with: { cache: true }
-      - if: steps.mode.outputs.mode == 'flutter'
+      - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode == 'flutter'"
         uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - uses: actions/cache@v4
+      - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ')"
+        uses: actions/cache@v4
         with: { path: app/ios/Pods, key: 'pods-${{ hashFiles(''app/pubspec.lock'') }}' }
-      - if: steps.mode.outputs.mode == 'flutter'
+      - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode == 'flutter'"
         run: |
-          flutter build ios --release --no-codesign
+          bash ../.github/retry.sh flutter build ios --release --no-codesign
           mkdir -p ../out Payload
           cp -r build/ios/iphoneos/Runner.app Payload/Vzor.app
           zip -qry ../out/Vzor-ios-unsigned.ipa Payload
-      - if: steps.mode.outputs.mode == 'release'
+      - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode == 'release'"
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          shorebird release ios --no-codesign --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release ios --no-codesign --no-confirm -- --no-tree-shake-icons
           mkdir -p ../out Payload
           cp -r build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app Payload/Vzor.app
           zip -qry ../out/Vzor-ios-unsigned.ipa Payload
-          git tag "sb-ios-${{ steps.mode.outputs.ver }}" && git push origin "sb-ios-${{ steps.mode.outputs.ver }}"
-      - if: steps.mode.outputs.mode == 'patch'
+          git tag "sb-ios-${{ steps.iosmode.outputs.ver }}" && git push origin "sb-ios-${{ steps.iosmode.outputs.ver }}"
+      - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode == 'patch'"
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch ios --release-version='${{ steps.mode.outputs.ver }}' --no-codesign --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch ios --release-version='${{ steps.iosmode.outputs.ver }}' --no-codesign --no-confirm -- --no-tree-shake-icons
       - name: Publish IPA and update LiveContainer source
-        if: steps.mode.outputs.mode != 'patch'
+        if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode != 'patch'"
         working-directory: .
         run: |
           gh release view flutter-latest >/dev/null 2>&1 || \
@@ -140,51 +236,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ github.event.head_commit.message }}
 
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      # Desktop too: Shorebird release on a new version, over-the-air patch on the same one.
-      - name: Build mode
-        id: mode
-        env: { SB: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: |
-          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
-          echo "ver=$ver" >> "$GITHUB_OUTPUT"
-          if [ -n "$SB" ] && [ -f shorebird.yaml ]; then
-            if git ls-remote --exit-code --tags origin "refs/tags/sb-macos-$ver" >/dev/null; then m=patch; else m=release; fi
-          else m=flutter; fi
-          echo "mode=$m" >> "$GITHUB_OUTPUT"
-          echo "Build mode: $m ($ver)"
-      - if: steps.mode.outputs.mode != 'flutter'
-        uses: shorebirdtech/setup-shorebird@v1
-        with: { cache: true }
-      - if: steps.mode.outputs.mode == 'flutter'
-        uses: subosito/flutter-action@v2
-        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - uses: actions/cache@v4
-        with: { path: app/macos/Pods, key: 'macpods-${{ hashFiles(''app/pubspec.lock'') }}' }
-      - if: steps.mode.outputs.mode == 'flutter'
-        run: flutter build macos --release
-      - if: steps.mode.outputs.mode == 'release'
-        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: |
-          shorebird release macos --no-confirm -- --no-tree-shake-icons
-          git tag "sb-macos-${{ steps.mode.outputs.ver }}" && git push origin "sb-macos-${{ steps.mode.outputs.ver }}"
-      - if: steps.mode.outputs.mode == 'patch'
-        env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch macos --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
-      - if: steps.mode.outputs.mode != 'patch'
-        run: |
-          mkdir -p ../out dmg
-          cp -R build/macos/Build/Products/Release/Vzor.app dmg/
-          ln -s /Applications dmg/Applications
-          hdiutil create -volname Vzor -srcfolder dmg -ov -format UDZO ../out/Vzor-macos.dmg
-      - if: steps.mode.outputs.mode != 'patch'
-        uses: actions/upload-artifact@v4
-        with: { name: macos, path: out/* }
-
   windows:
+    needs: plan
+    if: contains(needs.plan.outputs.platforms, ' windows ')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -207,17 +261,17 @@ jobs:
         uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - if: steps.mode.outputs.mode == 'flutter'
-        run: flutter build windows --release
+        run: bash ../.github/retry.sh flutter build windows --release
       - if: steps.mode.outputs.mode == 'release'
         shell: bash
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          shorebird release windows --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release windows --no-confirm -- --no-tree-shake-icons
           git tag "sb-windows-${{ steps.mode.outputs.ver }}" && git push origin "sb-windows-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         shell: bash
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch windows --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch windows --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
       - if: steps.mode.outputs.mode != 'patch'
         shell: pwsh
         run: |
@@ -228,6 +282,8 @@ jobs:
         with: { name: windows, path: out/* }
 
   linux:
+    needs: plan
+    if: contains(needs.plan.outputs.platforms, ' linux ')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -251,15 +307,15 @@ jobs:
         uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - if: steps.mode.outputs.mode == 'flutter'
-        run: flutter build linux --release
+        run: bash ../.github/retry.sh flutter build linux --release
       - if: steps.mode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          shorebird release linux --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release linux --no-confirm -- --no-tree-shake-icons
           git tag "sb-linux-${{ steps.mode.outputs.ver }}" && git push origin "sb-linux-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: shorebird patch linux --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch linux --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
       - if: steps.mode.outputs.mode != 'patch'
         run: |
           mkdir -p ../out
@@ -269,7 +325,7 @@ jobs:
         with: { name: linux, path: out/* }
 
   release:
-    needs: [android, macos, windows, linux]
+    needs: [plan, android, apple, windows, linux]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     defaults:

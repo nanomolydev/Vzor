@@ -68,6 +68,8 @@ enum Chime {
       ..add(_u32(data.length))
       ..add(data);
     final f = File('${(await getTemporaryDirectory()).path}/chime_$name.wav');
+    // The temporary folder may not exist yet (on macOS it often doesn't).
+    await f.parent.create(recursive: true);
     await f.writeAsBytes(b.toBytes());
     return f.path;
   }

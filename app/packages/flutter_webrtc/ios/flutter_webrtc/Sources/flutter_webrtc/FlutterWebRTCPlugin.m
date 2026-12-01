@@ -1,5 +1,6 @@
 #import "FlutterWebRTCPlugin.h"
 #include "vzor_denoise.h"
+#import "VzorAudioGuard.h"
 #import "AudioUtils.h"
 #import "CameraUtils.h"
 
@@ -535,6 +536,12 @@ static void FlutterWebRTCApplyFieldTrials(void) {
   if ([@"vzorNoiseFilter" isEqualToString:call.method]) {
     NSNumber* on = ((NSDictionary*)call.arguments)[@"enabled"];
     vzor_denoise_set_enabled(on == nil || on.boolValue);
+    result(nil);
+    return;
+  }
+  if ([@"vzorAudioGuard" isEqualToString:call.method]) {
+    NSNumber* on = ((NSDictionary*)call.arguments)[@"enabled"];
+    vzor_audio_guard_set(on.boolValue);
     result(nil);
     return;
   }

@@ -267,7 +267,8 @@ class Voice extends ChangeNotifier {
   /// iPhone: the video player switches the phone's audio to playback-only whenever its sound starts
   /// (a new video, another episode), and that silences the microphone. Reconnect voice right after.
   void recoverSoon() {
-    if (!Platform.isIOS || !on) return;
+    // With the audio guard the player can't take the audio away, so there is nothing to recover.
+    if (!Platform.isIOS || !on || _guarded) return;
     _recover?.cancel();
     _recover = Timer(const Duration(milliseconds: 700), () async {
       if (!on || _recovering) return;
@@ -346,9 +347,24 @@ class Voice extends ChangeNotifier {
   }
 
   /// Phone audio: voice and the film both through the speaker (or headphones), with echo cancelling.
+  /// iPhone: true while the native guard keeps the video player from switching the audio session to
+  /// playback-only (which silences the call); false on builds without it.
+  bool _guarded = false;
+
+  Future<void> _audioGuard(bool on) async {
+    try {
+      await WebRTC.invokeMethod<void, dynamic>('vzorAudioGuard', {'enabled': on});
+      _guarded = on;
+    } catch (e) {
+      _guarded = false;
+      if (on) Diag.log('voice', 'audio-guard-missing', {'error': '$e'});
+    }
+  }
+
   Future<void> _audioSession(bool voice) async {
     try {
       if (Platform.isIOS) {
+        if (!voice) await _audioGuard(false);
         await Helper.setAppleAudioConfiguration(voice
             ? AppleAudioConfiguration(
                 appleAudioCategory: AppleAudioCategory.playAndRecord,
@@ -365,6 +381,7 @@ class Voice extends ChangeNotifier {
                 appleAudioCategoryOptions: {AppleAudioCategoryOption.mixWithOthers},
                 appleAudioMode: AppleAudioMode.moviePlayback,
               ));
+        if (voice) await _audioGuard(true);
       } else if (Platform.isAndroid) {
         await Helper.setAndroidAudioConfiguration(voice ? AndroidAudioConfiguration.communication : AndroidAudioConfiguration.media);
         if (voice) await Helper.setSpeakerphoneOnButPreferBluetooth();

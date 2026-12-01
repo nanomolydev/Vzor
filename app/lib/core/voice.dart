@@ -175,6 +175,10 @@ class Voice extends ChangeNotifier {
     final now = DateTime.now();
     var changed = false;
     double? mine;
+    // Every few seconds the call's audio goes to the log: what the mic picks up, what leaves and
+    // what arrives, to tell a silent mic from a link that carries nothing.
+    final diag = _lastDiag == null || now.difference(_lastDiag!) > const Duration(seconds: 5);
+    if (diag) _lastDiag = now;
     for (final e in _peers.entries.toList()) {
       List<StatsReport> stats;
       try {
@@ -182,6 +186,7 @@ class Voice extends ChangeNotifier {
       } catch (_) {
         continue;
       }
+      if (diag) _logStats(e.key, stats);
       for (final r in stats) {
         final v = r.values;
         final level = v['audioLevel'];
@@ -206,6 +211,30 @@ class Voice extends ChangeNotifier {
     if (me.talking != was && voice != null) party.send('talk', {'on': me.talking});
     _talk.removeWhere((id, _) => id != party.me && !_peers.containsKey(id));
     if (changed) notifyListeners();
+  }
+
+  DateTime? _lastDiag;
+
+  void _logStats(String peer, List<StatsReport> stats) {
+    final out = <String, Object?>{'peer': peer.length > 8 ? peer.substring(0, 8) : peer, 'muted': muted};
+    for (final r in stats) {
+      final v = r.values;
+      if ((v['kind'] ?? v['mediaType']) != 'audio') continue;
+      switch (r.type) {
+        case 'media-source':
+          out['micLevel'] = v['audioLevel'];
+          out['micEnergy'] = v['totalAudioEnergy'];
+        case 'outbound-rtp':
+          out['sentBytes'] = v['bytesSent'];
+          out['sentPackets'] = v['packetsSent'];
+        case 'inbound-rtp':
+          out['gotBytes'] = v['bytesReceived'];
+          out['gotLevel'] = v['audioLevel'];
+          out['gotEnergy'] = v['totalAudioEnergy'];
+      }
+    }
+    out['tracks'] = [for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) t.enabled];
+    Diag.log('voice', 'stats', out);
   }
 
   bool _noVad = false;

@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.4",
+          "version": "2.9.5",
           "date": "2026-12-02",
           "localizedDescription": "Голос на iPhone: журнал звука и автоотчёт, когда в звонке тишина",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 25063248,
+          "size": 25068668,
           "minOSVersion": "15.0"
         }
       ]

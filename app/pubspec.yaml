@@ -53,6 +53,10 @@ dependencies:
 dependency_overrides:
   flutter_inappwebview_linux:
     path: third_party/flutter_inappwebview_linux_stub
+  # Our copy of flutter_inappwebview_macos 1.2.0-beta.3 declaring macOS 10.15 (Xcode 26 refuses
+  # its 10.14: presentationAnchor needs 10.15). The app itself requires macOS 12.
+  flutter_inappwebview_macos:
+    path: packages/flutter_inappwebview_macos
   # Our copy of flutter_webrtc 1.7.0 with RNNoise on the microphone.
   flutter_webrtc:
     path: packages/flutter_webrtc

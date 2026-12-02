@@ -219,11 +219,22 @@ class Voice extends ChangeNotifier {
       changed |= me.update(muted ? 0 : mine, now);
     }
     if (me.talking != was && voice != null) party.send('talk', {'on': me.talking});
+    if (me.talking != was) {
+      Diag.log('voice', 'talk', {'who': 'me', 'on': me.talking, 'voice': voice == null ? null : _r(me.voiceAvg), 'level': _r(me.lastLevel)});
+    }
+    for (final e in _talk.entries) {
+      final t = e.value;
+      if (e.key == party.me || t.talking == t.logged) continue;
+      t.logged = t.talking;
+      Diag.log('voice', 'talk', {'who': e.key.length > 8 ? e.key.substring(0, 8) : e.key, 'on': t.talking, 'reported': t.reported ? t.reportedOn : null, 'level': _r(t.lastLevel)});
+    }
     _talk.removeWhere((id, _) => id != party.me && !_peers.containsKey(id));
     if (changed) notifyListeners();
   }
 
   DateTime? _lastDiag;
+
+  static double _r(double v) => (v * 1000).round() / 1000;
 
   void _logStats(String peer, List<StatsReport> stats) {
     final out = <String, Object?>{'peer': peer.length > 8 ? peer.substring(0, 8) : peer, 'muted': muted};
@@ -571,6 +582,9 @@ class _Talk {
   DateTime? lastLoud, start;
   bool talking = false;
 
+  /// [talking] as last written to the log.
+  bool logged = false;
+
   /// WebRTC's audioLevel (0..1, peak based) of a voice at the mic is about 0.05–0.4; quiet talk in
   /// the room and the film leaking into the mic stay under this.
   static const clearLevel = 0.035;
@@ -602,14 +616,25 @@ class _Talk {
   /// From the audio level alone. For a friend who says when they speak ([reported]), their word
   /// must agree as well. Returns true when [talking] flipped.
   bool update(double level, DateTime now) {
+    lastLevel = level;
     final loud = _loud(level);
     return _step(loud && (!reported || reportedOn), now);
   }
 
-  /// This device: RNNoise's voice probability (speech, not noise) and the mic level (loud).
+  /// RNNoise's last readings (each the best 10 ms of the last 100 ms): speech keeps them high, a
+  /// knock on the mic or a scratch lifts one now and then.
+  final _voice = <double>[];
+  double get voiceAvg => _voice.isEmpty ? 0 : _voice.reduce((a, b) => a + b) / _voice.length;
+  double lastLevel = 0;
+
+  /// This device: RNNoise's voice probability averaged over about half a second (speech, not
+  /// knocks or noise) and the mic level (loud).
   bool updateVoice(double p, double? level, DateTime now) {
+    _voice.add(p);
+    if (_voice.length > 5) _voice.removeAt(0);
+    lastLevel = level ?? 0;
     final loud = level == null ? true : _loud(level);
-    return _step(p > 0.8 && loud, now);
+    return _step(voiceAvg >= 0.7 && loud, now);
   }
 
   /// What a friend's device reported about its own speech; the level then decides how clear.

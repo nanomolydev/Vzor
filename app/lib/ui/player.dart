@@ -298,6 +298,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         !_held) {
       _autoPaused = true;
       final mine = t.id == party.me;
+      Diag.log('player', 'talk-pause', {'who': mine ? 'me' : (t.id.length > 8 ? t.id.substring(0, 8) : t.id), 'secs': t.length.inSeconds});
       party.publish(_snapshot(playing: false), action: mine ? 'говорит, пауза' : 'поставил паузу: говорит ${v.nameOf(t.id)}');
       player.pause();
       _notice('Пауза, пока говорите. Продолжу, когда все замолчат');

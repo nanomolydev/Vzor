@@ -19,8 +19,10 @@ import 'feedback_screen.dart';
 import 'party_ui.dart';
 import 'float_window.dart';
 import 'player_host.dart';
+import '../core/aligner.dart';
 import '../core/alloha.dart';
 import '../core/feedback.dart';
+import '../core/progressive.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
@@ -32,8 +34,12 @@ class _Option {
     this.dub = 0,
     this.height,
     this.offline = false,
+    this.progressive = false,
   });
   final bool offline;
+
+  /// The episode still downloading, played through the device's own server (disk, then internet).
+  final bool progressive;
 
   /// ACDN, or a player that didn't load: the link is found when this option is opened.
   bool get lazy => url.isEmpty && !offline;
@@ -147,6 +153,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         pos: player.state.position.inMilliseconds / 1000,
         playing: playing ?? (player.state.playing || _held),
         at: DateTime.now().millisecondsSinceEpoch,
+        prov: _myProv?.name,
       );
 
   void _publish(String action) {
@@ -157,7 +164,94 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double? _roomPos() {
     final s = party.state;
     if (s == null || s.url != widget.media.url || s.episode != episode.id) return null;
-    return s.pos + (s.playing ? party.ageOf(s) : 0);
+    return s.pos + (s.playing ? party.ageOf(s) : 0) + _shiftFrom(s.prov);
+  }
+
+  // ---- the same scene in another version (another player): see Aligner
+
+  /// The player whose timeline this one plays (a download keeps its player's).
+  Provider? get _myProv {
+    final o = current;
+    if (o == null) return null;
+    if (o.offline) return _dl?.provider;
+    return o.provider;
+  }
+
+  /// Seconds to add to a position from player [from] to land on the same scene here.
+  final _offsets = <String, double>{};
+  final _measuring = <String>{};
+  String _offKey(Provider a, Provider b) => '${episode.id}|${a.name}|${b.name}';
+
+  double _shiftFrom(String? fromName) {
+    final from = Provider.values.where((p) => p.name == fromName).firstOrNull, me = _myProv;
+    if (from == null || me == null || from == me) return 0;
+    final k = _offKey(from, me);
+    final known = _offsets[k];
+    if (known != null) return known;
+    // Not measured yet: 0 for now, measure in the background around where we are.
+    _measure(from, me, player.state.position.inMilliseconds / 1000);
+    return 0;
+  }
+
+  /// Opened link and headers of the playing option, for comparing.
+  AlignSource? _playing;
+
+  /// Set when the video moves to another player (or resumes on one other than last time): once it
+  /// plays, the new one is moved to the same scene.
+  (Provider, Duration)? _switchFrom;
+
+  void _markSwitch(_Option? from, Duration? at) {
+    final p = from == null || from.offline ? _dl?.provider : from.provider;
+    if (p != null && at != null && at > Duration.zero) _switchFrom = (p, at);
+  }
+
+  /// A link to compare for [p]: the playing one, or the first option of that player.
+  Future<AlignSource?> _sourceOf(Provider p) async {
+    if (_myProv == p && _playing != null) {
+      final id = player.state.track.audio.id;
+      return AlignSource(_playing!.url, _playing!.headers, audio: id == 'auto' || id == 'no' ? null : id);
+    }
+    final o = options.where((x) => x.provider == p && !x.offline && !x.progressive && !x.source.failed).firstOrNull;
+    if (o == null) return null;
+    if (!o.lazy) return AlignSource(o.url, Net.headers(p));
+    if (p != Provider.alloha) return null;
+    final links = await AllohaClient.resolve(o.source.embed, episode, o.source.dubs[o.dub]);
+    final hs = links.keys.toList()..sort();
+    final (url, h) = await AllohaClient.working(links[hs.first]!, o.source.embed);
+    return AlignSource(url, h);
+  }
+
+  /// Measures the shift from [from] to [to] near [at] and remembers it both ways; returns it.
+  Future<double?> _measure(Provider from, Provider to, double at) async {
+    final k = _offKey(from, to);
+    if (_offsets.containsKey(k) || !_measuring.add(k)) return _offsets[k];
+    final ep = episode.id;
+    try {
+      final a = await _sourceOf(from), b = await _sourceOf(to);
+      if (a == null || b == null) return null;
+      final off = await Aligner.offset(a, b, at);
+      if (off == null || !mounted || ep != episode.id) return null;
+      _offsets[k] = off;
+      _offsets[_offKey(to, from)] = -off;
+      return off;
+    } catch (e) {
+      Diag.log('align', 'failed', {'error': '$e'});
+      return null;
+    } finally {
+      _measuring.remove(k);
+    }
+  }
+
+  /// After switching players at [at]: once the new one plays, move it to the same scene.
+  Future<void> _alignAfterSwitch(Provider from, Duration at) async {
+    final to = _myProv;
+    if (to == null || to == from || party.active) return;
+    final o = current;
+    final off = await _measure(from, to, at.inMilliseconds / 1000);
+    if (off == null || off.abs() < 1.0 || !mounted || current != o) return;
+    final pos = player.state.position;
+    player.seek(pos + Duration(milliseconds: (off * 1000).round()));
+    _notice('Подогнал под этот плеер: ${off > 0 ? '+' : ''}${off.round()} с');
   }
 
   // ---- voice: film quieter while someone speaks, pause on long talks
@@ -266,7 +360,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// a few hundredths of a second.
   void _applyRemote(PartyState s, {required bool explicit}) {
     final here = player.state.position.inMilliseconds / 1000;
-    final target = s.pos + (s.playing ? party.ageOf(s) : 0);
+    final target = s.pos + (s.playing ? party.ageOf(s) : 0) + _shiftFrom(s.prov);
     final diff = target - here;
     final hold = s.playing && party.waitingFor.isNotEmpty;
     if (hold) _held = true;
@@ -300,7 +394,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final dub = o.provider == Provider.kinoton && s.dubs.isNotEmpty ? s.dubs[o.dub.clamp(0, s.dubs.length - 1)].name : null;
     DownloadCenter.shared.enqueue(widget.media, [episode],
         provider: o.provider, dubName: dub, height: o.provider == Provider.kinoton ? o.height : null);
-    _notice('Серия скачивается. Когда загрузится, видео пойдёт с устройства');
+    _notice('Серия скачивается');
   }
 
   /// The episode finished downloading: switch to the file (now if paused, else at the next pause, so
@@ -308,6 +402,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onDownloads() {
     if (!mounted) return;
     setState(() {});
+    _toProgressive();
     final o = current;
     if (o == null || o.offline || DownloadCenter.shared.localFile(widget.media.url, episode.id) == null) return;
     if (!started || !player.state.playing) {
@@ -316,6 +411,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _swapWhenPaused = true;
       _notice('Серия скачана: с ближайшей паузы видео пойдёт с устройства');
     }
+  }
+
+  /// The episode being watched started downloading the same file that plays: go on from the device
+  /// right away (the downloaded part from disk, the rest from the internet), same place.
+  void _toProgressive() {
+    final o = current, d = _dl;
+    if (o == null || o.offline || o.progressive || d == null || d.state == DownloadState.done) return;
+    if (d.provider != o.provider) return;
+    if (o.provider == Provider.kinoton) {
+      final ds = o.source.dubs;
+      final dub = ds.isEmpty ? null : ds[o.dub.clamp(0, ds.length - 1)].name;
+      if (dub != d.dubName || o.height != d.height) return;
+    }
+    final fresh = _optionsFor(episode);
+    final i = fresh.indexWhere((x) => x.progressive);
+    if (i < 0) return;
+    final at = player.state.position;
+    options = fresh;
+    optionIndex = i;
+    Diag.log('player', 'progressive', {'at': at.inSeconds});
+    _notice('Серия скачивается: видео идёт с устройства, дальше из интернета');
+    _openOption(at: at > Duration.zero ? at : null);
   }
 
   void _toLocal() {
@@ -439,6 +556,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         startTimer?.cancel();
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label});
+        final mine = _myProv;
+        if (mine != null && !widget.media.url.startsWith('file:')) Settings.shared.setLastPlayed(widget.media.url, mine);
+        final sw = _switchFrom;
+        _switchFrom = null;
+        if (sw != null && mine != null && sw.$1 != mine) _alignAfterSwitch(sw.$1, sw.$2);
         if (mounted) setState(() => status = null);
       }
     }));
@@ -566,6 +688,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (local != null) {
       out.add(_Option(
           source: EpisodeSource(provider: Provider.collaps, embed: ''), label: 'Скачанное видео', url: local.path, offline: true));
+    } else {
+      final d = DownloadCenter.shared.item(widget.media.url, e.id);
+      final url = d == null || d.state == DownloadState.failed ? null : ProgressiveServer.shared.urlFor(d);
+      if (d != null && url != null) {
+        out.add(_Option(
+            source: EpisodeSource(provider: d.provider, embed: d.embed),
+            label: 'Скачивается: с устройства',
+            url: url,
+            height: d.height,
+            progressive: true));
+      }
     }
     for (final s in e.sources) {
       if (s.failed) {
@@ -604,7 +737,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     // Downloaded first, then the preferred player with its own fallbacks; the other player stays in
     // the menu to pick by hand.
-    int rank(_Option o) => o.offline ? 0 : (preferred == null || o.provider == preferred ? 1 : 2);
+    int rank(_Option o) => o.offline || o.progressive ? 0 : (preferred == null || o.provider == preferred ? 1 : 2);
     final order = {for (final (i, o) in out.indexed) o: i};
     out.sort((a, b) {
       final r = rank(a).compareTo(rank(b));
@@ -618,6 +751,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     optionIndex = 0;
     final resume = WatchHistory.shared.resume(widget.media.url, episode.id);
     if (!widget.media.url.startsWith('file:')) Library.shared.startedWatching(widget.media);
+    // The saved place is in the timeline of the player it was watched with; another one gets moved.
+    final last = Settings.shared.lastPlayed(widget.media.url);
+    if (at == null && resume != null && last != null) _switchFrom = (last, Duration(milliseconds: (resume * 1000).round()));
     _openOption(at: at ?? (resume == null ? null : Duration(milliseconds: (resume * 1000).round())));
   }
 
@@ -680,6 +816,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o.provider != Provider.alloha) _skips = const [];
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     final headers = acdnHeaders ?? Net.headers(o.provider);
+    _playing = o.offline ? null : AlignSource(url, headers);
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
   }
 
@@ -689,6 +826,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final at = player.state.position > Duration.zero ? player.state.position : null;
     if (optionIndex + 1 < options.length) {
       final from = current;
+      if (at != null) _markSwitch(from, at);
       optionIndex++;
       final to = current;
       if (from != null && to != null && !from.offline && from.label.replaceAll(' HLS', '') != to.label.replaceAll(' HLS', '')) {
@@ -726,6 +864,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _choose(_Option o) {
+    _markSwitch(current, player.state.position);
     preferred = o.provider;
     _remember(o.provider, null);
     final at = player.state.position;
@@ -740,6 +879,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _acdn(int dub) {
+    _markSwitch(current, player.state.position);
     preferredAcdnDub = dub;
     final ds = current?.source.dubs ?? const <Dub>[];
     _remember(Provider.alloha, dub < ds.length ? ds[dub].name : null);
@@ -751,6 +891,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _kinoton({int? dub, int? height}) {
+    _markSwitch(current, player.state.position);
     if (dub != null) {
       preferredDub = dub;
       final ds = current?.provider == Provider.kinoton ? current!.source.dubs : const <Dub>[];

@@ -112,6 +112,12 @@ class _ServerScreenState extends State<ServerScreen> {
         ),
       );
 
+  Future<void> _copySql() async {
+    final sql = await rootBundle.loadString('assets/setup.sql');
+    await Clipboard.setData(ClipboardData(text: sql));
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('SQL скопирован')));
+  }
+
   Widget _step(String n, String text) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -169,7 +175,15 @@ class _ServerScreenState extends State<ServerScreen> {
             style: TextStyle(fontSize: 13, height: 1.35)),
         const SizedBox(height: 14),
         _step('1', 'Создай проект на supabase.com (бесплатно).'),
-        _step('2', 'SQL Editor: вставь и выполни файл supabase/setup.sql из репозитория Vzor.'),
+        _step('2', 'Нажми «Скопировать SQL» ниже, открой в проекте SQL Editor, вставь и нажми Run.'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _copySql,
+            icon: const Icon(CupertinoIcons.doc_on_clipboard, size: 16),
+            label: const Text('Скопировать SQL'),
+          ),
+        ),
         _step('3', 'Settings → API Keys: скопируй адрес проекта и publishable (anon) ключ. Секретный ключ не нужен и вставлять его нельзя.'),
         TextButton.icon(
           onPressed: () => launchUrl(Uri.parse(guide), mode: LaunchMode.externalApplication),

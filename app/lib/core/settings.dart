@@ -107,6 +107,19 @@ class Settings extends ChangeNotifier {
     return (provider: Provider.values.where((v) => v.name == c['p']).firstOrNull, dub: c['d'] as String?);
   }
 
+  /// The player the title last played with (its saved position is in that player's timeline).
+  Provider? lastPlayed(String media) {
+    final c = _choices['last:$media'];
+    return Provider.values.where((v) => v.name == c).firstOrNull;
+  }
+
+  void setLastPlayed(String media, Provider p) {
+    if (_choices['last:$media'] == p.name) return;
+    _choices.remove('last:$media');
+    _choices['last:$media'] = p.name;
+    _p?.setString('settings.choices', jsonEncode(_choices));
+  }
+
   void setChoice(String media, Provider provider, String? dub) {
     _choices.remove(media);
     _choices[media] = {'p': provider.name, if (dub != null) 'd': dub};

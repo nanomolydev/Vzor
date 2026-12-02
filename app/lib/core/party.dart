@@ -24,7 +24,12 @@ class PartyState {
     this.at,
     this.from,
     this.received,
+    this.prov,
   });
+
+  /// The player whose timeline [pos] is in (versions differ by sewn-in ads or intros; receivers on
+  /// another player convert it, see Aligner). Null from older versions.
+  final String? prov;
 
   final String url, title, poster;
   final String episode;
@@ -48,6 +53,7 @@ class PartyState {
         'pos': pos,
         'playing': playing,
         'at': at ?? DateTime.now().millisecondsSinceEpoch,
+        if (prov != null) 'prov': prov,
       };
 
   static PartyState? fromJson(Object? j) {
@@ -62,6 +68,7 @@ class PartyState {
       at: (j['at'] as num?)?.toInt(),
       from: j['from'] as String?,
       received: DateTime.now().millisecondsSinceEpoch,
+      prov: j['prov'] as String?,
     );
   }
 }

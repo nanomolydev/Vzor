@@ -56,26 +56,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
 
   Future<void> _editNick() async {
-    final c = TextEditingController(text: Settings.shared.nick);
-    final nick = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Ник'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLength: 32,
-          decoration: InputDecoration(hintText: WatchParty.shared.myName, helperText: 'Так тебя увидят друзья в комнате'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
-          TextButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Сохранить')),
-        ],
-      ),
-    );
-    if (nick == null) return;
-    Settings.shared.setNick(nick);
-    setState(() {});
+    if (await editNick(context)) setState(() {});
   }
 
   Future<void> _rename() async {
@@ -290,4 +271,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
       },
     );
   }
+}
+
+/// The nickname friends see in a room; true when it was changed.
+Future<bool> editNick(BuildContext context) async {
+  final c = TextEditingController(text: Settings.shared.nick);
+  final nick = await showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Ник'),
+      content: TextField(
+        controller: c,
+        autofocus: true,
+        maxLength: 32,
+        decoration: InputDecoration(hintText: WatchParty.shared.myName, helperText: 'Так тебя увидят друзья в комнате'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+        TextButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Сохранить')),
+      ],
+    ),
+  );
+  if (nick == null) return false;
+  Settings.shared.setNick(nick);
+  return true;
 }

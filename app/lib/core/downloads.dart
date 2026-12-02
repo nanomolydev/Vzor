@@ -8,6 +8,7 @@ import 'diag.dart';
 import 'library.dart';
 import 'models.dart';
 import 'net.dart';
+import 'progressive.dart';
 import 'streams.dart';
 
 enum DownloadState { queued, downloading, paused, done, failed }
@@ -46,6 +47,9 @@ class DownloadItem {
 
   /// Set when the file comes from another Vzor device in the local network.
   String? transferURL;
+
+  /// The link the file downloads from, while it runs (for watching while it downloads).
+  String? source;
 
   double get progress => total > 0 ? min(written / total, 1) : 0;
   String get label => [episode.isMovie ? 'Фильм' : episode.longLabel, provider.title, if (height != null) '${height}p', ?dubName]
@@ -124,6 +128,14 @@ class DownloadCenter extends ChangeNotifier {
   File file(DownloadItem i) => File('${folder.path}/${i.fileName}');
   File _part(DownloadItem i) => File('${folder.path}/${i.fileName}.part');
   int _partSize(DownloadItem i) => _part(i).existsSync() ? _part(i).lengthSync() : 0;
+
+  /// What of the file is on disk now: the finished file, or the part still being written.
+  File? diskFile(DownloadItem i) {
+    for (final f in [file(i), _part(i)]) {
+      if (f.existsSync()) return f;
+    }
+    return null;
+  }
 
   /// The finished file for an episode, for offline playback.
   File? localFile(String mediaUrl, String episodeId) {
@@ -298,6 +310,8 @@ class DownloadCenter extends ChangeNotifier {
       final url = await _resolve(i);
       if (job.cancelled) return;
       if (url == null) return _fail(i, 'Не удалось получить ссылку на файл');
+      i.source = url;
+      await ProgressiveServer.shared.ensure();
       while (!job.cancelled) {
         final part = _part(i);
         final offset = part.existsSync() ? part.lengthSync() : 0;

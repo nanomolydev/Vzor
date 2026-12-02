@@ -75,6 +75,9 @@ class PartyState {
 
 class PartyMember {
   PartyMember(this.id, this.name, this.joined);
+
+  /// Their app version ('' from versions before 2.9.7, which don't say).
+  String version = '';
   final String id;
   String name;
   final int joined;
@@ -293,7 +296,10 @@ class WatchParty extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _announce() => _broadcast('here', {'joined': _joinedAt, 'loading': _loading});
+  void _announce() => _broadcast('here', {'joined': _joinedAt, 'loading': _loading, 'ver': appVersion});
+
+  /// This app's version, told to the room (the log then shows who runs what). Set at start.
+  static String appVersion = '';
 
   void _prune() {
     final cutoff = DateTime.now().subtract(const Duration(seconds: 40));
@@ -346,6 +352,10 @@ class WatchParty extends ChangeNotifier {
       known.name = name;
     }
     final m = members[from]!;
+    if (p['ver'] is String && m.version != p['ver']) {
+      m.version = p['ver'] as String;
+      Diag.log('party', 'member', {'id': from.length > 8 ? from.substring(0, 8) : from, 'ver': m.version});
+    }
     if (p['loading'] is bool && (event == 'here' || event == 'load')) {
       final l = p['loading'] as bool;
       if (l && !m.loading) m.loadingSince = DateTime.now();

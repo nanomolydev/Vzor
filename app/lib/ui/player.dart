@@ -209,21 +209,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final at = (p['at'] as num).toDouble();
     if (event == 'fp-ask') {
       final src = _playing;
-      if (p['prov'] != _myProv?.name || src == null || _fpBusy || !started) return;
+      if (p['prov'] != _playingProv?.name || _fpBusy) return;
       _fpBusy = true;
+      final base = {'url': widget.media.url, 'ep': episode.id, 'prov': p['prov'], 'at': at};
       try {
+        if (src == null || !started) {
+          party.send('fp', {...base, 'err': 'not playing'});
+          return;
+        }
         final id = player.state.track.audio.id;
         final line = await Aligner.known(AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id), at);
         Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round()});
-        if (line.length >= 150 && party.active) {
-          party.send('fp', {'url': widget.media.url, 'ep': episode.id, 'prov': p['prov'], 'at': at, 'v': [for (final x in line) (x * 10).round()]});
-        }
+        if (!party.active) return;
+        party.send('fp', line.length >= 150 ? {...base, 'v': [for (final x in line) (x * 10).round()]} : {...base, 'err': 'short ${line.length}'});
+      } catch (e) {
+        party.send('fp', {...base, 'err': '$e'});
       } finally {
         _fpBusy = false;
       }
-    } else if (p['v'] is List) {
+    } else {
       final w = _fpWait['${p['prov']}|${at.round()}'];
-      if (w != null && !w.isCompleted) w.complete([for (final x in p['v'] as List) (x as num) / 10]);
+      if (w == null || w.isCompleted) return;
+      if (p['v'] is List) {
+        w.complete([for (final x in p['v'] as List) (x as num) / 10]);
+      } else {
+        // The friend says why it couldn't (shown in this device's log).
+        Diag.log('align', 'fp-refused', {'why': '${p['err']}'});
+        w.complete(const []);
+      }
     }
   }
 
@@ -245,6 +258,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Opened link and headers of the playing option, for comparing.
   AlignSource? _playing;
+  Provider? _playingProv;
 
   /// Set when the video moves to another player (or resumes on one other than last time): once it
   /// plays, the new one is moved to the same scene.
@@ -257,7 +271,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// A link to compare for [p]: the playing one, or the first option of that player.
   Future<AlignSource?> _sourceOf(Provider p) async {
-    if (_myProv == p && _playing != null) {
+    // While another player is being opened [current] already names it but the old link still plays.
+    if (_playingProv == p && _playing != null) {
       final id = player.state.track.audio.id;
       return AlignSource(_playing!.url, _playing!.headers, audio: id == 'auto' || id == 'no' ? null : id);
     }
@@ -294,7 +309,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // The other player doesn't open here: its line comes from a friend who plays it.
         final res = await Future.wait([_askFriend(from, at), Aligner.search(b, at)]);
         final la = res[0];
-        if (la == null) {
+        if (la == null || la.isEmpty) {
           Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
         } else {
           off = Aligner.match(la, res[1]!, at);
@@ -305,6 +320,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } finally {
       _measuring.remove(k);
     }
+    if (_playingProv != to) off = null; // the player changed while measuring
     if (off == null) {
       _measureFailed[k] = DateTime.now();
       return null;
@@ -894,6 +910,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     final headers = acdnHeaders ?? Net.headers(o.provider);
     _playing = o.offline ? null : AlignSource(url, headers);
+    _playingProv = o.offline ? null : o.provider;
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
   }
 

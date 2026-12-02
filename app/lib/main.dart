@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'core/voice.dart';
 import 'core/links.dart';
@@ -14,6 +15,7 @@ import 'core/downloads.dart';
 import 'core/library.dart';
 import 'core/site.dart';
 import 'core/transfer.dart';
+import 'core/party.dart';
 import 'core/posters.dart';
 import 'core/settings.dart';
 import 'core/updater.dart';
@@ -40,6 +42,7 @@ Future<void> main(List<String> args) async {
   await TransferServer.shared.init();
   await Settings.shared.load();
   await Posters.load();
+  PackageInfo.fromPlatform().then((i) => WatchParty.appVersion = '${i.version}+${i.buildNumber}');
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Links.init(args); // invite links: vzor://join/CODE and the join page
   Diag.log('app', 'launch', {'version': '2.5.1'});

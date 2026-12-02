@@ -123,6 +123,10 @@ class WatchParty extends ChangeNotifier {
   void Function(String event, String from, Map payload)? onSignal;
   void Function(String id)? onJoined, onLeft;
 
+  /// "fp-ask" and "fp": friends on different players exchange the loudness line of their video to
+  /// find how far apart the versions are (see Aligner).
+  void Function(String event, String from, Map payload)? onAlign;
+
   bool _loading = false;
 
   /// Clock difference to each member (their clock minus ours, ms), from ping round trips; the
@@ -373,6 +377,9 @@ class WatchParty extends ChangeNotifier {
           m.muted = p['muted'] == true;
         }
         onSignal?.call(event, from, p);
+      case 'fp-ask':
+      case 'fp':
+        onAlign?.call(event, from, p);
       case 'hello':
         if (p['ask'] == true && state != null && leader) _broadcast('state', state!.toJson());
       case 'state':

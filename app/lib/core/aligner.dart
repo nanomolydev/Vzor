@@ -30,16 +30,24 @@ class Aligner {
   static const _aHalf = 20.0; // the known stream: this much on both sides of the moment
   static const _search = 75.0; // the other one may be off by up to this much either way
 
+  static double knownFrom(double at) => max(0.0, at - _aHalf);
+  static double searchFrom(double at) => max(0.0, at - _aHalf - _search);
+
+  /// The loudness line of 40 s of [a] around [at] (to compare here or to send to a friend).
+  static Future<List<double>> known(AlignSource a, double at) => _loudness(a, knownFrom(at), 2 * _aHalf);
+
+  /// The loudness line of [b] wide around [at], to look for the known piece in.
+  static Future<List<double>> search(AlignSource b, double at) => _loudness(b, searchFrom(at), 2 * _aHalf + 2 * _search);
+
   /// Seconds to add to a position in [a] to get the same scene in [b] (null when unsure).
   static Future<double?> offset(AlignSource a, AlignSource b, double at) async {
-    final started = DateTime.now();
-    final aFrom = max(0.0, at - _aHalf);
-    final bFrom = max(0.0, at - _aHalf - _search);
-    final res = await Future.wait([
-      _loudness(a, aFrom, 2 * _aHalf),
-      _loudness(b, bFrom, 2 * _aHalf + 2 * _search),
-    ]);
-    final la = res[0], lb = res[1];
+    final res = await Future.wait([known(a, at), search(b, at)]);
+    return match(res[0], res[1], at);
+  }
+
+  /// The same from two loudness lines made by [known] and [search] around the same [at].
+  static double? match(List<double> la, List<double> lb, double at) {
+    final aFrom = knownFrom(at), bFrom = searchFrom(at);
     if (la.length < 150 || lb.length < la.length) {
       Diag.log('align', 'short', {'a': la.length, 'b': lb.length});
       return null;
@@ -51,7 +59,6 @@ class Aligner {
       'offset': (off * 10).round() / 10,
       'r': (m.r * 100).round() / 100,
       'next': (m.next * 100).round() / 100,
-      'ms': Diag.ms(started),
     });
     // A clear peak only: speech and music give r above 0.8; a second place close behind means a
     // repeating sound (music loop, silence) where any answer would be a guess.

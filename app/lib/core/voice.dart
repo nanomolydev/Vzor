@@ -218,7 +218,12 @@ class Voice extends ChangeNotifier {
     } else if (mine != null) {
       changed |= me.update(muted ? 0 : mine, now);
     }
-    if (me.talking != was && voice != null) party.send('talk', {'on': me.talking});
+    // Said on every change and every few seconds: a friend who never hears it takes this device
+    // for one that can't tell speech from noise and judges by loudness alone (a knock = speech).
+    if (voice != null && (me.talking != was || now.difference(_talkSent) > const Duration(seconds: 3))) {
+      _talkSent = now;
+      party.send('talk', {'on': me.talking});
+    }
     if (me.talking != was) {
       Diag.log('voice', 'talk', {'who': 'me', 'on': me.talking, 'voice': voice == null ? null : _r(me.voiceAvg), 'level': _r(me.lastLevel)});
     }
@@ -233,6 +238,7 @@ class Voice extends ChangeNotifier {
   }
 
   DateTime? _lastDiag;
+  DateTime _talkSent = DateTime(2000);
 
   static double _r(double v) => (v * 1000).round() / 1000;
 

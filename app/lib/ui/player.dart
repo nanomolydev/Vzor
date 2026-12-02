@@ -164,7 +164,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double? _roomPos() {
     final s = party.state;
     if (s == null || s.url != widget.media.url || s.episode != episode.id) return null;
-    return s.pos + (s.playing ? party.ageOf(s) : 0) + _shiftFrom(s.prov);
+    final at = s.pos + (s.playing ? party.ageOf(s) : 0);
+    return at + _shiftFrom(s.prov, at);
   }
 
   // ---- the same scene in another version (another player): see Aligner
@@ -186,15 +187,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _measureFailed = <String, DateTime>{};
   String _offKey(Provider a, Provider b) => '${episode.id}|${a.name}|${b.name}';
 
-  double _shiftFrom(String? fromName) {
+  double _shiftFrom(String? fromName, [double? at]) {
     final from = Provider.values.where((p) => p.name == fromName).firstOrNull, me = _myProv;
     if (from == null || me == null || from == me) return 0;
     final k = _offKey(from, me);
     final known = _offsets[k];
     if (known != null) return known;
-    // Not measured yet: 0 for now, measure in the background around where we are.
-    _measure(from, me, player.state.position.inMilliseconds / 1000);
+    // Not measured yet: 0 for now, measure in the background around that moment.
+    if (started) _measure(from, me, at ?? player.state.position.inMilliseconds / 1000);
     return 0;
+  }
+
+  // Friends on different players: the one on player A sends the loudness line of its video around
+  // a moment, the one on B looks for it in its own. Nobody has to open the other's player (which
+  // may not load on this device at all).
+  final _fpWait = <String, Completer<List<double>>>{};
+  bool _fpBusy = false;
+
+  void _onAlign(String event, String from, Map p) async {
+    if (p['url'] != widget.media.url || p['ep'] != episode.id || p['at'] is! num) return;
+    final at = (p['at'] as num).toDouble();
+    if (event == 'fp-ask') {
+      final src = _playing;
+      if (p['prov'] != _myProv?.name || src == null || _fpBusy || !started) return;
+      _fpBusy = true;
+      try {
+        final id = player.state.track.audio.id;
+        final line = await Aligner.known(AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id), at);
+        Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round()});
+        if (line.length >= 150 && party.active) {
+          party.send('fp', {'url': widget.media.url, 'ep': episode.id, 'prov': p['prov'], 'at': at, 'v': [for (final x in line) (x * 10).round()]});
+        }
+      } finally {
+        _fpBusy = false;
+      }
+    } else if (p['v'] is List) {
+      final w = _fpWait['${p['prov']}|${at.round()}'];
+      if (w != null && !w.isCompleted) w.complete([for (final x in p['v'] as List) (x as num) / 10]);
+    }
+  }
+
+  /// The loudness line of player [from] around [at], from a friend in the room who plays it.
+  Future<List<double>?> _askFriend(Provider from, double at) async {
+    if (!party.active) return null;
+    final key = '${from.name}|${at.round()}';
+    final c = _fpWait[key] = Completer<List<double>>();
+    party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at});
+    try {
+      return await c.future.timeout(const Duration(seconds: 75));
+    } on TimeoutException {
+      Diag.log('align', 'fp-timeout', {'prov': from.name});
+      return null;
+    } finally {
+      _fpWait.remove(key);
+    }
   }
 
   /// Opened link and headers of the playing option, for comparing.
@@ -235,11 +281,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final ep = episode.id;
     double? off;
     try {
-      final a = await _sourceOf(from), b = await _sourceOf(to);
-      if (a == null || b == null) {
-        Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
-      } else {
+      final b = await _sourceOf(to);
+      AlignSource? a;
+      try {
+        a = await _sourceOf(from);
+      } catch (_) {}
+      if (b == null) {
+        Diag.log('align', 'no-source', {'to': to.name});
+      } else if (a != null) {
         off = await Aligner.offset(a, b, at);
+      } else {
+        // The other player doesn't open here: its line comes from a friend who plays it.
+        final res = await Future.wait([_askFriend(from, at), Aligner.search(b, at)]);
+        final la = res[0];
+        if (la == null) {
+          Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+        } else {
+          off = Aligner.match(la, res[1]!, at);
+        }
       }
     } catch (e) {
       Diag.log('align', 'failed', {'error': '$e'});
@@ -375,7 +434,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// a few hundredths of a second.
   void _applyRemote(PartyState s, {required bool explicit}) {
     final here = player.state.position.inMilliseconds / 1000;
-    final target = s.pos + (s.playing ? party.ageOf(s) : 0) + _shiftFrom(s.prov);
+    final roomAt = s.pos + (s.playing ? party.ageOf(s) : 0);
+    final target = roomAt + _shiftFrom(s.prov, roomAt);
     final diff = target - here;
     final hold = s.playing && party.waitingFor.isNotEmpty;
     if (hold) _held = true;
@@ -485,6 +545,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _talkTimer = Timer.periodic(const Duration(milliseconds: 250), (_) => _talkCheck());
     party.onRemote = _remote;
     party.onNotice = _notice;
+    party.onAlign = _onAlign;
     party.addListener(_onParty);
     subs.add(player.stream.buffering.listen((_) => _reportLoading()));
     _reportLoading();
@@ -613,6 +674,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     party.setLoading(false);
     if (party.active && !_switching) party.send('closed', {});
     if (party.onNotice == _notice) party.onNotice = null;
+    if (party.onAlign == _onAlign) party.onAlign = null;
     for (final s in subs) {
       s.cancel();
     }

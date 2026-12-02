@@ -71,7 +71,7 @@ class AllohaClient {
   static final _cache = <String, (DateTime, Map<int, List<String>>)>{};
 
   /// Stream links (height → master playlist mirrors) for one episode and dub, from the player itself.
-  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub) async {
+  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub, {bool fresh = false}) async {
     final url = Uri.parse(embed).replace(queryParameters: {
       ...Uri.parse(embed).queryParameters,
       if (dub.key != null && dub.key!.isNotEmpty) 'translation': dub.key!,
@@ -79,7 +79,7 @@ class AllohaClient {
       if (!ep.isMovie) 'episode': ep.number,
     }).toString();
     final hit = _cache[url];
-    if (hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) return hit.$2;
+    if (!fresh && hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) return hit.$2;
     final started = DateTime.now();
     final json = await _fromPlayer(url);
     final data = jsonDecode(json) as Map;
@@ -119,7 +119,8 @@ class AllohaClient {
     return out;
   }
 
-  /// Inserted pieces to skip in the last resolved video, in seconds ("0-40,274-305").
+  /// The "skip intro" marks of the last resolved video, in seconds ("0-40,274-305"): opening titles,
+  /// recaps, end credits. Not ads: those it only flags (hasEmbeddedAds).
   static List<(int, int)> skipRanges = const [];
 
   static List<(int, int)> _ranges(String s) => [
@@ -127,35 +128,42 @@ class AllohaClient {
           if (int.parse(m.group(2)!) > int.parse(m.group(1)!)) (int.parse(m.group(1)!), int.parse(m.group(2)!))
       ];
 
-  /// The first mirror whose playlist opens with [embed]'s headers (logs what each answered).
-  static Future<String> working(List<String> mirrors, String embed) async {
-    final codes = <int>[];
-    for (final m in mirrors) {
-      try {
-        final r = await Net.get(m, headers: headers(embed), timeout: const Duration(seconds: 8));
-        codes.add(r.status);
-        if (r.status == 200 && r.body.contains('#EXTM3U')) {
-          Diag.log('alloha', 'mirror', {'codes': codes, 'host': Uri.parse(m).host});
-          return m;
+  /// The first mirror and browser name the stream server lets in (it answers 403 to some names
+  /// from an address at times, so several are tried), with the headers to play it with.
+  static Future<(String, Map<String, String>)> working(List<String> mirrors, String embed) async {
+    final tried = <String>[];
+    for (final ua in _uas) {
+      for (final m in mirrors) {
+        final h = headers(embed, ua: ua);
+        try {
+          final r = await Net.get(m, headers: h, timeout: const Duration(seconds: 8));
+          tried.add('${r.status}');
+          if (r.status == 200 && r.body.contains('#EXTM3U')) {
+            Diag.log('alloha', 'mirror', {'tried': tried, 'host': Uri.parse(m).host, 'ua': ua.substring(0, 30)});
+            return (m, h);
+          }
+        } catch (e) {
+          tried.add('x');
         }
-      } catch (e) {
-        codes.add(-1);
       }
     }
-    Diag.log('alloha', 'mirror-failed', {'codes': codes, 'hosts': [for (final m in mirrors) Uri.parse(m).host]});
+    Diag.log('alloha', 'mirror-failed', {'tried': tried, 'hosts': [for (final m in mirrors) Uri.parse(m).host]});
     throw SiteError.noStream;
   }
 
+  static const _uas = [
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  ];
+
   /// A whole browser name: the stream servers answer 403 to the bare one macOS web views send
   /// ("…AppleWebKit/605.1.15 (KHTML, like Gecko)" with no "Safari" at the end).
-  static const _ua =
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
-
   /// Headers the stream servers want: the player's origin (403 without it), as its own requests carry.
-  static Map<String, String> headers(String embed) {
+  static Map<String, String> headers(String embed, {String? ua}) {
     final u = Uri.parse(embed);
     final origin = '${u.scheme}://${u.host}';
-    return {'User-Agent': _ua, 'Origin': origin, 'Referer': '$origin/'};
+    return {'User-Agent': ua ?? _uas.first, 'Origin': origin, 'Referer': '$origin/'};
   }
 
   static Future<void>? _busy;

@@ -1,0 +1,88 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../core/diag.dart';
+
+/// Computers: the whole Vzor window becomes a small video in the corner of the screen, above every
+/// other window ("picture in picture"); the same button brings it back as it was.
+class FloatWindow {
+  static bool get supported => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+
+  static final on = ValueNotifier<bool>(false);
+  static Rect? _bounds;
+  static bool _maximized = false;
+  static bool _busy = false;
+
+  static Future<void> init() async {
+    if (!supported) return;
+    try {
+      await windowManager.ensureInitialized();
+    } catch (e) {
+      Diag.log('window', 'init-failed', {'error': '$e'});
+    }
+  }
+
+  static Future<void> toggle() async {
+    if (!supported || _busy) return;
+    _busy = true;
+    try {
+      if (!on.value) {
+        _bounds = await windowManager.getBounds();
+        _maximized = await windowManager.isMaximized();
+        if (await windowManager.isFullScreen()) {
+          await windowManager.setFullScreen(false);
+          // macOS animates out of full screen; resizing during it is ignored.
+          await Future.delayed(const Duration(milliseconds: 700));
+        }
+        if (_maximized) await windowManager.unmaximize();
+        await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
+        await windowManager.setMinimumSize(const Size(240, 135));
+        await windowManager.setSize(const Size(480, 270));
+        await windowManager.setAspectRatio(16 / 9);
+        await windowManager.setAlignment(Alignment.bottomRight);
+        await windowManager.setAlwaysOnTop(true);
+        if (Platform.isMacOS) await windowManager.setVisibleOnAllWorkspaces(true, visibleOnFullScreen: true);
+        on.value = true;
+      } else {
+        await windowManager.setAlwaysOnTop(false);
+        if (Platform.isMacOS) await windowManager.setVisibleOnAllWorkspaces(false);
+        await windowManager.setAspectRatio(0);
+        await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+        await windowManager.setMinimumSize(const Size(400, 300));
+        final b = _bounds;
+        if (b != null) await windowManager.setBounds(b);
+        if (_maximized) await windowManager.maximize();
+        on.value = false;
+      }
+      Diag.log('window', 'float', {'on': on.value});
+    } catch (e) {
+      Diag.log('window', 'float-failed', {'error': '$e'});
+    } finally {
+      _busy = false;
+    }
+  }
+}
+
+/// While the window floats it has no title bar: dragging the video moves the window.
+class FloatDrag extends StatelessWidget {
+  const FloatDrag({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: FloatWindow.on,
+      builder: (_, floating, c) => floating
+          ? GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: (_) => windowManager.startDragging(),
+              child: c,
+            )
+          : c!,
+      child: child,
+    );
+  }
+}

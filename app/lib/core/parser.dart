@@ -116,10 +116,14 @@ class SiteParser {
           url: abs(li.attributes['data-src']),
         ));
       }
+      final thumb = big(src(doc.querySelector('.zhzh1 img') ?? doc.querySelector('.f-cols img')));
+      final og = doc.querySelector('meta[property="og:image"]')?.attributes['content']?.trim() ?? '';
       detail = MediaDetail(
         title: s2.$1,
         year: s2.$2,
-        poster: big(src(doc.querySelector('.zhzh1 img') ?? doc.querySelector('.f-cols img'))),
+        // The original from the page's preview tag (420×630); the 220×330 thumbnail when missing.
+        poster: og.isNotEmpty ? abs(og) : thumb,
+        thumbPoster: thumb,
         country: field(root, 'Страна'),
         genre: field(root, 'Жанр'),
         director: field(root, 'Режиссер'),

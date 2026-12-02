@@ -17,6 +17,7 @@ import '../core/settings.dart';
 import '../core/streams.dart';
 import 'feedback_screen.dart';
 import 'party_ui.dart';
+import 'float_window.dart';
 import 'player_host.dart';
 import '../core/alloha.dart';
 import '../core/feedback.dart';
@@ -84,6 +85,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// ACDN: the qualities its link for the playing episode and dub came in, highest first.
   List<int> _acdnHeights = const [];
   int? _acdnHeight;
+
+  /// Opening titles the playing stream marks (seconds, ACDN's skip marks), and the ones jumped over.
+  List<(int, int)> _skips = const [];
+  final _skipped = <int>{};
 
   Episode get episode => widget.episodes[index];
 
@@ -422,6 +427,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     subs.add(player.stream.position.listen((p) {
       _watchSeek(p);
+      _skipInsert(p);
       if (!started && p > Duration.zero) {
         started = true;
         _hush(2000);
@@ -494,6 +500,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (e) {
       Diag.log('player', 'mpv-options-failed', {'error': '$e'});
     }
+  }
+
+  /// The marked piece (opening titles, recap) playing now, for the "skip" button; null when none.
+  (int, int)? _intro;
+
+  /// Opening titles the stream marks: a "Пропустить заставку" button while they play, or a jump
+  /// over them when the setting asks for it (not in a room: friends on other players would drift).
+  void _skipInsert(Duration p) {
+    (int, int)? now;
+    if (_skips.isNotEmpty && started && current?.provider == Provider.alloha) {
+      final s = p.inSeconds, dur = player.state.duration.inSeconds;
+      for (final (a, b) in _skips) {
+        // A mark running to the very end is the end credits: "next episode" covers those.
+        if (dur > 0 && b >= dur - 2) continue;
+        if (s >= a && s < b - 1) now = (a, b);
+      }
+    }
+    if (now != _intro) setState(() => _intro = now);
+    final n = now;
+    if (n == null || party.active || !Settings.shared.skipInserts || _skipped.contains(n.$1)) return;
+    _skipped.add(n.$1);
+    _skipIntro(n, auto: true);
+  }
+
+  void _skipIntro((int, int) r, {bool auto = false}) {
+    Diag.log('player', 'skip-intro', {'from': r.$1, 'to': r.$2, 'auto': auto});
+    _skipped.add(r.$1);
+    player.seek(Duration(seconds: r.$2));
+    setState(() => _intro = null);
+    if (auto) _notice('Пропускаю заставку (${r.$2 - r.$1} с)');
   }
 
   /// A read error mid-film: reopen the same stream where it stopped, a few times, quietly.
@@ -605,6 +641,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label});
     var url = o.url;
+    Map<String, String>? acdnHeaders;
     if (o.lazy) {
       final ep = episode;
       try {
@@ -619,24 +656,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
           return await _openOption(at: at, quiet: quiet);
         }
         // ACDN: the link for this dub and quality, from its player.
-        final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub]);
+        final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: !quiet);
         if (!mounted || ep != episode || current != o) return;
         final cap = preferredHeight ?? 1080;
         final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
         final h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
-        url = await AllohaClient.working(links[h]!, o.source.embed);
+        (url, acdnHeaders) = await AllohaClient.working(links[h]!, o.source.embed);
         if (!mounted || ep != episode || current != o) return;
         _acdnHeights = hs;
         _acdnHeight = h;
+        _skips = AllohaClient.skipRanges;
+        _skipped.clear();
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
-        if (mounted && current == o) _fallback('${o.provider.title} не отдаёт ссылку на видео');
+        if (mounted && current == o) {
+          _notice('${o.provider.title} сейчас не отдаёт видео, включаю другой плеер');
+          _fallback('${o.provider.title} не отдаёт ссылку на видео');
+        }
         return;
       }
     }
     _mpvLogLeft = 25;
+    if (o.provider != Provider.alloha) _skips = const [];
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
-    final headers = o.provider == Provider.alloha ? AllohaClient.headers(o.source.embed) : Net.headers(o.provider);
+    final headers = acdnHeaders ?? Net.headers(o.provider);
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
   }
 
@@ -1073,6 +1116,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     final desktop = MaterialDesktopVideoControlsThemeData(
       topButtonBar: top,
+      // The usual bar with picture in picture next to full screen.
+      bottomButtonBar: [
+        const MaterialDesktopSkipPreviousButton(),
+        const MaterialDesktopPlayOrPauseButton(),
+        const MaterialDesktopSkipNextButton(),
+        const MaterialDesktopVolumeButton(),
+        const MaterialDesktopPositionIndicator(),
+        const Spacer(),
+        if (FloatWindow.supported)
+          ValueListenableBuilder<bool>(
+            valueListenable: FloatWindow.on,
+            builder: (_, floating, _) => MaterialDesktopCustomButton(
+              icon: Icon(floating ? CupertinoIcons.arrow_up_left_square : CupertinoIcons.rectangle_on_rectangle),
+              onPressed: FloatWindow.toggle,
+            ),
+          ),
+        const MaterialDesktopFullscreenButton(),
+      ],
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
       bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
@@ -1086,7 +1147,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           normal: desktop,
           fullscreen: desktop,
           child: Stack(children: [
-            Positioned.fill(child: Video(controller: controller, controls: AdaptiveVideoControls)),
+            Positioned.fill(child: FloatDrag(child: Video(controller: controller, controls: AdaptiveVideoControls))),
             if ((status != null || buffering) && error == null)
               IgnorePointer(
                 child: Center(
@@ -1115,6 +1176,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ]),
               ),
             ),
+            if (_intro != null)
+              Positioned(
+                right: 24,
+                bottom: 96,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.92), foregroundColor: Colors.black),
+                  onPressed: () => _skipIntro(_intro!),
+                  icon: const Icon(CupertinoIcons.forward_fill, size: 18),
+                  label: const Text('Пропустить заставку'),
+                ),
+              ),
             if (party.active && party.waitingFor.isNotEmpty && started)
               Positioned(
                 top: 70,

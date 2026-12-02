@@ -178,6 +178,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: st.autoNext,
                 onChanged: st.setAutoNext,
               ),
+              SwitchListTile(
+                secondary: _icon(CupertinoIcons.scissors, Colors.orange),
+                title: const Text('Пропускать заставку сама'),
+                subtitle: const Text('Без нажатия на «Пропустить заставку» (где плеер её отмечает, сейчас ACDN)',
+                    style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                value: st.skipInserts,
+                onChanged: st.setSkipInserts,
+              ),
             ]),
             _section('Вместе', [
               ListTile(

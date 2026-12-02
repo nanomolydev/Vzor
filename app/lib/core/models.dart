@@ -76,7 +76,11 @@ class MediaDetail {
     required this.summary,
     required this.players,
     required this.related,
+    this.thumbPoster = '',
   });
+
+  /// The list thumbnail of this title, which [poster] (the original) replaces (see Posters).
+  final String thumbPoster;
 
   final String title, year, poster, country, genre, director, actors, quality, imdb, kp, summary;
   final List<PlayerTab> players;

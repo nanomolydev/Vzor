@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/search.dart';
 import '../core/site.dart';
 import 'widgets.dart';
 
@@ -93,7 +94,38 @@ class _SearchScreenState extends State<SearchScreen> {
       ),
       body: query.isEmpty
           ? const CatalogList()
-          : PagedGrid(key: ValueKey(query), load: (n) => SiteClient.shared.search(query, n)),
+          : _SmartResults(key: ValueKey(query), query: query),
+    );
+  }
+}
+
+
+/// Search results; when the typed query found nothing and a fixed one did, says what was searched.
+class _SmartResults extends StatefulWidget {
+  const _SmartResults({super.key, required this.query});
+  final String query;
+
+  @override
+  State<_SmartResults> createState() => _SmartResultsState();
+}
+
+class _SmartResultsState extends State<_SmartResults> {
+  late final search = SmartSearch(widget.query);
+
+  @override
+  Widget build(BuildContext context) {
+    return PagedGrid(
+      load: search.load,
+      header: ValueListenableBuilder<String?>(
+        valueListenable: search.corrected,
+        builder: (_, fixed, _) => fixed == null
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text('Ничего не нашлось по «${widget.query}», показываю «$fixed»',
+                    style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+              ),
+      ),
     );
   }
 }

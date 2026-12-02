@@ -26,6 +26,9 @@ class Settings extends ChangeNotifier {
   CollapsMode collaps = CollapsMode.auto;
   bool autoNext = true;
 
+  /// Jump over the opening titles a player marks (ACDN's "skip intro" marks).
+  bool skipInserts = false;
+
   /// Name shown to friends in a watch-together room. Empty = taken from the account email.
   String nick = '';
 
@@ -50,6 +53,7 @@ class Settings extends ChangeNotifier {
     provider = Provider.values.where((v) => v.name == _p!.getString('settings.provider')).firstOrNull;
     collaps = CollapsMode.values.where((v) => v.name == _p!.getString('settings.collaps')).firstOrNull ?? CollapsMode.auto;
     autoNext = _p!.getBool('settings.autoNext') ?? true;
+    skipInserts = _p!.getBool('settings.skipInserts') ?? false;
     nick = _p!.getString('settings.nick') ?? '';
     mic = _p!.getString('settings.mic') ?? '';
     noise = NoiseMode.values.where((v) => v.name == _p!.getString('settings.noise')).firstOrNull ?? NoiseMode.strong;
@@ -121,6 +125,12 @@ class Settings extends ChangeNotifier {
   void setCollaps(CollapsMode v) {
     collaps = v;
     _p?.setString('settings.collaps', v.name);
+    notifyListeners();
+  }
+
+  void setSkipInserts(bool v) {
+    skipInserts = v;
+    _p?.setBool('settings.skipInserts', v);
     notifyListeners();
   }
 

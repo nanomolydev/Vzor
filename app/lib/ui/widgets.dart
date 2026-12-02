@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models.dart';
+import '../core/posters.dart';
 import '../core/site.dart';
 import 'detail.dart';
 
@@ -23,7 +24,7 @@ class NetImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final u = url.isNotEmpty ? url : fallback;
+    final u = Posters.best(url.isNotEmpty ? url : fallback);
     if (u.isEmpty) return const ColoredBox(color: AppColors.card);
     Widget placeholder() => const ColoredBox(color: AppColors.card);
     return Image.network(

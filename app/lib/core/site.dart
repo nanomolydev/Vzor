@@ -9,6 +9,7 @@ import 'diag.dart';
 import 'models.dart';
 import 'net.dart';
 import 'parser.dart';
+import 'posters.dart';
 
 /// A Cloudflare check the user has to pass in a visible browser.
 class Verification {
@@ -159,6 +160,7 @@ class SiteClient {
   Future<MediaDetail> detail(String url) async {
     final d = (await page(url)).detail;
     if (d == null) throw SiteError.blocked;
+    Posters.remember(d.thumbPoster, d.poster);
     return d;
   }
 }

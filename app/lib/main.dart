@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'core/voice.dart';
 import 'core/links.dart';
+import 'ui/float_window.dart';
 import 'ui/player_host.dart';
 import 'ui/party_ui.dart' show PartyLoader;
 import 'core/account.dart';
@@ -13,6 +14,7 @@ import 'core/downloads.dart';
 import 'core/library.dart';
 import 'core/site.dart';
 import 'core/transfer.dart';
+import 'core/posters.dart';
 import 'core/settings.dart';
 import 'core/updater.dart';
 import 'ui/catalog.dart';
@@ -26,6 +28,7 @@ import 'ui/widgets.dart';
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  await FloatWindow.init();
   await Diag.start();
   await DiskStore.init();
   Tombstones.load();
@@ -36,6 +39,7 @@ Future<void> main(List<String> args) async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
+  await Posters.load();
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Links.init(args); // invite links: vzor://join/CODE and the join page
   Diag.log('app', 'launch', {'version': '2.5.1'});

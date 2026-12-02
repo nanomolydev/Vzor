@@ -1,0 +1,237 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+import 'diag.dart';
+import 'models.dart';
+import 'net.dart';
+import 'site.dart';
+
+/// ACDN (the site's "aloha" tab, an Alloha player). Its page lists every season, episode and
+/// dub; the stream links come only from the player's own request, signed by its obfuscated script,
+/// so they are taken from the player running in a hidden web view, the way the site embeds it.
+class AllohaClient {
+  /// Episodes and dubs from the player page: one plain request, no web view.
+  static Future<List<Episode>> load(String embed) async {
+    final page = await Net.html(embed);
+    final m = RegExp(r"const fileList = JSON\.parse\('(.*?)'\);", dotAll: true).firstMatch(page);
+    if (m == null) throw SiteError.noStream;
+    final list = jsonDecode(m.group(1)!.replaceAll(r"\'", "'")) as Map;
+    final all = list['all'];
+    final eps = <Episode>[];
+    if (list['type'] == 'movie' || list['type'] == 'anime') {
+      // {"theatrical": {"t337": {"TS": {...}}}, "directors": {...}}
+      final dubs = <Dub>[];
+      if (all is Map) {
+        for (final kind in ['theatrical', 'directors']) {
+          final group = all[kind];
+          if (group is! Map) continue;
+          for (final byQuality in group.values.whereType<Map>()) {
+            final e = byQuality.values.whereType<Map>().firstOrNull;
+            if (e == null) continue;
+            dubs.add(_dub(e, cut: kind == 'directors'));
+          }
+        }
+      }
+      if (dubs.isEmpty) throw SiteError.noStream;
+      eps.add(Episode(season: 0, number: '1', title: '', sources: [
+        EpisodeSource(provider: Provider.alloha, embed: embed, dubs: dubs),
+      ]));
+    } else if (all is Map) {
+      // {"1": {"1": {"t34": {...}, "t85": {...}}}}
+      for (final s in all.entries) {
+        final season = int.tryParse('${s.key}');
+        if (season == null || s.value is! Map) continue;
+        for (final e in (s.value as Map).entries) {
+          if (e.value is! Map) continue;
+          final dubs = [for (final d in (e.value as Map).values.whereType<Map>()) _dub(d)];
+          if (dubs.isEmpty) continue;
+          eps.add(Episode(season: season, number: '${e.key}', title: '', sources: [
+            EpisodeSource(provider: Provider.alloha, embed: embed, dubs: dubs),
+          ]));
+        }
+      }
+    }
+    Diag.log('alloha', 'parsed', {'episodes': eps.length, 'movie': eps.firstOrNull?.isMovie});
+    return eps;
+  }
+
+  static Dub _dub(Map e, {bool cut = false}) {
+    final name = '${e['translation'] ?? 'Озвучка'}';
+    final q = '${e['quality'] ?? ''}';
+    return Dub(
+      name: [name, if (q.isNotEmpty) q, if (cut) 'режиссёрская'].join(' · '),
+      variants: const [],
+      key: '${e['id_translation'] ?? ''}',
+    );
+  }
+
+  static final _cache = <String, (DateTime, Map<int, List<String>>)>{};
+
+  /// Stream links (height → master playlist mirrors) for one episode and dub, from the player itself.
+  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub) async {
+    final url = Uri.parse(embed).replace(queryParameters: {
+      ...Uri.parse(embed).queryParameters,
+      if (dub.key != null && dub.key!.isNotEmpty) 'translation': dub.key!,
+      if (!ep.isMovie) 'season': '${ep.season}',
+      if (!ep.isMovie) 'episode': ep.number,
+    }).toString();
+    final hit = _cache[url];
+    if (hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) return hit.$2;
+    final started = DateTime.now();
+    final json = await _fromPlayer(url);
+    final data = jsonDecode(json) as Map;
+    final sources = (data['hlsSource'] as List? ?? const []).whereType<Map>().toList();
+    if (sources.isEmpty) throw SiteError.noStream;
+    // Series list every dub of the episode ("(Russian) LostFilm"); a film lists its audio versions.
+    // The picked dub by name, else Russian, else the first.
+    final dubName = dub.name.split(' · ').first.toLowerCase();
+    final pick = sources.where((s) => '${s['label']}'.toLowerCase().contains(dubName)).firstOrNull ??
+        sources.firstWhere((s) => RegExp('russian|рус', caseSensitive: false).hasMatch('${s['label']}'),
+            orElse: () => sources.first);
+    final out = <int, List<String>>{};
+    final q = pick['quality'];
+    if (q is Map) {
+      for (final e in q.entries) {
+        final h = int.tryParse('${e.key}');
+        // "first or second": two mirrors of the same stream.
+        final links = '${e.value}'.split(' or ').map((x) => x.trim()).where((x) => x.startsWith('http')).toList();
+        if (h != null && links.isNotEmpty) out[h] = links;
+      }
+    }
+    skipRanges = _ranges('${data['skipTime'] ?? ''}');
+    if (out.isEmpty) throw SiteError.noStream;
+    final asked = Uri.parse(url).queryParameters;
+    Diag.log('alloha', 'resolved', {
+      'heights': out.keys.toList(),
+      'ms': Diag.ms(started),
+      'ads': data['hasEmbeddedAds'],
+      'asked': {for (final k in ['season', 'episode', 'translation']) k: asked[k]},
+      'labels': [for (final s in sources) '${s['label']}'],
+      'picked': '${pick['label']}',
+      'skip': '${data['skipTime']}',
+      'path': Uri.parse(out.values.first.first).pathSegments.firstOrNull,
+      'url': url,
+    });
+    _cache[url] = (DateTime.now(), out);
+    return out;
+  }
+
+  /// Inserted pieces to skip in the last resolved video, in seconds ("0-40,274-305").
+  static List<(int, int)> skipRanges = const [];
+
+  static List<(int, int)> _ranges(String s) => [
+        for (final m in RegExp(r'(\d+)-(\d+)').allMatches(s))
+          if (int.parse(m.group(2)!) > int.parse(m.group(1)!)) (int.parse(m.group(1)!), int.parse(m.group(2)!))
+      ];
+
+  /// The first mirror whose playlist opens with [embed]'s headers (logs what each answered).
+  static Future<String> working(List<String> mirrors, String embed) async {
+    final codes = <int>[];
+    for (final m in mirrors) {
+      try {
+        final r = await Net.get(m, headers: headers(embed), timeout: const Duration(seconds: 8));
+        codes.add(r.status);
+        if (r.status == 200 && r.body.contains('#EXTM3U')) {
+          Diag.log('alloha', 'mirror', {'codes': codes, 'host': Uri.parse(m).host});
+          return m;
+        }
+      } catch (e) {
+        codes.add(-1);
+      }
+    }
+    Diag.log('alloha', 'mirror-failed', {'codes': codes, 'hosts': [for (final m in mirrors) Uri.parse(m).host]});
+    throw SiteError.noStream;
+  }
+
+  /// A whole browser name: the stream servers answer 403 to the bare one macOS web views send
+  /// ("…AppleWebKit/605.1.15 (KHTML, like Gecko)" with no "Safari" at the end).
+  static const _ua =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+
+  /// Headers the stream servers want: the player's origin (403 without it), as its own requests carry.
+  static Map<String, String> headers(String embed) {
+    final u = Uri.parse(embed);
+    final origin = '${u.scheme}://${u.host}';
+    return {'User-Agent': _ua, 'Origin': origin, 'Referer': '$origin/'};
+  }
+
+  static Future<void>? _busy;
+
+  /// Opens the player in an iframe of a page on the site's address (it plays only framed there)
+  /// and returns the body of its links request.
+  static Future<String> _fromPlayer(String url) async {
+    if (!SiteClient.hasWebView) throw SiteError.noStream;
+    while (_busy != null) {
+      await _busy;
+    }
+    final done = Completer<void>();
+    _busy = done.future;
+    final got = Completer<String>();
+    HeadlessInAppWebView? view;
+    try {
+      const hook = r'''
+(function () {
+  if (window.__vzorHook) return;
+  window.__vzorHook = 1;
+  function send(t) { try { window.flutter_inappwebview.callHandler('vzorAcdn', t); } catch (e) {} }
+  var open = XMLHttpRequest.prototype.open, sendX = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (m, u) { this.__vzorUrl = String(u); return open.apply(this, arguments); };
+  XMLHttpRequest.prototype.send = function () {
+    var x = this;
+    if (x.__vzorUrl && x.__vzorUrl.indexOf('/bnsi/') >= 0) {
+      x.addEventListener('load', function () { if (x.status === 200) send(x.responseText); });
+    }
+    return sendX.apply(this, arguments);
+  };
+  if (window.fetch) {
+    var f = window.fetch;
+    window.fetch = function (i) {
+      var u = String((i && i.url) || i), p = f.apply(this, arguments);
+      if (u.indexOf('/bnsi/') >= 0) p.then(function (r) { if (r.ok) r.clone().text().then(send); });
+      return p;
+    };
+  }
+})();
+''';
+      view = HeadlessInAppWebView(
+        initialData: InAppWebViewInitialData(
+          data: '<!doctype html><html><body style="margin:0;background:#000">'
+              '<iframe src="${const HtmlEscape().convert(url)}" style="border:0;width:960px;height:540px" '
+              'allow="autoplay; fullscreen"></iframe></body></html>',
+          baseUrl: WebUri('${SiteClient.base}/'),
+          mimeType: 'text/html',
+          encoding: 'utf-8',
+        ),
+        initialUserScripts: UnmodifiableListView([
+          UserScript(source: hook, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, forMainFrameOnly: false),
+        ]),
+        initialSettings: InAppWebViewSettings(
+          mediaPlaybackRequiresUserGesture: true,
+          // Nothing blocked: the player's own loads seem to be what makes its links valid.
+          userAgent: SiteClient.shared.userAgent,
+        ),
+        onWebViewCreated: (c) {
+          c.addJavaScriptHandler(
+            handlerName: 'vzorAcdn',
+            callback: (args) {
+              final t = args.isEmpty ? null : args.first;
+              if (t is String && t.contains('hlsSource') && !got.isCompleted) got.complete(t);
+              return null;
+            },
+          );
+        },
+      );
+      await view.run();
+      return await got.future.timeout(const Duration(seconds: 25), onTimeout: () => throw SiteError.timeout);
+    } finally {
+      try {
+        await view?.dispose();
+      } catch (_) {}
+      _busy = null;
+      done.complete();
+    }
+  }
+}

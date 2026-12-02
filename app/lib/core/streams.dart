@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'alloha.dart';
 import 'diag.dart';
 import 'models.dart';
 import 'net.dart';
@@ -292,6 +293,32 @@ class StreamResolver {
   /// Bumped when a source that failed at first arrived later and was added to the episodes.
   static final late = ValueNotifier<int>(0);
 
+  static Future<List<Episode>> Function() loader(Provider p, String embed) => switch (p) {
+        Provider.collaps => () => CollapsClient.load(embed),
+        Provider.kinoton => () => KinotonClient.load(embed),
+        Provider.alloha => () => AllohaClient.load(embed),
+      };
+
+  /// One player's episodes again (it failed before), with its links merged into [episodes].
+  /// Returns how many episodes got its links.
+  static Future<int> retry(Provider p, String embed, List<Episode> episodes) async {
+    final more = await loader(p, embed)();
+    return _join(p, more, {for (final e in episodes) e.id: e});
+  }
+
+  static int _join(Provider p, List<Episode> more, Map<String, Episode> into) {
+    var added = 0;
+    for (final ep in more) {
+      final ex = into[ep.id];
+      if (ex == null) continue;
+      if (ex.sources.any((x) => x.provider == p && !x.failed)) continue;
+      ex.sources.removeWhere((x) => x.provider == p && x.failed);
+      ex.sources.addAll(ep.sources.where((x) => x.provider == p));
+      added++;
+    }
+    return added;
+  }
+
   static Future<StreamContent> load(MediaDetail d) async {
     Future<List<Episode>?> safe(Future<List<Episode>> Function() f) async {
       try {
@@ -302,16 +329,18 @@ class StreamResolver {
       }
     }
 
-    final loaders = <Future<List<Episode>> Function()>[
-      if (d.collapsURL != null) () => CollapsClient.load(d.collapsURL!),
-      if (d.kinotonURL != null) () => KinotonClient.load(d.kinotonURL!),
+    // Every player the site has for this title, in the order the menu shows them.
+    final players = <(Provider, String)>[
+      if (d.collapsURL != null) (Provider.collaps, d.collapsURL!),
+      if (d.allohaURL != null) (Provider.alloha, d.allohaURL!),
+      if (d.kinotonURL != null) (Provider.kinoton, d.kinotonURL!),
     ];
-    final results = await Future.wait([for (final f in loaders) safe(f)]);
+    final results = await Future.wait([for (final p in players) safe(loader(p.$1, p.$2))]);
     final lists = results.whereType<List<Episode>>().where((l) => l.isNotEmpty).toList();
     if (lists.isEmpty) throw SiteError.noStream;
     final failed = [
-      for (var i = 0; i < loaders.length; i++)
-        if (results[i] == null || results[i]!.isEmpty) loaders[i]
+      for (var i = 0; i < players.length; i++)
+        if (results[i] == null || results[i]!.isEmpty) players[i]
     ];
 
     final merged = <String, Episode>{};
@@ -329,25 +358,23 @@ class StreamResolver {
       }
     }
     final all = merged.values.toList()..sort((a, b) => a.sortKey.compareTo(b.sortKey));
-    // A source that failed (bad moment, slow network) gets a few more tries in the background; when
-    // it comes, its links join the episodes already on screen and the player menu shows them.
+    // A player that didn't load stays in the menu (picking it loads it again), and gets a few more
+    // tries in the background; when it comes, its links replace the placeholder.
+    for (final (p, embed) in failed) {
+      for (final ep in all) {
+        ep.sources.add(EpisodeSource(provider: p, embed: embed, failed: true));
+      }
+    }
     if (failed.isNotEmpty) {
       () async {
-        for (final f in failed) {
-          for (final wait in const [3, 10, 30]) {
+        for (final (p, embed) in failed) {
+          for (final wait in const [3, 10, 30, 90]) {
             await Future.delayed(Duration(seconds: wait));
-            final more = await safe(f);
+            if (!all.any((e) => e.sources.any((x) => x.provider == p && x.failed))) break;
+            final more = await safe(loader(p, embed));
             if (more == null || more.isEmpty) continue;
-            var added = 0;
-            for (final ep in more) {
-              final ex = merged[ep.id];
-              if (ex == null) continue;
-              final have = ex.sources.map((x) => x.provider).toSet();
-              final fresh = ep.sources.where((x) => !have.contains(x.provider));
-              ex.sources.addAll(fresh);
-              added += fresh.length;
-            }
-            Diag.log('source', 'late', {'added': added});
+            final added = _join(p, more, merged);
+            Diag.log('source', 'late', {'provider': p.name, 'added': added});
             if (added > 0) late.value++;
             break;
           }

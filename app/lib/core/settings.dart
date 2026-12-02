@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,6 +56,11 @@ class Settings extends ChangeNotifier {
     duck = _p!.getBool('settings.duck') ?? true;
     voiceOnJoin = _p!.getBool('settings.voiceOnJoin') ?? true;
     talkPause = _p!.getBool('settings.talkPause') ?? true;
+    try {
+      _choices = Map<String, Object?>.from(jsonDecode(_p!.getString('settings.choices') ?? '{}') as Map);
+    } catch (_) {
+      _choices = {};
+    }
   }
 
   void setMic(String v) {
@@ -84,6 +91,25 @@ class Settings extends ChangeNotifier {
     talkPause = v;
     _p?.setBool('settings.talkPause', v);
     notifyListeners();
+  }
+
+  /// The player and dub last picked for each title (by its page address): opening it again, or the
+  /// next episode, plays the same voice. Newest last; the oldest go beyond 300 titles.
+  Map<String, Object?> _choices = {};
+
+  ({Provider? provider, String? dub})? choiceFor(String media) {
+    final c = _choices[media];
+    if (c is! Map) return null;
+    return (provider: Provider.values.where((v) => v.name == c['p']).firstOrNull, dub: c['d'] as String?);
+  }
+
+  void setChoice(String media, Provider provider, String? dub) {
+    _choices.remove(media);
+    _choices[media] = {'p': provider.name, if (dub != null) 'd': dub};
+    while (_choices.length > 300) {
+      _choices.remove(_choices.keys.first);
+    }
+    _p?.setString('settings.choices', jsonEncode(_choices));
   }
 
   void setProvider(Provider? v) {

@@ -155,6 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   items: const [
                     DropdownMenuItem(value: null, child: Text('Авто')),
                     DropdownMenuItem(value: Provider.collaps, child: Text('CCDN')),
+                    DropdownMenuItem(value: Provider.alloha, child: Text('ACDN')),
                     DropdownMenuItem(value: Provider.kinoton, child: Text('KINOGO')),
                   ],
                   onChanged: st.setProvider,

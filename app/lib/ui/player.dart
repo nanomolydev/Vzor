@@ -18,6 +18,7 @@ import '../core/streams.dart';
 import 'feedback_screen.dart';
 import 'party_ui.dart';
 import 'player_host.dart';
+import '../core/alloha.dart';
 import '../core/feedback.dart';
 import 'widgets.dart';
 
@@ -32,6 +33,9 @@ class _Option {
     this.offline = false,
   });
   final bool offline;
+
+  /// ACDN, or a player that didn't load: the link is found when this option is opened.
+  bool get lazy => url.isEmpty && !offline;
   final EpisodeSource source;
   final String label;
   final String url;
@@ -54,7 +58,10 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final player = Player(configuration: const PlayerConfiguration(title: 'Vzor', bufferSize: 64 << 20));
+  late final player = Player(configuration: const PlayerConfiguration(title: 'Vzor', bufferSize: 64 << 20, logLevel: MPVLogLevel.warn));
+
+  /// mpv's own warnings for the stream being opened (why a link didn't open), a few per open.
+  int _mpvLogLeft = 0;
   late final controller = VideoController(player);
   late int index = widget.start;
   List<_Option> options = [];
@@ -67,8 +74,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? saveTimer;
   final subs = <StreamSubscription>[];
   Provider? preferred = Settings.shared.provider;
+
+  /// The dub picked for this title last time (its name, per player), see Settings.choiceFor.
+  String? savedDub;
   int? preferredHeight;
   int preferredDub = 0;
+  int preferredAcdnDub = 0;
+
+  /// ACDN: the qualities its link for the playing episode and dub came in, highest first.
+  List<int> _acdnHeights = const [];
+  int? _acdnHeight;
 
   Episode get episode => widget.episodes[index];
 
@@ -372,8 +387,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    final saved = Settings.shared.choiceFor(widget.media.url);
+    if (saved != null) {
+      preferred = saved.provider ?? preferred;
+      savedDub = saved.dub;
+    }
+    // Streams with several voices in one file (CCDN): switch to the remembered one when it shows up.
+    subs.add(player.stream.tracks.listen((_) {
+      final want = savedDub;
+      if (want == null || current?.provider == Provider.kinoton || current?.provider == Provider.alloha) return;
+      final audio = _audioTracks;
+      final sel = player.state.track.audio;
+      for (var i = 0; i < audio.length; i++) {
+        if (_audioName(audio[i], i, audio) == want) {
+          if (audio[i].id != sel.id) player.setAudioTrack(audio[i]);
+          return;
+        }
+      }
+    }));
     // Rotation and the system bars are set by PlayerHost: full screen or the small window.
     _configureMpv();
+    subs.add(player.stream.log.listen((l) {
+      if (_mpvLogLeft <= 0) return;
+      _mpvLogLeft--;
+      Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
+    }));
     subs.add(player.stream.error.listen((e) {
       Diag.log('player', 'error', {'provider': current?.provider.name, 'error': e, 'started': started});
       if (!started) {
@@ -494,7 +532,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
           source: EpisodeSource(provider: Provider.collaps, embed: ''), label: 'Скачанное видео', url: local.path, offline: true));
     }
     for (final s in e.sources) {
+      if (s.failed) {
+        out.add(_Option(source: s, label: '${s.provider.title} (не загрузился, попробовать снова)', url: ''));
+        continue;
+      }
       switch (s.provider) {
+        case Provider.alloha:
+          if (s.dubs.isEmpty) continue;
+          final named = savedDub == null || preferred != Provider.alloha ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
+          final di = (named >= 0 ? named : preferredAcdnDub).clamp(0, s.dubs.length - 1);
+          out.add(_Option(source: s, label: 'ACDN', url: '', dub: di, height: preferredHeight));
         case Provider.collaps:
           // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
           final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!);
@@ -504,7 +551,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.kinoton:
           if (s.dubs.isEmpty) continue;
-          final di = preferredDub.clamp(0, s.dubs.length - 1);
+          final named = savedDub == null || preferred != Provider.kinoton ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
+          final di = (named >= 0 ? named : preferredDub).clamp(0, s.dubs.length - 1);
           final vs = s.dubs[di].variants;
           final cap = preferredHeight ?? 1080;
           // The chosen quality first, then lower ones as fallbacks. Each comes as a plain MP4 file
@@ -556,8 +604,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
       status = quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label});
+    var url = o.url;
+    if (o.lazy) {
+      final ep = episode;
+      try {
+        if (o.source.failed) {
+          // Load this player again; if it comes, open its first option in place of this one.
+          await StreamResolver.retry(o.provider, o.source.embed, widget.episodes);
+          if (!mounted || ep != episode || current != o) return;
+          options = _optionsFor(ep);
+          final i = options.indexWhere((x) => x.provider == o.provider && !x.source.failed);
+          if (i < 0) throw SiteError.noStream;
+          optionIndex = i;
+          return await _openOption(at: at, quiet: quiet);
+        }
+        // ACDN: the link for this dub and quality, from its player.
+        final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub]);
+        if (!mounted || ep != episode || current != o) return;
+        final cap = preferredHeight ?? 1080;
+        final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
+        final h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
+        url = await AllohaClient.working(links[h]!, o.source.embed);
+        if (!mounted || ep != episode || current != o) return;
+        _acdnHeights = hs;
+        _acdnHeight = h;
+      } catch (e) {
+        Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
+        if (mounted && current == o) _fallback('${o.provider.title} не отдаёт ссылку на видео');
+        return;
+      }
+    }
+    _mpvLogLeft = 25;
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
-    await player.open(o.offline ? Media(o.url, start: at) : Media(o.url, httpHeaders: Net.headers(o.provider), start: at));
+    final headers = o.provider == Provider.alloha ? AllohaClient.headers(o.source.embed) : Net.headers(o.provider);
+    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
   }
 
   void _fallback(String why) {
@@ -604,13 +684,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _choose(_Option o) {
     preferred = o.provider;
+    _remember(o.provider, null);
     final at = player.state.position;
     optionIndex = options.indexOf(o);
     _openOption(at: at > Duration.zero ? at : null);
   }
 
+  /// Remembers the player and dub for this title.
+  void _remember(Provider p, String? dub) {
+    savedDub = dub;
+    if (!widget.media.url.startsWith('file:')) Settings.shared.setChoice(widget.media.url, p, dub);
+  }
+
+  void _acdn(int dub) {
+    preferredAcdnDub = dub;
+    final ds = current?.source.dubs ?? const <Dub>[];
+    _remember(Provider.alloha, dub < ds.length ? ds[dub].name : null);
+    preferred = Provider.alloha;
+    final at = player.state.position;
+    options = _optionsFor(episode);
+    optionIndex = options.indexWhere((o) => o.provider == Provider.alloha && !o.source.failed).clamp(0, options.length - 1);
+    _openOption(at: at > Duration.zero ? at : null);
+  }
+
   void _kinoton({int? dub, int? height}) {
-    if (dub != null) preferredDub = dub;
+    if (dub != null) {
+      preferredDub = dub;
+      final ds = current?.provider == Provider.kinoton ? current!.source.dubs : const <Dub>[];
+      _remember(Provider.kinoton, dub < ds.length ? ds[dub].name : savedDub);
+    }
     if (height != null) preferredHeight = height;
     preferred = Provider.kinoton;
     final at = player.state.position;
@@ -720,6 +822,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
             children.add(item(x.label, x == o, () => _choose(x)));
           }
         }
+        if (o != null && o.provider == Provider.alloha && !o.offline && !o.source.failed) {
+          final dubs = o.source.dubs;
+          if (dubs.length > 1) {
+            children.add(title('ОЗВУЧКА'));
+            for (var i = 0; i < dubs.length; i++) {
+              children.add(item(dubs[i].name, i == o.dub, () => _acdn(i)));
+            }
+          }
+          if (_acdnHeights.length > 1) {
+            children.add(title('КАЧЕСТВО'));
+            for (final h in _acdnHeights) {
+              children.add(item('${h}p', h == _acdnHeight, () {
+                preferredHeight = h;
+                _acdn(o.dub);
+              }));
+            }
+          }
+        }
         if (o != null && o.provider == Provider.kinoton && !o.offline) {
           final dubs = o.source.dubs;
           if (dubs.length > 1) {
@@ -738,7 +858,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final sel = player.state.track.audio;
             children.add(title('ОЗВУЧКА'));
             for (var i = 0; i < audio.length; i++) {
-              children.add(item(_audioName(audio[i], i, audio), audio[i].id == sel.id, () => player.setAudioTrack(audio[i])));
+              children.add(item(_audioName(audio[i], i, audio), audio[i].id == sel.id, () {
+                player.setAudioTrack(audio[i]);
+                _remember(current?.provider ?? Provider.collaps, _audioName(audio[i], i, audio));
+              }));
             }
           }
           final video = _videoTracks;

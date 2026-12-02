@@ -104,7 +104,9 @@ class PageData {
 
 enum Provider {
   collaps('CCDN', 'https://api.datavex.ws/'),
-  kinoton('KINOGO', 'https://player.kinoton.cc/');
+  kinoton('KINOGO', 'https://player.kinoton.cc/'),
+  // Its host changes; requests take the origin from the embed link (AllohaClient.headers).
+  alloha('ACDN', '');
 
   const Provider(this.title, this.referer);
   final String title;
@@ -119,9 +121,12 @@ class StreamVariant {
 }
 
 class Dub {
-  Dub({required this.name, required this.variants});
+  Dub({required this.name, required this.variants, this.key});
   final String name;
   final List<StreamVariant> variants;
+
+  /// ACDN: the player's translation id, to ask for this dub's links when it plays.
+  final String? key;
 }
 
 class EpisodeSource {
@@ -133,8 +138,11 @@ class EpisodeSource {
     this.download,
     this.audioNames = const [],
     this.dubs = const [],
+    this.failed = false,
   });
 
+  /// The site has this player but it didn't load (yet): shown in the menu, loaded again when picked.
+  final bool failed;
   final Provider provider;
   final String embed;
   final String? hls;

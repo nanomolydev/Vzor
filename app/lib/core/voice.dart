@@ -205,8 +205,8 @@ class Voice extends ChangeNotifier {
           mine = level.toDouble();
         } else if (r.type == 'inbound-rtp') {
           final t = _talk[e.key] ??= _Talk();
-          // Friends on 2.9+ say themselves when they speak (speech, not noise); level is the fallback.
-          if (!t.reported) changed |= t.update(level.toDouble(), now);
+          // Friends on 2.9+ say when they speak (speech, not noise); the level says how clear.
+          changed |= t.update(level.toDouble(), now);
         }
       }
     }
@@ -214,7 +214,7 @@ class Voice extends ChangeNotifier {
     final was = me.talking;
     final voice = await _voiceProbability();
     if (voice != null) {
-      changed |= me.updateVoice(muted ? 0 : voice, now);
+      changed |= me.updateVoice(muted ? 0 : voice, mine, now);
     } else if (mine != null) {
       changed |= me.update(muted ? 0 : mine, now);
     }
@@ -561,12 +561,23 @@ class Voice extends ChangeNotifier {
   }
 }
 
-/// Speech detection on one audio level stream. The noise floor follows the room (and film sound
-/// leaking into the mic), speech is a clear rise above it.
+/// Speech detection on one audio level stream: only clear speech counts (it ducks the film and
+/// pauses it on long talks). Clear means loud (a voice at the mic, not people talking quietly in
+/// the background) and lasting (about a third of a second; a key click or a clink is shorter).
+/// The noise floor follows the room (and film sound leaking into the mic); speech must also rise
+/// clearly above it.
 class _Talk {
   double floor = 0.01;
   DateTime? lastLoud, start;
   bool talking = false;
+
+  /// WebRTC's audioLevel (0..1, peak based) of a voice at the mic is about 0.05–0.4; quiet talk in
+  /// the room and the film leaking into the mic stay under this.
+  static const clearLevel = 0.035;
+
+  /// Loud samples (every 120 ms) in a row, give or take one dip, before it counts as speech.
+  static const _needed = 3;
+  int _run = 0;
 
   static const hangover = Duration(milliseconds: 700);
 
@@ -581,35 +592,39 @@ class _Talk {
     return DateTime.now().difference(s);
   }
 
-  /// From a plain audio level (friends on an older version): any clear rise above the noise floor.
-  /// Returns true when [talking] flipped.
-  bool update(double level, DateTime now) {
-    final loud = level > (floor * 2.5 + 0.012).clamp(0.02, 0.35);
+  bool _loud(double level) {
+    final loud = level >= clearLevel && level > (floor * 2.5 + 0.012).clamp(0.02, 0.35);
     // Down fast, up slowly: speech barely lifts the floor, a steady noise does within seconds.
     floor = level < floor ? floor + (level - floor) * 0.3 : floor + (level - floor) * (loud ? 0.002 : 0.03);
-    return _step(loud, now);
+    return loud;
   }
 
-  /// From RNNoise's voice probability on this device: speech only, not noise.
-  bool updateVoice(double p, DateTime now) => _step(p > 0.8, now);
+  /// From the audio level alone. For a friend who says when they speak ([reported]), their word
+  /// must agree as well. Returns true when [talking] flipped.
+  bool update(double level, DateTime now) {
+    final loud = _loud(level);
+    return _step(loud && (!reported || reportedOn), now);
+  }
 
-  /// What a friend's device reported about its own speech.
+  /// This device: RNNoise's voice probability (speech, not noise) and the mic level (loud).
+  bool updateVoice(double p, double? level, DateTime now) {
+    final loud = level == null ? true : _loud(level);
+    return _step(p > 0.8 && loud, now);
+  }
+
+  /// What a friend's device reported about its own speech; the level then decides how clear.
   bool reported = false;
+  bool reportedOn = false;
   bool report(bool on, DateTime now) {
     reported = true;
-    final was = talking;
-    if (on) {
-      if (lastLoud == null || now.difference(lastLoud!) > breath) start = now;
-      talking = true;
-    } else {
-      talking = false;
-    }
-    lastLoud = now;
-    return was != talking;
+    reportedOn = on;
+    return false;
   }
 
   bool _step(bool loud, DateTime now) {
-    if (loud) {
+    _run = loud ? _run + 1 : (_run > 0 ? _run - 1 : 0);
+    // Not yet speech: a short loud blip. Already talking: every loud sample keeps it going.
+    if (loud && (talking || _run >= _needed)) {
       if (lastLoud == null || now.difference(lastLoud!) > breath) start = now;
       lastLoud = now;
     }

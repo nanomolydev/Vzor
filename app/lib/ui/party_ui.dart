@@ -466,6 +466,7 @@ class _VoiceSettingsState extends State<VoiceSettings> {
                     ),
               ],
               onChanged: (v) {
+                if ((v ?? '') == st.mic) return;
                 st.setMic(v ?? '');
                 Voice.shared.reopenMic();
               },
@@ -482,8 +483,10 @@ class _VoiceSettingsState extends State<VoiceSettings> {
             underline: const SizedBox.shrink(),
             items: [for (final m in NoiseMode.values) DropdownMenuItem(value: m, child: Text(m.title))],
             onChanged: (v) {
-              st.setNoise(v ?? NoiseMode.normal);
-              Voice.shared.reopenMic();
+              final before = st.noise;
+              if (v == null || v == before) return;
+              st.setNoise(v);
+              Voice.shared.noiseChanged(before);
             },
           ),
         ),

@@ -138,30 +138,39 @@ class Voice extends ChangeNotifier {
 
   bool _pickedOnce = false;
 
-  /// New microphone or noise setting while talking: swap the track under the open links.
-  Future<void> reopenMic() async {
+  /// Noise setting changed. "Обычное" ↔ "Нейросеть" only switches RNNoise (no new microphone);
+  /// to or from "Выкл." WebRTC's own processing changes, which needs the microphone opened again.
+  Future<void> noiseChanged(NoiseMode before) async {
     await _applyNoiseFilter();
+    if ((before == NoiseMode.off) != (Settings.shared.noise == NoiseMode.off)) reopenMic();
+  }
+
+  Timer? _reopen;
+
+  /// Another microphone, or WebRTC processing on or off, while talking. Voice is restarted whole
+  /// (as after a phone call), muted state kept: swapping the track under open links stopped the
+  /// capture on macOS some seconds later (log 2026-12-02: sent bytes froze after a switch).
+  /// Quick picks in a row restart once.
+  void reopenMic() {
     if (!on) return;
-    try {
-      final fresh = await _openMic();
-      final track = fresh.getAudioTracks().first;
-      for (final pc in _peers.values) {
-        for (final sender in await pc.getSenders()) {
-          if (sender.track?.kind == 'audio') await sender.replaceTrack(track);
-        }
+    _reopen?.cancel();
+    _reopen = Timer(const Duration(milliseconds: 500), () async {
+      if (!on || _recovering) return;
+      _recovering = true;
+      final wasMuted = muted;
+      Diag.log('voice', 'reopen');
+      try {
+        await stop(quiet: true);
+        await start(quiet: true);
+        if (wasMuted && on && !muted) toggleMute(quiet: true);
+      } catch (e) {
+        Diag.log('voice', 'reopen-failed', {'error': '$e'});
+        error = 'Не получилось переключить микрофон.';
+        notifyListeners();
+      } finally {
+        _recovering = false;
       }
-      final old = _mic;
-      _mic = fresh;
-      _applyEnabled();
-      for (final t in old?.getTracks() ?? const <MediaStreamTrack>[]) {
-        await t.stop();
-      }
-      await old?.dispose();
-    } catch (e) {
-      Diag.log('voice', 'reopen-failed', {'error': '$e'});
-      error = 'Не получилось переключить микрофон.';
-      notifyListeners();
-    }
+    });
   }
 
   void _applyEnabled() {

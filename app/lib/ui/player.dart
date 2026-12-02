@@ -180,6 +180,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Seconds to add to a position from player [from] to land on the same scene here.
   final _offsets = <String, double>{};
   final _measuring = <String>{};
+
+  /// When a pair last couldn't be measured: not again for a minute (each try opens hidden players,
+  /// and a room state comes every few seconds).
+  final _measureFailed = <String, DateTime>{};
   String _offKey(Provider a, Provider b) => '${episode.id}|${a.name}|${b.name}';
 
   double _shiftFrom(String? fromName) {
@@ -224,22 +228,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Measures the shift from [from] to [to] near [at] and remembers it both ways; returns it.
   Future<double?> _measure(Provider from, Provider to, double at) async {
     final k = _offKey(from, to);
-    if (_offsets.containsKey(k) || !_measuring.add(k)) return _offsets[k];
+    if (_offsets.containsKey(k)) return _offsets[k];
+    final failed = _measureFailed[k];
+    if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return null;
+    if (!_measuring.add(k)) return null;
     final ep = episode.id;
+    double? off;
     try {
       final a = await _sourceOf(from), b = await _sourceOf(to);
-      if (a == null || b == null) return null;
-      final off = await Aligner.offset(a, b, at);
-      if (off == null || !mounted || ep != episode.id) return null;
-      _offsets[k] = off;
-      _offsets[_offKey(to, from)] = -off;
-      return off;
+      if (a == null || b == null) {
+        Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+      } else {
+        off = await Aligner.offset(a, b, at);
+      }
     } catch (e) {
       Diag.log('align', 'failed', {'error': '$e'});
-      return null;
     } finally {
       _measuring.remove(k);
     }
+    if (off == null) {
+      _measureFailed[k] = DateTime.now();
+      return null;
+    }
+    if (!mounted || ep != episode.id) return null;
+    _offsets[k] = off;
+    _offsets[_offKey(to, from)] = -off;
+    return off;
   }
 
   /// After switching players at [at]: once the new one plays, move it to the same scene.

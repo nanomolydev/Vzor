@@ -621,20 +621,20 @@ class _Talk {
     return _step(loud && (!reported || reportedOn), now);
   }
 
-  /// RNNoise's last readings (each the best 10 ms of the last 100 ms): speech keeps them high, a
-  /// knock on the mic or a scratch lifts one now and then.
+  /// The native side's last readings of held voice (0..1: RNNoise hears a voice that holds its
+  /// loudness for a while, as vowels do; a knock dies away at once, see vzor_denoise.c).
   final _voice = <double>[];
   double get voiceAvg => _voice.isEmpty ? 0 : _voice.reduce((a, b) => a + b) / _voice.length;
   double lastLevel = 0;
 
-  /// This device: RNNoise's voice probability averaged over about half a second (speech, not
-  /// knocks or noise) and the mic level (loud).
+  /// This device: held voice averaged over about half a second (speech, not knocks or noise; 0.5
+  /// is 120 ms of voice holding its loudness) and the mic level.
   bool updateVoice(double p, double? level, DateTime now) {
     _voice.add(p);
     if (_voice.length > 5) _voice.removeAt(0);
     lastLevel = level ?? 0;
     final loud = level == null ? true : _loud(level);
-    return _step(voiceAvg >= 0.7 && loud, now);
+    return _step(voiceAvg >= 0.5 && loud, now);
   }
 
   /// What a friend's device reported about its own speech; the level then decides how clear.

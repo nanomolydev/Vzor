@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'align_math.dart';
 import 'diag.dart';
@@ -22,8 +24,7 @@ class AlignSource {
 /// compared. The sound of a film is the same in every version, so its loudness line matches
 /// where the scenes match, whatever the picture quality, logo or ad.
 ///
-/// No real playback: no picture, a silent audio output that doesn't wait for the clock
-/// (ao-null-untimed), so mpv decodes the sound as fast as it downloads.
+/// No real playback: no picture, the sound goes to a file instead of the speakers.
 class Aligner {
   static const _bin = 0.1; // seconds per loudness value
   static const _aHalf = 20.0; // the known stream: this much on both sides of the moment
@@ -58,40 +59,58 @@ class Aligner {
     return off;
   }
 
-  /// Momentary loudness (LUFS) every 0.1 s from [from] for [secs] seconds of the stream.
+  /// Loudness every 0.1 s from [from] for [secs] seconds of the stream. A hidden player writes the
+  /// sound to a file (8 kHz mono, no picture; the file writer doesn't wait for the clock, so it goes
+  /// as fast as the stream downloads) and the loudness is counted here. Not from ffmpeg's log: mpv
+  /// gives ffmpeg's messages to the first player of the app only, never to these.
   static Future<List<double>> _loudness(AlignSource s, double from, double secs) async {
-    // ffmpeg's info lines (the loudness log) reach mpv clients at level "v".
-    final p = Player(configuration: const PlayerConfiguration(muted: true, logLevel: MPVLogLevel.v, title: 'Vzor align'));
-    final out = <double>[];
+    final p = Player(configuration: const PlayerConfiguration(title: 'Vzor align'));
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/vzor-align-${DateTime.now().microsecondsSinceEpoch}-${_n++}.wav');
     final done = Completer<void>();
-    StreamSubscription<PlayerLog>? sub;
+    StreamSubscription<bool>? sub;
     try {
       final np = p.platform;
-      if (np is NativePlayer) {
-        await np.setProperty('vid', 'no');
-        await np.setProperty('ao', 'null');
-        await np.setProperty('hls-bitrate', 'min');
-        await np.setProperty('ao-null-untimed', 'yes');
-        await np.setProperty('hr-seek', 'yes');
-        await np.setProperty('af', 'lavfi=[ebur128=framelog=info]');
-        await np.setProperty('cache', 'yes');
-        if (s.audio != null) await np.setProperty('aid', s.audio!);
+      if (np is! NativePlayer) return const [];
+      for (final (k, v) in [
+        ('vid', 'no'),
+        ('ao', 'pcm'),
+        ('ao-pcm-file', file.path),
+        ('audio-samplerate', '8000'),
+        ('audio-channels', 'mono'),
+        ('audio-format', 's16'),
+        ('hls-bitrate', 'min'),
+        ('hr-seek', 'yes'),
+        ('end', (from + secs).toStringAsFixed(1)),
+        if (s.audio != null) ('aid', s.audio!),
+      ]) {
+        await np.setProperty(k, v);
       }
-      sub = p.stream.log.listen((l) {
-        AlignMath.add(out, l.text);
-        if (out.length * _bin >= secs && !done.isCompleted) done.complete();
-      });
-      p.stream.completed.listen((c) {
+      sub = p.stream.completed.listen((c) {
         if (c && !done.isCompleted) done.complete();
       });
       await p.open(Media(s.url, httpHeaders: s.headers, start: Duration(milliseconds: (from * 1000).round())));
-      await done.future.timeout(const Duration(seconds: 40), onTimeout: () {});
+      await done.future.timeout(const Duration(seconds: 45), onTimeout: () {});
     } catch (e) {
       Diag.log('align', 'probe-failed', {'error': '$e'});
     } finally {
       await sub?.cancel();
+      // Closing the player closes the file.
       await p.dispose();
     }
-    return out;
+    try {
+      if (!file.existsSync()) return const [];
+      final bytes = file.readAsBytesSync();
+      return AlignMath.fromWav(bytes);
+    } catch (e) {
+      Diag.log('align', 'read-failed', {'error': '$e'});
+      return const [];
+    } finally {
+      try {
+        file.deleteSync();
+      } catch (_) {}
+    }
   }
+
+  static int _n = 0;
 }

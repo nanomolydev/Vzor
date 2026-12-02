@@ -13,7 +13,8 @@ int vzor_denoise_enabled(void);
 /// Bypass: RNNoise doesn't run at all (no noise removal, no speech detection; voice reads -1).
 void vzor_denoise_set_bypass(int bypass);
 
-/// Voice probability of recent audio, 0..1 (the highest of the last ~100 ms).
+/// Held voice over the last 0.5 s, 0..1: the longest stretch RNNoise calls voice whose loudness holds
+/// (1.0 = 240 ms and more). Knocks die away at once and stay near 0.
 float vzor_denoise_voice(void);
 
 /// One 10 ms mono frame of float samples in int16 range (WebRTC's capture format), changed in

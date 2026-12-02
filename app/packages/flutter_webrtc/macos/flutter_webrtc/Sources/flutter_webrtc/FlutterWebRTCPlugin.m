@@ -535,6 +535,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
   if ([@"vzorNoiseFilter" isEqualToString:call.method]) {
     NSNumber* on = ((NSDictionary*)call.arguments)[@"enabled"];
     vzor_denoise_set_enabled(on == nil || on.boolValue);
+    NSNumber* bypass = ((NSDictionary*)call.arguments)[@"bypass"];
+    vzor_denoise_set_bypass(bypass != nil && bypass.boolValue);
     result(nil);
     return;
   }

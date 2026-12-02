@@ -10,6 +10,9 @@ extern "C" {
 void vzor_denoise_set_enabled(int enabled);
 int vzor_denoise_enabled(void);
 
+/// Bypass: RNNoise doesn't run at all (no noise removal, no speech detection; voice reads -1).
+void vzor_denoise_set_bypass(int bypass);
+
 /// Voice probability of recent audio, 0..1 (the highest of the last ~100 ms).
 float vzor_denoise_voice(void);
 

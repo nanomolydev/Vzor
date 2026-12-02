@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'chime.dart';
 import 'diag.dart';
+import 'feedback.dart';
 import 'party.dart';
 import 'settings.dart';
 
@@ -235,6 +236,43 @@ class Voice extends ChangeNotifier {
     }
     out['tracks'] = [for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) t.enabled];
     Diag.log('voice', 'stats', out);
+    _checkSilence(peer, out);
+  }
+
+  /// Per friend: packets sent and audio energy received at the previous check, and how many checks
+  /// in a row nothing moved although the link is up.
+  final _silence = <String, ({num sent, num energy, int dead})>{};
+  bool _reported = false;
+
+  /// A call where for ~15 s nothing leaves this device, or what arrives plays as silence, sends its
+  /// log to the developer by itself (once per app run), so nobody has to dig for it.
+  void _checkSilence(String peer, Map<String, Object?> s) {
+    if (!connected.contains(peer)) return;
+    final sent = (s['sentPackets'] as num?) ?? 0, energy = (s['gotEnergy'] as num?) ?? 0;
+    final got = (s['gotBytes'] as num?) ?? 0;
+    final prev = _silence[peer];
+    final stuck = prev != null &&
+        ((!muted && sent == prev.sent) || (got > 0 && energy == prev.energy));
+    final dead = stuck ? (prev.dead + 1) : 0;
+    _silence[peer] = (sent: sent, energy: energy, dead: dead);
+    if (dead == 1) _logAudioState();
+    if (dead >= 3 && !_reported) {
+      _reported = true;
+      Diag.log('voice', 'silent-call', {'peer': s['peer']});
+      FeedbackSender.send(
+        kind: FeedbackKind.bug,
+        message: 'Авто: в звонке нет звука (${Platform.operatingSystem})',
+        attachDiagnostics: true,
+      ).catchError((Object e) => Diag.log('voice', 'auto-report-failed', {'error': '$e'}));
+    }
+  }
+
+  /// iPhone/Mac: the audio session and the WebRTC audio engine as the system sees them.
+  Future<void> _logAudioState() async {
+    try {
+      final st = await WebRTC.invokeMethod<dynamic, dynamic>('vzorAudioState');
+      Diag.log('voice', 'audio-state', {'state': st});
+    } catch (_) {}
   }
 
   bool _noVad = false;
@@ -244,8 +282,9 @@ class Voice extends ChangeNotifier {
     if (_noVad) return null;
     try {
       final v = await WebRTC.invokeMethod<double, dynamic>('vzorVoice');
-      if (v == null || v < 0) _noVad = true;
-      return _noVad ? null : v;
+      if (v == null) _noVad = true;
+      // Negative: RNNoise is switched off completely (noise setting off), the level decides.
+      return _noVad || v == null || v < 0 ? null : v;
     } catch (_) {
       _noVad = true;
       return null;
@@ -255,7 +294,11 @@ class Voice extends ChangeNotifier {
   /// RNNoise noise removal on or off, as the noise setting says.
   Future<void> _applyNoiseFilter() async {
     try {
-      await WebRTC.invokeMethod<void, dynamic>('vzorNoiseFilter', {'enabled': Settings.shared.noise == NoiseMode.strong});
+      await WebRTC.invokeMethod<void, dynamic>('vzorNoiseFilter', {
+        'enabled': Settings.shared.noise == NoiseMode.strong,
+        // Off: RNNoise doesn't touch the microphone at all (not even for speech detection).
+        'bypass': Settings.shared.noise == NoiseMode.off,
+      });
     } catch (e) {
       Diag.log('voice', 'noise-filter-failed', {'error': '$e'});
     }
@@ -299,6 +342,8 @@ class Voice extends ChangeNotifier {
       _levels?.cancel();
       _levels = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
       Diag.log('voice', 'on');
+      _silence.clear();
+      Future.delayed(const Duration(seconds: 3), _logAudioState);
       _announce(quiet: quiet);
       for (final m in party.members.values.where((m) => m.voice)) {
         if (party.me.compareTo(m.id) < 0) _call(m.id);

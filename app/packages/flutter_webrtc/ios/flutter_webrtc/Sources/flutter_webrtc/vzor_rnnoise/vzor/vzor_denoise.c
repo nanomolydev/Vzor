@@ -10,12 +10,17 @@
 static DenoiseState* st = 0;
 static int st_rate = 0;
 static volatile int enabled = 1;
+static volatile int bypass = 0;
 static volatile float voice = 0;
 static float recent[10];
 static int recent_i = 0;
 static float last_in = 0, last_out = 0; /* continuity for the resampler between frames */
 
 void vzor_denoise_set_enabled(int on) { enabled = on ? 1 : 0; }
+void vzor_denoise_set_bypass(int on) {
+  bypass = on ? 1 : 0;
+  if (bypass) voice = -1;
+}
 int vzor_denoise_enabled(void) { return enabled; }
 float vzor_denoise_voice(void) { return voice; }
 
@@ -33,6 +38,7 @@ static void resample(const float* x, int n, float prev, float* y, int m) {
 }
 
 void vzor_denoise_process(float* x, int frames, int rate) {
+  if (bypass) return;
   if (!x || frames <= 0 || frames > MAX_FRAME || rate / 100 != frames) return;
   if (!st || st_rate != rate) {
     if (st) rnnoise_destroy(st);

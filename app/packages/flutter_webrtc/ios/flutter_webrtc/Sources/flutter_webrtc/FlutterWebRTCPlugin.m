@@ -1,4 +1,5 @@
 #import "FlutterWebRTCPlugin.h"
+#import <AVFoundation/AVFoundation.h>
 #include "vzor_denoise.h"
 #import "VzorAudioGuard.h"
 #import "AudioUtils.h"
@@ -536,6 +537,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
   if ([@"vzorNoiseFilter" isEqualToString:call.method]) {
     NSNumber* on = ((NSDictionary*)call.arguments)[@"enabled"];
     vzor_denoise_set_enabled(on == nil || on.boolValue);
+    NSNumber* bypass = ((NSDictionary*)call.arguments)[@"bypass"];
+    vzor_denoise_set_bypass(bypass != nil && bypass.boolValue);
     result(nil);
     return;
   }
@@ -543,6 +546,35 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     NSNumber* on = ((NSDictionary*)call.arguments)[@"enabled"];
     vzor_audio_guard_set(on.boolValue);
     result(nil);
+    return;
+  }
+  if ([@"vzorAudioState" isEqualToString:call.method]) {
+    // Vzor: the audio session and WebRTC's audio engine, for the log when a call is silent.
+    AVAudioSession* s = [AVAudioSession sharedInstance];
+    NSMutableArray* ins = [NSMutableArray array];
+    for (AVAudioSessionPortDescription* d in s.currentRoute.inputs) [ins addObject:d.portType];
+    NSMutableArray* outs = [NSMutableArray array];
+    for (AVAudioSessionPortDescription* d in s.currentRoute.outputs) [outs addObject:d.portType];
+    NSMutableDictionary* st = [@{
+      @"category" : s.category ?: @"",
+      @"mode" : s.mode ?: @"",
+      @"options" : @(s.categoryOptions),
+      @"inputAvailable" : @(s.isInputAvailable),
+      @"recordPermission" : @(s.recordPermission),
+      @"otherAudio" : @(s.isOtherAudioPlaying),
+      @"sampleRate" : @(s.sampleRate),
+      @"inputs" : ins,
+      @"outputs" : outs,
+    } mutableCopy];
+    RTCAudioDeviceModule* adm = self.peerConnectionFactory.audioDeviceModule;
+    for (NSString* key in @[ @"playing", @"recording", @"playoutInitialized", @"recordingInitialized" ]) {
+      @try {
+        id v = [adm valueForKey:key];
+        if (v) st[key] = v;
+      } @catch (NSException* e) {
+      }
+    }
+    result(st);
     return;
   }
   if ([@"vzorVoice" isEqualToString:call.method]) {

@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.2",
-          "date": "2026-12-01",
-          "localizedDescription": "RNNoise: add os_support.h (OPUS_CLEAR and friends)",
+          "version": "2.9.3",
+          "date": "2026-12-02",
+          "localizedDescription": "Голос на iPhone: журнал звука и автоотчёт, когда в звонке тишина",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 24819743,
+          "size": 24993492,
           "minOSVersion": "15.0"
         }
       ]

@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.9",
+          "version": "2.9.10",
           "date": "2026-12-03",
-          "localizedDescription": "Голос на iPhone: журнал звука и автоотчёт, когда в звонке тишина",
+          "localizedDescription": "CI: a refused tag push no longer drops the iPhone and Mac files; 2.9.10",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 25073322,
+          "size": 25073325,
           "minOSVersion": "15.0"
         }
       ]

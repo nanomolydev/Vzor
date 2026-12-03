@@ -53,7 +53,7 @@
 
 <style>
 :root{
-  --bg:#0D0D0F;--card:#1A1A1E;--card2:#141417;--line:#2A2A30;--line2:#3A3A42;
+  --bg:#0D0D0F;--card:#17171B;--card-hi:#1E1E23;--line:#26262C;--line2:#36363E;
   --text:#F4F4F6;--muted:#A6A6B0;--dim:#74747E;--a1:#FF9A3D;--a2:#FF4A1C;
   --grad:linear-gradient(135deg,var(--a1),var(--a2));
 }
@@ -62,137 +62,131 @@ html{-webkit-text-size-adjust:100%;overflow-x:hidden;scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:hidden}
 a{color:var(--a1);text-decoration:none}
 a:hover{text-decoration:underline}
-.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
-header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 0}
-.logo{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:800;font-size:20px;letter-spacing:-.3px}
-.logo img{width:34px;height:34px;border-radius:9px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px}
+
+/* Header */
+header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 0}
+.logo{display:flex;align-items:center;gap:9px;color:var(--text);font-weight:800;font-size:21px;letter-spacing:-.4px}
+.logo svg{width:22px;height:24px;flex:none}
 .logo:hover{text-decoration:none}
-nav a{color:var(--muted);margin-left:18px;font-size:15px}
+nav a{color:var(--muted);margin-left:22px;font-size:15px}
 nav a:hover{color:var(--text);text-decoration:none}
 
-/* Hero */
-.hero{position:relative;padding:48px 0 72px;text-align:center}
-.hero::before{content:"";position:absolute;left:50%;top:-140px;width:min(760px,100vw);height:760px;transform:translateX(-50%);background:radial-gradient(circle,rgba(255,106,40,.22),rgba(255,74,28,0) 62%);pointer-events:none;z-index:-1}
-.tile-wrap{position:relative;width:132px;height:132px;margin:0 auto}
+/* Hero: little text, the icon does the talking */
+.hero{position:relative;min-height:min(82vh,760px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px 0 80px}
+.hero::before{content:"";position:absolute;left:50%;top:44%;width:min(820px,110vw);height:820px;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(255,106,40,.2),rgba(255,74,28,0) 60%);pointer-events:none;z-index:-1}
+.tile-wrap{position:relative;width:148px;height:148px}
 /* The glow is its own still layer under the icon, so the animation never drags it along. */
-.tile-wrap::before{content:"";position:absolute;inset:4%;border-radius:24%;box-shadow:0 20px 50px rgba(255,74,28,.3);pointer-events:none}
+.tile-wrap::before{content:"";position:absolute;inset:4%;border-radius:24%;box-shadow:0 24px 60px rgba(255,74,28,.32);pointer-events:none}
 .mark-tile{position:relative;display:block;width:100%;height:100%;overflow:visible;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .mark-tile:focus-visible{outline:2px solid var(--a1);outline-offset:8px;border-radius:30px}
-h1{font-size:clamp(32px,6vw,58px);line-height:1.08;letter-spacing:-1.2px;margin:30px auto 16px;max-width:820px}
+h1{font-size:clamp(40px,7.4vw,76px);line-height:1.02;letter-spacing:-2px;margin:40px 0 18px;font-weight:800}
 .g{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-.lead{font-size:clamp(17px,2.2vw,20px);color:var(--muted);max-width:680px;margin:0 auto 32px}
+.lead{font-size:clamp(17px,2.2vw,21px);color:var(--muted);margin:0 0 36px}
 .btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 24px;border-radius:14px;font-weight:700;font-size:16px;color:#fff;border:1px solid var(--line2);background:var(--card);transition:transform .2s,border-color .2s,filter .2s}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:15px 28px;border-radius:14px;font-weight:700;font-size:16px;color:#fff;border:1px solid var(--line2);background:var(--card);transition:transform .2s,border-color .2s,filter .2s}
 .btn:hover{text-decoration:none;border-color:#55555e;transform:translateY(-1px)}
 .btn.primary{background:var(--grad);border:0;box-shadow:0 10px 30px rgba(255,74,28,.3)}
 .btn.primary:hover{filter:brightness(1.06)}
-.platforms{margin-top:22px;color:var(--muted);font-size:14px}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover{color:var(--text);border-color:var(--line2)}
+.os-row{display:flex;gap:22px;justify-content:center;margin-top:44px;color:var(--dim)}
+.os-row svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.os-row span{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px}
 
-section{padding:64px 0}
-h2{font-size:clamp(28px,4.4vw,42px);letter-spacing:-.8px;line-height:1.12;margin:0 0 12px}
-.eyebrow{display:inline-block;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--a1);margin-bottom:10px}
-.sec-lead{color:var(--muted);margin:0 0 36px;max-width:680px;font-size:17px}
+section{padding:72px 0}
+.head{text-align:center;margin:0 auto 40px;max-width:640px}
+h2{font-size:clamp(30px,4.6vw,44px);letter-spacing:-1px;line-height:1.1;margin:0 0 12px}
+.head p{color:var(--muted);margin:0;font-size:17px}
 
-/* Features */
-.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:24px;transition:border-color .25s,transform .25s}
-.card:hover{border-color:var(--line2)}
-.card h3{margin:14px 0 8px;font-size:19px;line-height:1.3}
-.card p{margin:0;color:var(--muted);font-size:15px}
-.card ul{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:15px}
-.ico{width:44px;height:44px;border-radius:12px;background:rgba(255,122,46,.12);display:grid;place-items:center;flex:none}
-.ico svg{width:24px;height:24px;stroke:var(--a1);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.card.wide{grid-column:1/-1;background:linear-gradient(135deg,rgba(255,154,61,.14),rgba(255,74,28,.05)),var(--card)}
-.badge{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;vertical-align:middle;background:rgba(255,122,46,.16);color:var(--a1)}
+.ico{width:44px;height:44px;border-radius:13px;background:rgba(255,122,46,.12);display:grid;place-items:center;flex:none}
+.ico svg{width:23px;height:23px;stroke:var(--a1);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
-/* Download */
-.dl{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.dl.has-mine{grid-template-columns:repeat(4,1fr)}
-.os{position:relative;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px;transition:border-color .25s,transform .25s,box-shadow .25s}
+/* Features: one even grid */
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.feat{position:relative;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;transition:border-color .25s,background .25s}
+.feat:hover{border-color:var(--line2);background:var(--card-hi)}
+.feat h3{margin:16px 0 6px;font-size:17px;line-height:1.3}
+.feat p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.55}
+.new{position:absolute;top:22px;right:20px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(255,122,46,.16);color:var(--a1)}
+
+/* Download: five equal tiles, buttons on one line */
+.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.os{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px 16px 18px;transition:border-color .25s,transform .25s}
 .os:hover{border-color:var(--line2);transform:translateY(-2px)}
-.os-head{display:flex;align-items:center;gap:12px}
-.os-ico{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:#232329;flex:none}
-.os-ico svg{width:24px;height:24px;stroke:var(--text);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.os h3{margin:0;font-size:19px;line-height:1.2}
-.os .sub{display:block;color:var(--dim);font-size:13px;font-weight:500;margin-top:2px}
-.os .how{color:var(--muted);font-size:14.5px;margin:14px 0 18px;flex:1}
-.files{display:flex;flex-wrap:wrap;gap:8px}
-.os .btn{padding:10px 16px;font-size:14.5px;border-radius:12px}
-.you{display:none;margin:0 0 0 auto;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(255,122,46,.16);color:var(--a1);white-space:nowrap}
-/* The visitor's own system: the whole first row, wider and lit. */
-.os.mine{grid-column:1/-1;padding:28px;border-color:transparent;background:
-  linear-gradient(var(--card),var(--card)) padding-box,
-  linear-gradient(135deg,rgba(255,154,61,.9),rgba(255,74,28,.5) 40%,rgba(255,255,255,.08)) border-box;
-  box-shadow:0 18px 60px rgba(255,74,28,.16)}
-.os.mine .you{display:inline-block}
-.os.mine .os-ico{width:56px;height:56px;background:var(--grad)}
-.os.mine .os-ico svg{stroke:#fff;width:28px;height:28px}
-.os.mine h3{font-size:24px}
-.os.mine .how{font-size:15.5px;max-width:720px}
-.os.mine .btn{padding:13px 22px;font-size:15.5px}
-.all-links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;margin-top:20px;color:var(--muted);font-size:15px}
-.all-links a{display:inline-flex;align-items:center;gap:6px;color:var(--text)}
-.all-links svg{width:18px;height:18px;stroke:var(--a1);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:#2A2A2F;border-radius:6px;padding:2px 6px;word-break:break-all}
+.os .pi{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:#222228}
+.os .pi svg{width:26px;height:26px;stroke:var(--text);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.os h3{margin:14px 0 4px;font-size:18px;line-height:1.2}
+.os .how{color:var(--dim);font-size:13.5px;line-height:1.45;margin:0 0 18px;flex:1}
+.os .btn{width:100%;padding:11px 10px;font-size:14.5px;border-radius:12px}
+.os .alt{display:block;min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}
+.os .alt a{color:var(--muted);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.os .alt a:hover,.os .alt button:hover{color:var(--text)}
+.os .alt button{font:inherit;color:var(--muted);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.you{position:absolute;top:-11px;left:50%;transform:translateX(-50%);display:none;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--grad);color:#fff;white-space:nowrap}
+.os.mine{border-color:transparent;background:linear-gradient(var(--card-hi),var(--card-hi)) padding-box,linear-gradient(160deg,var(--a1),var(--a2) 45%,rgba(255,255,255,.06)) border-box;box-shadow:0 16px 50px rgba(255,74,28,.18)}
+.os.mine .you{display:block}
+.os.mine .pi{background:var(--grad)}
+.os.mine .pi svg{stroke:#fff}
+.under{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 26px;margin-top:26px;font-size:14.5px}
+.under a{color:var(--muted)}
+.under a:hover{color:var(--text)}
 
-/* How it works: a line that fills as the page scrolls */
-.steps{position:relative;list-style:none;margin:0;padding:0;display:grid;gap:14px}
-.steps::before,.steps::after{content:"";position:absolute;left:27px;top:28px;bottom:28px;width:2px;border-radius:2px}
-.steps::before{background:var(--line)}
-.steps::after{background:var(--grad);transform-origin:top;transform:scaleY(var(--fill,0))}
-.step{position:relative;display:flex;gap:18px;align-items:flex-start}
-.step .dot{position:relative;z-index:1;width:56px;height:56px;border-radius:18px;display:grid;place-items:center;flex:none;background:var(--card);border:1px solid var(--line);transition:background .4s,border-color .4s,box-shadow .4s}
-.step .dot svg{width:24px;height:24px;stroke:var(--muted);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:stroke .4s}
-.step.lit .dot{background:var(--grad);border-color:transparent;box-shadow:0 8px 26px rgba(255,74,28,.3)}
-.step.lit .dot svg{stroke:#fff}
-.step .body{padding:6px 0 14px}
-.step b{display:block;font-size:18px;margin-bottom:3px}
-.step p{margin:0;color:var(--muted);font-size:15.5px;max-width:720px}
+/* How it works: separate parts side by side, more words here */
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.part{display:flex;gap:16px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px}
+.part h3{margin:2px 0 6px;font-size:17px}
+.part p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.6}
 
 /* Fine print */
-.fine{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:30px 0;display:grid;grid-template-columns:200px 1fr;gap:20px 40px}
-.fine h2{font-size:20px;letter-spacing:-.2px;margin:0;display:flex;align-items:center;gap:10px}
-.fine h2 svg{width:22px;height:22px;stroke:var(--a1);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.fine ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:16px 32px}
-.fine li{color:var(--dim);font-size:14px;line-height:1.55}
-.fine li b{display:block;color:var(--muted);font-weight:600;margin-bottom:2px}
+.fine{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 28px;border-top:1px solid var(--line);padding-top:30px}
+.fine p{margin:0;color:var(--dim);font-size:13.5px;line-height:1.55}
+.fine b{display:block;color:var(--muted);font-weight:600;margin-bottom:3px}
 
 /* Closing: the logo writes itself */
-.outro{position:relative;text-align:center;padding:96px 0 88px;overflow:hidden}
-.outro::before{content:"";position:absolute;left:50%;top:50%;width:min(900px,120vw);height:520px;transform:translate(-50%,-50%);background:radial-gradient(ellipse at center,rgba(255,106,40,.18),rgba(255,74,28,0) 65%);pointer-events:none}
-.wordmark{position:relative;display:block;width:min(420px,78vw);height:auto;margin:0 auto 34px;overflow:visible;cursor:pointer}
-.outro p{position:relative;color:var(--muted);font-size:clamp(17px,2.2vw,20px);margin:0 auto 30px;max-width:520px}
+.outro{position:relative;text-align:center;padding:100px 0 90px;overflow:hidden}
+.outro::before{content:"";position:absolute;left:50%;top:50%;width:min(900px,120vw);height:520px;transform:translate(-50%,-50%);background:radial-gradient(ellipse at center,rgba(255,106,40,.16),rgba(255,74,28,0) 65%);pointer-events:none}
+.wordmark{position:relative;display:block;width:min(400px,76vw);height:auto;margin:0 auto 40px;overflow:visible;cursor:pointer}
 
-footer{border-top:1px solid var(--line);padding:28px 0 44px;color:var(--dim);font-size:14px}
+footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--dim);font-size:14px}
 footer .row{display:flex;flex-wrap:wrap;gap:14px 24px;justify-content:space-between;align-items:center}
 footer .logo{font-size:17px}
-footer .logo img{width:28px;height:28px;border-radius:8px}
+footer .logo svg{width:18px;height:20px}
 footer nav a{margin:0 0 0 20px;color:var(--muted)}
 
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;background:#2A2A30;color:var(--text);padding:10px 16px;border-radius:12px;font-size:14px;transition:opacity .25s,transform .25s;pointer-events:none;z-index:9}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
 /* Reveal on scroll (only with scripts on, so nothing stays hidden without them) */
-.js .rv{opacity:0;transform:translateY(26px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1);transition-delay:var(--d,0s)}
+.js .rv{opacity:0;transform:translateY(24px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1);transition-delay:var(--d,0s)}
 .js .rv.in{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   .js .rv{opacity:1;transform:none;transition:none}
-  .steps::after{transform:scaleY(1)}
 }
 
-@media (max-width:860px){
-  .dl,.dl.has-mine{grid-template-columns:1fr 1fr}
-  .fine{grid-template-columns:1fr}
+@media (max-width:980px){
+  .grid4{grid-template-columns:repeat(2,1fr)}
+  .grid5{grid-template-columns:repeat(3,1fr)}
+  .grid3{grid-template-columns:repeat(2,1fr)}
+  .fine{grid-template-columns:repeat(2,1fr)}
 }
-@media (max-width:560px){
-  nav a:not(.keep){display:none}
-  .hero{padding:28px 0 48px}
-  .tile-wrap{width:104px;height:104px}
-  section{padding:44px 0}
-  .btn{width:100%;justify-content:center}
-  .os .btn{width:auto}
-  .features,.dl,.dl.has-mine{grid-template-columns:1fr}
-  .fine ul{grid-template-columns:1fr}
-  .os.mine{padding:22px}
-  .os.mine h3{font-size:21px}
+@media (max-width:600px){
+  header nav a:not(.keep){display:none}
+  .hero{min-height:auto;padding:36px 0 56px}
+  .tile-wrap{width:112px;height:112px}
+  h1{margin-top:30px}
+  section{padding:48px 0}
+  .btns .btn{width:100%}
+  .os-row{gap:16px}
+  .grid4,.grid3,.fine{grid-template-columns:1fr}
+  .grid4{gap:10px}
+  .feat{display:grid;grid-template-columns:44px 1fr;gap:0 14px;padding:16px 18px}
+  .feat .ico{grid-row:span 2}
+  .feat h3{margin:0 0 2px}
+  .new{top:16px;right:16px}
+  .grid5{grid-template-columns:1fr 1fr}
+  .os.mine{grid-column:1/-1}
   .outro{padding:64px 0 60px}
   footer nav a{margin:0 18px 0 0}
 }
@@ -201,7 +195,7 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
 </head>
 <body>
 
-<!-- The Vzor mark, shared by the animated pictures below. -->
+<!-- The Vzor mark, shared by the pictures below. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <linearGradient id="vg" gradientUnits="userSpaceOnUse" x1="272" y1="174" x2="884" y2="850"><stop offset="0" stop-color="#FF9A3D"/><stop offset="1" stop-color="#FF4A1C"/></linearGradient>
@@ -210,12 +204,13 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
     <path id="v-play" d="M328,230 L828,512 L328,794 Z"/>
     <path id="v-piece" d="M477,554 L477,281.6 L718.2,417.7 Z"/>
     <linearGradient id="vsheen" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="280" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <symbol id="v-logo" viewBox="272 174 612 676"><use href="#v-mark" fill="url(#vg)" stroke="url(#vg)" stroke-width="56" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
 
 <div class="wrap">
   <header class="top">
-    <a class="logo" href="./"><img src="icon.png" alt="" width="34" height="34">Vzor</a>
+    <a class="logo" href="./"><svg aria-hidden="true"><use href="#v-logo"/></svg>Vzor</a>
     <nav>
       <a href="#features">Возможности</a>
       <a href="#how">Как работает</a>
@@ -233,199 +228,172 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
       <rect width="1024" height="1024" rx="230" fill="none" stroke="#fff" stroke-opacity=".06" stroke-width="6"/>
       <g class="t-mark"></g>
     </svg></div>
-    <h1>Кино, сериалы, мультфильмы и аниме <span class="g">без рекламы</span></h1>
-    <p class="lead">Vzor: бесплатное приложение с открытым кодом для iPhone, Android, Mac, Windows и Linux. Смотри онлайн, вместе с друзьями или скачивай целые сезоны, а «Моё» и прогресс просмотра сами синхронизируются между всеми твоими устройствами.</p>
+    <h1>Кино <span class="g">без рекламы</span></h1>
+    <p class="lead">Фильмы, сериалы и аниме. Бесплатно, на всех твоих устройствах.</p>
     <div class="btns">
       <a class="btn primary" href="#download">Скачать бесплатно</a>
-      <a class="btn" href="https://github.com/nanomolydev/vzor">Исходный код на GitHub</a>
+      <a class="btn ghost" href="#features">Что умеет</a>
     </div>
-    <p class="platforms">iPhone и iPad · Android · macOS · Windows · Linux</p>
+    <div class="os-row" aria-label="iPhone, Android, Mac, Windows, Linux">
+      <span><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10.5 18.5h3"/></svg>iPhone</span>
+      <span><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 14 0v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 4.5l1.6 2.4"/><path d="M16 4.5l-1.6 2.4"/><path d="M9.5 11h.01"/><path d="M14.5 11h.01"/></svg>Android</span>
+      <span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></svg>Mac</span>
+      <span><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>Windows</span>
+      <span><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5"/><path d="M12.5 15h4.5"/></svg>Linux</span>
+    </div>
   </section>
 </div>
 
 <div class="wrap">
   <section id="features">
-    <span class="eyebrow rv">Возможности</span>
-    <h2 class="rv">Что умеет Vzor</h2>
-    <p class="sec-lead rv">Удобная оболочка для просмотра фильмов и сериалов: без баннеров и всплывающих окон, со своим плеером, загрузками и библиотекой, которая всегда под рукой.</p>
-    <div class="features">
-
-      <article class="card wide rv">
+    <div class="head">
+      <h2 class="rv">Что умеет Vzor</h2>
+      <p class="rv">Свой плеер, загрузки, библиотека и просмотр с друзьями. Без баннеров и всплывающих окон.</p>
+    </div>
+    <div class="grid4">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></div>
         <h3>Без рекламы</h3>
-        <p>Никаких баннеров, всплывающих окон, роликов перед фильмом и случайных переходов на чужие сайты. Открыл, выбрал, смотришь.</p>
+        <p>Ни баннеров, ни роликов перед фильмом, ни переходов на чужие сайты.</p>
       </article>
-
-      <article class="card rv">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0"/><path d="M11 19a5 5 0 0 1 10 0"/></svg></div>
-        <h3>Совместный просмотр <span class="badge">новое</span></h3>
-        <p>Смотри вместе с друзьями на расстоянии: создай комнату и отправь ссылку. Пауза и перемотка сразу у всех, чат и голосовой чат с шумоподавлением. Пока кто-то говорит, фильм становится тише, а при долгом разговоре встаёт на паузу. Видео остаётся синхронным, даже если у друзей разные плееры.</p>
+        <span class="new">новое</span>
+        <h3>Вместе с друзьями</h3>
+        <p>Комната по ссылке, общая пауза и перемотка, голосовой чат.</p>
       </article>
-
-      <article class="card rv">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg></div>
-        <h3>Загрузки фильмов и целых сезонов</h3>
-        <ul>
-          <li>фильм или весь сезон одним нажатием</li>
-          <li>выбор серий, озвучки и качества</li>
-          <li>докачка после обрыва связи</li>
-          <li>серию можно смотреть, пока она ещё скачивается</li>
-          <li>просмотр без интернета: в дороге, в самолёте, на даче</li>
-        </ul>
+        <h3>Загрузки</h3>
+        <p>Фильмы и целые сезоны для просмотра без интернета, с докачкой.</p>
       </article>
-
-      <article class="card rv">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg></div>
         <h3>Свой плеер</h3>
-        <p>Сам выбирает рабочий источник из трёх (CCDN, KINOGO, ACDN) и переключается на запасной, если один не отвечает. Выбор озвучки и качества до 1080p, продолжение с места остановки, автоматическая следующая серия и кнопка «Пропустить заставку». На компьютерах есть «картинка в картинке»: маленькое окно с видео поверх всех окон.</p>
+        <p>До 1080p, выбор озвучки, следующая серия и пропуск заставки.</p>
       </article>
-
-      <article class="card rv">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 5h6v14H4z"/><path d="M14 5h6v6h-6z"/><path d="M14 15h6v4h-6z"/></svg></div>
-        <h3>Своя библиотека «Моё»</h3>
-        <p>Статусы «Смотрю», «Буду смотреть», «Просмотрено», история, отметки просмотренных серий и статистика. Синхронизация между устройствами за секунды: начал серию на телефоне, продолжаешь на ноутбуке с того же места.</p>
+        <h3>«Моё»</h3>
+        <p>Списки, история и прогресс, одинаковые на всех устройствах.</p>
       </article>
-
-      <article class="card rv">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></div>
-        <h3>Каталог и умный поиск</h3>
-        <p>Главная с подборками, жанры, годы и студии. Поиск понимает опечатки и текст, набранный не в той раскладке: «ghbdtn» найдёт то же, что «привет».</p>
+        <h3>Умный поиск</h3>
+        <p>Понимает опечатки и текст, набранный не в той раскладке.</p>
       </article>
-
-      <article class="card rv">
+      <article class="feat rv">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1"/></svg></div>
-        <h3>Передача видео по Wi-Fi</h3>
-        <p>Скачал на ноутбуке, а смотреть хочется на телефоне? Одно нажатие, и видео летит на другое твоё устройство в той же сети и сразу появляется в «Загрузках». Без проводов, облаков и подтверждений.</p>
+        <h3>Передача по Wi-Fi</h3>
+        <p>Скачанное видео одним нажатием летит на другое твоё устройство.</p>
       </article>
-
-      <article class="card rv">
-        <div class="ico"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg></div>
-        <h3>Свой сервер синхронизации</h3>
-        <p>По желанию можно подключить собственный бесплатный проект Supabase вместо общего. Синхронизируются только списки и прогресс просмотра, видео туда не попадает. <a href="https://github.com/nanomolydev/vzor/blob/main/supabase/README.md">Инструкция</a>.</p>
+      <article class="feat rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10l6-3v10l-6-3"/></svg></div>
+        <h3>Картинка в картинке</h3>
+        <p>На компьютере видео в маленьком окне поверх всех окон.</p>
       </article>
-
     </div>
   </section>
 </div>
 
 <div class="wrap">
   <section id="download">
-    <span class="eyebrow rv">Скачать</span>
-    <h2 class="rv">Vzor на любом устройстве</h2>
-    <p class="sec-lead rv">Бесплатно, без регистрации. Все сборки лежат в <a href="https://github.com/nanomolydev/vzor/releases/tag/flutter-latest">релизе на GitHub</a>, а приложение само сообщает о новой версии и обновляется.</p>
-    <div class="dl">
-
-      <article class="os rv" data-os="ios">
-        <div class="os-head">
-          <div class="os-ico"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10.5 18.5h3"/></svg></div>
-          <h3>iPhone и iPad<span class="sub">iOS 15 и новее</span></h3>
-          <span class="you">твоё устройство</span>
-        </div>
-        <p class="how">Через <a href="https://github.com/khanhduytran0/LiveContainer">LiveContainer</a>: Sources, «+», вставить адрес источника <code>https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json</code>. Так Vzor будет обновляться сам.</p>
-        <div class="files">
-          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa">Скачать .ipa</a>
-        </div>
-      </article>
-
-      <article class="os rv" data-os="android">
-        <div class="os-head">
-          <div class="os-ico"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 14 0v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 4.5l1.6 2.4"/><path d="M16 4.5l-1.6 2.4"/><path d="M9.5 11h.01"/><path d="M14.5 11h.01"/></svg></div>
-          <h3>Android<span class="sub">телефоны и планшеты</span></h3>
-          <span class="you">твоё устройство</span>
-        </div>
-        <p class="how">Открыть файл на телефоне и разрешить установку. Для старых 32-битных телефонов есть сборка armv7.</p>
-        <div class="files">
-          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-android-arm64.apk">APK arm64</a>
-          <a class="btn" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-android-armv7.apk">APK armv7</a>
-        </div>
-      </article>
-
-      <article class="os rv" data-os="mac">
-        <div class="os-head">
-          <div class="os-ico"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></svg></div>
-          <h3>Mac<span class="sub">macOS</span></h3>
-          <span class="you">твоё устройство</span>
-        </div>
-        <p class="how">DMG: перетащить Vzor в «Программы». PKG: установщик сам положит его в «Программы». Сборка без подписи, поэтому первый запуск (и открытие PKG) через правый клик и «Открыть».</p>
-        <div class="files">
-          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-macos.dmg">Скачать .dmg</a>
-          <a class="btn" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-macos.pkg">Установщик .pkg</a>
-        </div>
-      </article>
-
-      <article class="os rv" data-os="windows">
-        <div class="os-head">
-          <div class="os-ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></div>
-          <h3>Windows<span class="sub">64 бита</span></h3>
-          <span class="you">твоё устройство</span>
-        </div>
-        <p class="how">Распаковать архив и запустить <code>vzor.exe</code>.</p>
-        <div class="files">
-          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-windows.zip">Скачать .zip</a>
-        </div>
-      </article>
-
-      <article class="os rv" data-os="linux">
-        <div class="os-head">
-          <div class="os-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5"/><path d="M12.5 15h4.5"/></svg></div>
-          <h3>Linux<span class="sub">x86-64</span></h3>
-          <span class="you">твоё устройство</span>
-        </div>
-        <p class="how">AppImage: один файл, всё нужное уже внутри. Сделать исполняемым (<code>chmod +x Vzor-linux-x86_64.AppImage</code>) и запустить. Или архив: распаковать и запустить <code>bundle/vzor</code>.</p>
-        <div class="files">
-          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x86_64.AppImage">Скачать AppImage</a>
-          <a class="btn" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x64.tar.gz">Архив .tar.gz</a>
-        </div>
-      </article>
-
+    <div class="head">
+      <h2 class="rv">Скачать</h2>
+      <p class="rv">Бесплатно и без регистрации. Новые версии приложение ставит само.</p>
     </div>
-    <div class="all-links rv">
-      <a href="https://github.com/nanomolydev/vzor/releases"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/></svg>Все версии</a>
-      <a href="https://github.com/nanomolydev/vzor"><svg viewBox="0 0 24 24"><path d="M9 8l-4 4 4 4"/><path d="M15 8l4 4-4 4"/></svg>Исходный код: собрать самому или предложить улучшение</a>
+    <div class="grid5">
+      <article class="os rv" data-os="ios">
+        <span class="you">твоё устройство</span>
+        <div class="pi"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10.5 18.5h3"/></svg></div>
+        <h3>iPhone и iPad</h3>
+        <p class="how">Через LiveContainer, обновляется сам</p>
+        <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa">Скачать .ipa</a>
+        <span class="alt"><button type="button" data-copy="https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json">Скопировать источник</button></span>
+      </article>
+      <article class="os rv" data-os="android">
+        <span class="you">твоё устройство</span>
+        <div class="pi"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 14 0v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 4.5l1.6 2.4"/><path d="M16 4.5l-1.6 2.4"/><path d="M9.5 11h.01"/><path d="M14.5 11h.01"/></svg></div>
+        <h3>Android</h3>
+        <p class="how">Открыть файл и разрешить установку</p>
+        <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-android-arm64.apk">Скачать APK</a>
+        <span class="alt"><a href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-android-armv7.apk">для старых телефонов</a></span>
+      </article>
+      <article class="os rv" data-os="mac">
+        <span class="you">твоё устройство</span>
+        <div class="pi"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></svg></div>
+        <h3>Mac</h3>
+        <p class="how">Первый запуск: правый клик, «Открыть»</p>
+        <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-macos.dmg">Скачать .dmg</a>
+        <span class="alt"><a href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-macos.pkg">или установщик .pkg</a></span>
+      </article>
+      <article class="os rv" data-os="windows">
+        <span class="you">твоё устройство</span>
+        <div class="pi"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></div>
+        <h3>Windows</h3>
+        <p class="how">Распаковать и запустить vzor.exe</p>
+        <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-windows.zip">Скачать .zip</a>
+        <span class="alt"></span>
+      </article>
+      <article class="os rv" data-os="linux">
+        <span class="you">твоё устройство</span>
+        <div class="pi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5"/><path d="M12.5 15h4.5"/></svg></div>
+        <h3>Linux</h3>
+        <p class="how">Один файл, всё нужное внутри</p>
+        <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x86_64.AppImage">AppImage</a>
+        <span class="alt"><a href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x64.tar.gz">или архив .tar.gz</a></span>
+      </article>
+    </div>
+    <div class="under rv">
+      <a href="https://github.com/nanomolydev/vzor#установка">Подробно про установку</a>
+      <a href="https://github.com/nanomolydev/vzor/releases">Все версии</a>
+      <a href="https://github.com/nanomolydev/vzor">Исходный код</a>
     </div>
   </section>
 </div>
 
 <div class="wrap">
   <section id="how">
-    <span class="eyebrow rv">Как это работает</span>
-    <h2 class="rv">Как браузер, только удобнее</h2>
-    <p class="sec-lead rv">Vzor не хранит и не раздаёт видео. Он делает то же, что браузер на сайте-источнике, только в удобной оболочке.</p>
-    <ol class="steps">
-      <li class="step rv">
-        <div class="dot"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg></div>
-        <div class="body"><b>Страницы сайта</b><p>загружаются и разбираются прямо на твоём устройстве: каталог, жанры, годы, подборки и поиск по названию.</p></div>
-      </li>
-      <li class="step rv">
-        <div class="dot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg></div>
-        <div class="body"><b>Видео</b><p>берётся из тех же плееров, что встроены на сайт, и играет во встроенном плеере на основе mpv.</p></div>
-      </li>
-      <li class="step rv">
-        <div class="dot"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/></svg></div>
-        <div class="body"><b>Синхронизация</b><p>хранит только твои списки и прогресс просмотра. Вход по почте.</p></div>
-      </li>
-      <li class="step rv">
-        <div class="dot"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1"/></svg></div>
-        <div class="body"><b>Передача по Wi-Fi</b><p>идёт напрямую между твоими устройствами в одной сети.</p></div>
-      </li>
-      <li class="step rv">
-        <div class="dot"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0"/><path d="M11 19a5 5 0 0 1 10 0"/></svg></div>
-        <div class="body"><b>Совместный просмотр</b><p>передаёт между друзьями только состояние плеера, чат и голос. Если у друзей разные версии видео, приложение сравнивает звук и находит ту же сцену.</p></div>
-      </li>
-    </ol>
+    <div class="head">
+      <h2 class="rv">Как это работает</h2>
+      <p class="rv">Vzor не хранит и не раздаёт видео. Он делает то же, что браузер на сайте-источнике, только в удобной оболочке.</p>
+    </div>
+    <div class="grid3">
+      <article class="part rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg></div>
+        <div><h3>Каталог</h3><p>Страницы сайта загружаются и разбираются прямо на твоём устройстве: подборки, жанры, годы, студии и поиск. Если сайт просит проверку «я не робот», приложение покажет её как есть.</p></div>
+      </article>
+      <article class="part rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg></div>
+        <div><h3>Видео</h3><p>Берётся из тех же плееров, что встроены на сайт (CCDN, KINOGO, ACDN), и играет во встроенном плеере на основе mpv. Если один источник не отвечает, Vzor переключается на другой.</p></div>
+      </article>
+      <article class="part rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/></svg></div>
+        <div><h3>Синхронизация</h3><p>Вход по почте. На сервер уходят только твои списки и прогресс просмотра, видео туда не попадает. Можно подключить свой бесплатный проект Supabase вместо общего: <a href="https://github.com/nanomolydev/vzor/blob/main/supabase/README.md">инструкция</a>.</p></div>
+      </article>
+      <article class="part rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0"/><path d="M11 19a5 5 0 0 1 10 0"/></svg></div>
+        <div><h3>Совместный просмотр</h3><p>Между друзьями идут только состояние плеера, чат и голос. Пока кто-то говорит, фильм становится тише, при долгом разговоре встаёт на паузу. Если у друзей разные версии видео, Vzor сравнивает звук и находит ту же сцену.</p></div>
+      </article>
+      <article class="part rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1"/></svg></div>
+        <div><h3>Передача по Wi-Fi</h3><p>Видео идёт напрямую между твоими устройствами в одной сети, без облаков. Устройства находят друг друга через твой аккаунт и сразу кладут файл в «Загрузки».</p></div>
+      </article>
+      <article class="part rv">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></div>
+        <div><h3>Обновления</h3><p>Небольшие исправления приходят сами в фоне и включаются при следующем запуске. О новой версии приложение скажет и поставит её.</p></div>
+      </article>
+    </div>
   </section>
 </div>
 
 <div class="wrap">
-  <section id="important" style="padding-top:24px;padding-bottom:24px">
+  <section id="important" style="padding-top:24px;padding-bottom:16px">
     <div class="fine rv">
-      <h2><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.6-3.3 8.3-8 9-4.7-.7-8-4.4-8-9V6z"/><path d="M12 8v4"/><path d="M12 15.5h.01"/></svg>Важно</h2>
-      <ul>
-        <li><b>Неофициальный клиент сайта kinogo-films.vip.</b>Проект никак не связан с этим сайтом, его владельцами или плеерами, которые встроены на сайт.</li>
-        <li><b>Не хранит и не раздаёт фильмы.</b>Каталог, описания, постеры и видео загружаются с сайта и его плееров на устройство пользователя, так же как в браузере.</li>
-        <li><b>За содержимое сайта отвечают его владельцы.</b>Если ты правообладатель, обращайся к сайту. Если считаешь, что что-то в репозитории Vzor нарушает твои права, <a href="https://github.com/nanomolydev/vzor/issues">открой issue</a>.</li>
-        <li><b>Загрузки для личного просмотра.</b>Все названия продуктов, логотипы и товарные знаки принадлежат их владельцам и используются только для обозначения.</li>
-      </ul>
+      <p><b>Неофициальный клиент сайта kinogo-films.vip.</b>Проект никак не связан с этим сайтом, его владельцами или плеерами, которые встроены на сайт.</p>
+      <p><b>Не хранит и не раздаёт фильмы.</b>Каталог, описания, постеры и видео загружаются с сайта и его плееров на устройство пользователя, так же как в браузере.</p>
+      <p><b>За содержимое сайта отвечают его владельцы.</b>Если ты правообладатель, обращайся к сайту. Если что-то в репозитории Vzor нарушает твои права, <a href="https://github.com/nanomolydev/vzor/issues">открой issue</a>.</p>
+      <p><b>Загрузки для личного просмотра.</b>Все названия продуктов, логотипы и товарные знаки принадлежат их владельцам и используются только для обозначения.</p>
     </div>
   </section>
 </div>
@@ -442,10 +410,9 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
     </g>
   </svg>
   <div class="wrap">
-    <p>Смотри без рекламы. Вместе с друзьями или в самолёте без интернета.</p>
     <div class="btns">
       <a class="btn primary" href="#download">Скачать бесплатно</a>
-      <a class="btn" href="https://github.com/nanomolydev/vzor">GitHub</a>
+      <a class="btn ghost" href="https://github.com/nanomolydev/vzor">GitHub</a>
     </div>
   </div>
 </section>
@@ -453,7 +420,7 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
 
 <footer>
   <div class="wrap row">
-    <a class="logo" href="./"><img src="icon.png" alt="" width="28" height="28">Vzor</a>
+    <a class="logo" href="./"><svg aria-hidden="true"><use href="#v-logo"/></svg>Vzor</a>
     <span>Открытый проект, бесплатно и без рекламы.</span>
     <nav>
       <a href="https://github.com/nanomolydev/vzor">GitHub</a>
@@ -462,6 +429,7 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
     </nav>
   </div>
 </footer>
+<div class="toast" id="toast">Адрес источника скопирован</div>
 
 <script>
 (function(){
@@ -472,8 +440,19 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
   else if(/Mac/i.test(p+u))os="mac";
   else if(/Win/i.test(p+u))os="windows";
   else if(/Linux|X11/i.test(p+u))os="linux";
-  var c=os&&document.querySelector('.dl [data-os="'+os+'"]');
-  if(c){c.classList.add("mine");c.parentNode.classList.add("has-mine");c.parentNode.insertBefore(c,c.parentNode.firstChild);}
+  var c=os&&document.querySelector('.grid5 [data-os="'+os+'"]');
+  if(c){c.classList.add("mine");c.parentNode.insertBefore(c,c.parentNode.firstChild);}
+
+  // The LiveContainer source, to paste in its Sources.
+  var toast=document.getElementById("toast");
+  [].forEach.call(document.querySelectorAll("[data-copy]"),function(b){
+    b.addEventListener("click",function(){
+      var t=b.getAttribute("data-copy");
+      var done=function(){toast.classList.add("on");setTimeout(function(){toast.classList.remove("on")},1800)};
+      if(navigator.clipboard)navigator.clipboard.writeText(t).then(done,function(){prompt("Адрес источника:",t)});
+      else prompt("Адрес источника:",t);
+    });
+  });
 
   var still=!!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches)||/[?&]still\b/.test(location.search);
   var NS="http://www.w3.org/2000/svg";
@@ -482,26 +461,12 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
   var rv=[].slice.call(document.querySelectorAll(".rv"));
   rv.forEach(function(el){
     var sib=[].filter.call(el.parentNode.children,function(x){return x.classList.contains("rv")});
-    el.style.setProperty("--d",(Math.min(sib.indexOf(el),5)*0.07)+"s");
+    el.style.setProperty("--d",(Math.min(sib.indexOf(el),7)*0.06)+"s");
   });
   if("IntersectionObserver" in window&&!still){
     var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("in");io.unobserve(e.target);}})},{rootMargin:"0px 0px -8% 0px",threshold:.08});
     rv.forEach(function(el){io.observe(el)});
   }else rv.forEach(function(el){el.classList.add("in")});
-
-  // Scroll: the "how it works" line fills and lights its steps.
-  var steps=document.querySelector(".steps"),dots=[].slice.call(document.querySelectorAll(".step")),ticking=false;
-  function onScroll(){
-    ticking=false;
-    if(steps){
-      var r=steps.getBoundingClientRect(),mid=innerHeight*.62;
-      steps.style.setProperty("--fill",still?1:Math.max(0,Math.min(1,(mid-r.top)/r.height)));
-      dots.forEach(function(d){d.classList.toggle("lit",still||d.getBoundingClientRect().top+28<mid)});
-    }
-  }
-  addEventListener("scroll",function(){if(!ticking){ticking=true;requestAnimationFrame(onScroll)}},{passive:true});
-  addEventListener("resize",onScroll);
-  onScroll();
 
   // The app's opening: the play button is pressed, the small triangle flies off and what is
   // left is the Vzor mark; with "zor" the V moves aside and the word writes itself.

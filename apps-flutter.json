@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.10",
+          "version": "2.9.11",
           "date": "2026-12-03",
-          "localizedDescription": "CI: a refused tag push no longer drops the iPhone and Mac files; 2.9.10",
+          "localizedDescription": "Launch animation: the play button is pressed, a piece flies off, the V writes \"zor\"; 2.9.11",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 25073325,
+          "size": 25076081,
           "minOSVersion": "15.0"
         }
       ]

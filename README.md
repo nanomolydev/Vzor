@@ -5,6 +5,10 @@
 <h1 align="center">Vzor</h1>
 
 <p align="center">
+  <b>English</b> · <a href="README.ru.md">Русский</a>
+</p>
+
+<p align="center">
   An unofficial client for <b>kinogo-films.vip</b> on iPhone, Android, Mac, Windows and Linux.<br>
   Catalog, search, player, a synced watchlist, downloads, and watching together with voice chat.
 </p>

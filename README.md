@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/nanomolydev/vzor/releases/tag/flutter-latest"><b>Скачать</b></a> ·
+  <a href="https://nanomolydev.github.io/vzor/">Сайт</a> ·
   <a href="#установка">Установка</a> ·
   <a href="#как-это-работает">Как это работает</a> ·
   <a href="#важно">Важно</a>

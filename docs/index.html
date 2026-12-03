@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vzor: кино, сериалы и аниме без рекламы на iPhone, Android, Mac, Windows и Linux</title>
-<meta name="description" content="Vzor: бесплатное приложение с открытым кодом для просмотра фильмов, сериалов, мультфильмов и аниме без рекламы. Загрузки для просмотра офлайн, синхронизация между устройствами, свой плеер с озвучкой и качеством до 1080p. iPhone, Android, Mac, Windows, Linux.">
+<meta name="description" content="Vzor: бесплатное приложение с открытым кодом для просмотра фильмов, сериалов, мультфильмов и аниме без рекламы. Совместный просмотр с голосовым чатом, загрузки для просмотра офлайн, синхронизация между устройствами, свой плеер с озвучкой и качеством до 1080p. iPhone, Android, Mac, Windows, Linux.">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#0D0D0F">
 <link rel="canonical" href="https://nanomolydev.github.io/vzor/">
@@ -16,7 +16,7 @@
 <meta property="og:locale" content="ru_RU">
 <meta property="og:site_name" content="Vzor">
 <meta property="og:title" content="Vzor: кино, сериалы и аниме без рекламы">
-<meta property="og:description" content="Бесплатное приложение для iPhone, Android, Mac, Windows и Linux: без рекламы, загрузки целых сезонов, синхронизация «Моего» между устройствами, свой плеер до 1080p.">
+<meta property="og:description" content="Бесплатное приложение для iPhone, Android, Mac, Windows и Linux: без рекламы, совместный просмотр с друзьями и голосовым чатом, загрузки целых сезонов, синхронизация «Моего» между устройствами, свой плеер до 1080p.">
 <meta property="og:url" content="https://nanomolydev.github.io/vzor/">
 <meta property="og:image" content="https://nanomolydev.github.io/vzor/og.png">
 <meta property="og:image:width" content="1200">
@@ -24,7 +24,7 @@
 <meta property="og:image:alt" content="Vzor: кино, сериалы и аниме без рекламы">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Vzor: кино, сериалы и аниме без рекламы">
-<meta name="twitter:description" content="Бесплатное приложение для iPhone, Android, Mac, Windows и Linux: без рекламы, загрузки, синхронизация между устройствами, свой плеер.">
+<meta name="twitter:description" content="Бесплатное приложение для iPhone, Android, Mac, Windows и Linux: без рекламы, совместный просмотр, загрузки, синхронизация между устройствами, свой плеер.">
 <meta name="twitter:image" content="https://nanomolydev.github.io/vzor/og.png">
 
 <script type="application/ld+json">
@@ -35,7 +35,8 @@
   "url": "https://nanomolydev.github.io/vzor/",
   "image": "https://nanomolydev.github.io/vzor/icon.png",
   "screenshot": "https://nanomolydev.github.io/vzor/og.png",
-  "description": "Бесплатное приложение с открытым кодом для просмотра фильмов, сериалов, мультфильмов и аниме без рекламы: загрузки для просмотра офлайн, синхронизация между устройствами, свой плеер.",
+  "description": "Бесплатное приложение с открытым кодом для просмотра фильмов, сериалов, мультфильмов и аниме без рекламы: совместный просмотр с голосовым чатом, загрузки для просмотра офлайн, синхронизация между устройствами, свой плеер.",
+  "softwareVersion": "2.9.11",
   "applicationCategory": "MultimediaApplication",
   "operatingSystem": "iOS, Android, macOS, Windows, Linux",
   "inLanguage": "ru",
@@ -150,7 +151,7 @@ footer nav a{margin:0 18px 0 0}
   <section class="hero">
     <img class="icon" src="icon.png" alt="Значок приложения Vzor" width="120" height="120">
     <h1>Кино, сериалы, мультфильмы и аниме <span class="g">без рекламы</span></h1>
-    <p class="lead">Vzor: бесплатное приложение с открытым кодом для iPhone, Android, Mac, Windows и Linux. Смотри онлайн или скачивай целые сезоны, а «Моё» и прогресс просмотра сами синхронизируются между всеми твоими устройствами.</p>
+    <p class="lead">Vzor: бесплатное приложение с открытым кодом для iPhone, Android, Mac, Windows и Linux. Смотри онлайн, вместе с друзьями или скачивай целые сезоны, а «Моё» и прогресс просмотра сами синхронизируются между всеми твоими устройствами.</p>
     <div class="btns">
       <a class="btn primary" href="#download">Скачать бесплатно</a>
       <a class="btn" href="https://github.com/nanomolydev/vzor">Исходный код на GitHub</a>
@@ -178,6 +179,7 @@ footer nav a{margin:0 18px 0 0}
           <li>фильм или весь сезон одним нажатием</li>
           <li>выбор серий, озвучки и качества</li>
           <li>докачка после обрыва связи</li>
+          <li>серию можно смотреть, пока она ещё скачивается</li>
           <li>просмотр без интернета: в дороге, в самолёте, на даче</li>
         </ul>
       </article>
@@ -195,15 +197,21 @@ footer nav a{margin:0 18px 0 0}
       </article>
 
       <article class="card">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></div>
+        <h3>Каталог и умный поиск</h3>
+        <p>Главная с подборками, жанры, годы и студии. Поиск понимает опечатки и текст, набранный не в той раскладке: «ghbdtn» найдёт то же, что «привет».</p>
+      </article>
+
+      <article class="card">
         <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg></div>
         <h3>Свой плеер</h3>
-        <p>Сам находит рабочий источник и переключается на запасной, если один не отвечает. Выбор озвучки и качества до 1080p, продолжение с места остановки, автоматическая следующая серия.</p>
+        <p>Сам выбирает рабочий источник из трёх (CCDN, KINOGO, ACDN) и переключается на запасной, если один не отвечает. Выбор озвучки и качества до 1080p, продолжение с места остановки, автоматическая следующая серия и кнопка «Пропустить заставку». На компьютерах есть «картинка в картинке»: маленькое окно с видео поверх всех окон.</p>
       </article>
 
       <article class="card">
         <div class="ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0"/><path d="M11 19a5 5 0 0 1 10 0"/></svg></div>
-        <h3>Совместный просмотр <span class="badge">скоро</span></h3>
-        <p>Смотри вместе с друзьями на расстоянии: общая пауза и перемотка у всех сразу и чат прямо во время фильма.</p>
+        <h3>Совместный просмотр <span class="badge">новое</span></h3>
+        <p>Смотри вместе с друзьями на расстоянии: создай комнату и отправь ссылку. Пауза и перемотка сразу у всех, чат и голосовой чат с шумоподавлением. Пока кто-то говорит, фильм становится тише, а при долгом разговоре встаёт на паузу. Видео остаётся синхронным, даже если у друзей разные плееры.</p>
       </article>
 
       <article class="card">
@@ -241,9 +249,10 @@ footer nav a{margin:0 18px 0 0}
 
       <article class="card" data-os="mac">
         <h3>Mac <span class="badge you">твоё устройство</span></h3>
-        <p class="how">Перетащить в «Программы». Сборка без подписи, поэтому первый запуск через правый клик и «Открыть».</p>
+        <p class="how">DMG: перетащить Vzor в «Программы». PKG: установщик сам положит его в «Программы». Сборка без подписи, поэтому первый запуск (и открытие PKG) через правый клик и «Открыть».</p>
         <div class="files">
           <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-macos.dmg">Скачать .dmg</a>
+          <a class="btn" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-macos.pkg">Установщик .pkg</a>
         </div>
       </article>
 
@@ -257,9 +266,10 @@ footer nav a{margin:0 18px 0 0}
 
       <article class="card" data-os="linux">
         <h3>Linux <span class="badge you">твоё устройство</span></h3>
-        <p class="how">Распаковать и запустить <code>bundle/vzor</code>. Для видео нужен mpv: <code>sudo apt install libmpv2</code>.</p>
+        <p class="how">AppImage: один файл, всё нужное уже внутри. Сделать исполняемым (<code>chmod +x Vzor-linux-x86_64.AppImage</code>) и запустить. Или архив: распаковать и запустить <code>bundle/vzor</code>.</p>
         <div class="files">
-          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x64.tar.gz">Скачать .tar.gz</a>
+          <a class="btn primary" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x86_64.AppImage">Скачать AppImage</a>
+          <a class="btn" href="https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-linux-x64.tar.gz">Архив .tar.gz</a>
         </div>
       </article>
 
@@ -285,6 +295,7 @@ footer nav a{margin:0 18px 0 0}
       <li><b>Видео</b> берётся из тех же плееров, что встроены на сайт, и играет во встроенном плеере на основе mpv.</li>
       <li><b>Синхронизация</b> хранит только твои списки и прогресс просмотра. Вход по почте.</li>
       <li><b>Передача по Wi-Fi</b> идёт напрямую между твоими устройствами в одной сети.</li>
+      <li><b>Совместный просмотр</b> передаёт между друзьями только состояние плеера, чат и голос. Если у друзей разные версии видео, приложение сравнивает звук и находит ту же сцену.</li>
     </ol>
   </section>
 </div>
@@ -298,7 +309,7 @@ footer nav a{margin:0 18px 0 0}
         <li><b>Приложение не хранит, не загружает на свои серверы и не раздаёт фильмы и сериалы.</b> Каталог, описания, постеры и видео загружаются с сайта и его плееров на устройство пользователя, так же как в браузере.</li>
         <li><b>За содержимое сайта отвечают его владельцы.</b> Если ты правообладатель, обращайся к сайту. Если считаешь, что что-то в репозитории Vzor нарушает твои права, <a href="https://github.com/nanomolydev/vzor/issues">открой issue</a>.</li>
         <li><b>Загрузки предназначены для личного просмотра.</b></li>
-        <li>Названия и товарные знаки принадлежат их владельцам.</li>
+        <li>Все названия продуктов, логотипы и товарные знаки принадлежат их владельцам и используются только для обозначения.</li>
       </ul>
     </div>
   </section>

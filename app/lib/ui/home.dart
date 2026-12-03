@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/posters.dart';
 import '../core/site.dart';
 import 'library_screen.dart';
 import 'widgets.dart';
@@ -89,6 +90,10 @@ class _HomeScreenState extends State<HomeScreen> {
       'latest': latest.map((e) => e.toJson()).toList(),
       'rows': {for (final r in rows) r.path: r.items.map((e) => e.toJson()).toList()},
     });
+    // The site lists only small covers; the big pictures at the top get the sharp ones from their
+    // title pages, in the background once the screen is loaded.
+    unawaited(Future.delayed(const Duration(seconds: 2),
+        () => Posters.fetch(carousel, (url) => SiteClient.shared.detail(url, quiet: true))));
   }
 
   void _openCategory(String title, String path) {
@@ -278,7 +283,12 @@ class ContinueCard extends StatelessWidget {
               height: 110,
               width: 220,
               child: Stack(fit: StackFit.expand, children: [
-                NetImage(entry.episode.poster ?? entry.media.poster, fallback: entry.media.thumb),
+                NetImage(
+                  // The episode's own picture, else the title's cover (history saved before 2.9.12 may
+                  // hold a "data:" placeholder as the episode's picture).
+                  [entry.episode.poster, entry.media.poster, entry.media.thumb].firstWhere(NetImage.usable, orElse: () => '') ?? '',
+                  fallback: NetImage.usable(entry.media.poster) ? entry.media.poster : entry.media.thumb,
+                ),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(

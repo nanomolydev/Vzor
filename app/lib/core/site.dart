@@ -90,7 +90,7 @@ class SiteClient {
     }
   }
 
-  Future<String> _viaWebView(String url) async {
+  Future<String> _viaWebView(String url, {bool quiet = false}) async {
     final l = await _acquire();
     try {
       var page = await l.load(url);
@@ -100,6 +100,7 @@ class SiteClient {
         page = await l.html();
       }
       if (SiteParser.isChallenge(page)) {
+        if (quiet) throw SiteError.challenge;
         Diag.log('site', 'challenge', {'url': url});
         final v = Verification(url);
         verification.value = v;
@@ -134,12 +135,14 @@ class SiteClient {
     return r.body;
   }
 
-  Future<PageData> page(String url, {Duration maxAge = const Duration(minutes: 15)}) async {
+  /// [quiet]: for loads the user didn't ask for; a "not a robot" check fails it instead of
+  /// showing up.
+  Future<PageData> page(String url, {Duration maxAge = const Duration(minutes: 15), bool quiet = false}) async {
     final hit = _cache[url];
     if (hit != null && DateTime.now().difference(hit.$1) < maxAge) return hit.$2;
     final started = DateTime.now();
     try {
-      final text = hasWebView ? await _viaWebView(url) : await _direct(url);
+      final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _direct(url);
       final data = SiteParser.parse(text, url);
       Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, 'ms': Diag.ms(started)});
       _cache[url] = (DateTime.now(), data);
@@ -157,8 +160,8 @@ class SiteClient {
   Future<PageData> search(String query, int n) => page(
       '$base/index.php?do=search&subaction=search&search_start=$n&full_search=0&result_from=${(n - 1) * 10 + 1}&story=${Uri.encodeQueryComponent(query)}');
 
-  Future<MediaDetail> detail(String url) async {
-    final d = (await page(url)).detail;
+  Future<MediaDetail> detail(String url, {bool quiet = false}) async {
+    final d = (await page(url, quiet: quiet)).detail;
     if (d == null) throw SiteError.blocked;
     Posters.remember(d.thumbPoster, d.poster);
     return d;

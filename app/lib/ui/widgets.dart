@@ -16,28 +16,45 @@ class AppColors {
   static const secondary = Color(0x99FFFFFF);
 }
 
+/// A cover from the site: the sharp version once it is known (switched to without a
+/// blank in between), [fallback] when [url] is missing or fails.
 class NetImage extends StatelessWidget {
   const NetImage(this.url, {super.key, this.fallback = '', this.fit = BoxFit.cover});
   final String url;
   final String fallback;
   final BoxFit fit;
 
+  /// Only real links: players put a 1×1 "data:" placeholder where a picture is lazy-loaded.
+  static bool usable(String? u) => u != null && (u.startsWith('https://') || u.startsWith('http://'));
+
   @override
   Widget build(BuildContext context) {
-    final u = Posters.best(url.isNotEmpty ? url : fallback);
-    if (u.isEmpty) return const ColoredBox(color: AppColors.card);
-    Widget placeholder() => const ColoredBox(color: AppColors.card);
-    return Image.network(
-      u,
-      fit: fit,
-      headers: SiteClient.shared.imageHeaders,
-      gaplessPlayback: true,
-      frameBuilder: (context, child, frame, sync) => sync || frame != null
-          ? AnimatedOpacity(opacity: 1, duration: const Duration(milliseconds: 200), child: child)
-          : placeholder(),
-      errorBuilder: (_, _, _) => fallback.isNotEmpty && u != fallback
-          ? Image.network(fallback, fit: fit, headers: SiteClient.shared.imageHeaders, errorBuilder: (_, _, _) => placeholder())
-          : placeholder(),
+    const placeholder = ColoredBox(color: AppColors.card);
+    final first = usable(url) ? url : (usable(fallback) ? fallback : '');
+    if (first.isEmpty) return placeholder;
+    return ValueListenableBuilder<int>(
+      valueListenable: Posters.changed,
+      builder: (context, _, _) {
+        final u = Posters.best(first);
+        Widget image(String link, Widget Function() onError) => Image(
+              image: NetworkImage(link, headers: SiteClient.shared.imageHeaders),
+              fit: fit,
+              width: double.infinity,
+              height: double.infinity,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              // Until the first picture is in, the grey box shows under it; when the link changes,
+              // the old picture stays (gapless) instead of a blank.
+              frameBuilder: (context, child, frame, sync) =>
+                  frame == null && !sync ? Stack(fit: StackFit.expand, children: [placeholder, child]) : child,
+              errorBuilder: (_, _, _) => onError(),
+            );
+        return image(u, () {
+          if (u != first) return image(first, () => placeholder);
+          if (usable(fallback) && fallback != first) return image(fallback, () => placeholder);
+          return placeholder;
+        });
+      },
     );
   }
 }

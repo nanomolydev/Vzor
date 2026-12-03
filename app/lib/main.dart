@@ -43,6 +43,10 @@ Future<void> main(List<String> args) async {
   await TransferServer.shared.init();
   await Settings.shared.load();
   await Posters.load();
+  // Room for a few screens of covers in memory, so scrolling back doesn't load them again.
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 2000
+    ..maximumSizeBytes = 256 << 20;
   PackageInfo.fromPlatform().then((i) => WatchParty.appVersion = '${i.version}+${i.buildNumber}');
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Links.init(args); // invite links: vzor://join/CODE and the join page

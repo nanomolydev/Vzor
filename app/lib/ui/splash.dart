@@ -9,7 +9,7 @@ import 'widgets.dart';
 /// like a button, and the press itself knocks out the small triangle cut out of the Vzor mark,
 /// which falls away. What is left is the "V": it moves aside while "zor" writes itself next to it (the logo of brand/vzor-logo.svg), a glint
 /// runs across, and the view flies through it into the app (already loading underneath).
-/// Plays once per launch, ~3.3 s; only the end with reduced motion.
+/// Plays once per launch, 2 s; only the end with reduced motion.
 class Splash extends StatefulWidget {
   const Splash({super.key});
 
@@ -30,7 +30,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
     if (!_done) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (MediaQuery.of(context).disableAnimations) _c.value = 2850 / _total;
+        if (MediaQuery.of(context).disableAnimations) _c.value = 1700 / _total;
         _c.forward().whenComplete(() {
           if (mounted) setState(() => _done = true);
         });
@@ -44,7 +44,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
-  static const _total = 3300; // ms
+  static const _total = 2000; // ms
 
   /// How far along [a]..[b] (ms from the start) the animation is, 0 to 1.
   static double _in(double ms, double a, double b, [Curve c = Curves.linear]) =>
@@ -58,30 +58,30 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
         animation: _c,
         builder: (context, _) {
           final t = _c.value * _total;
-          final appear = _in(t, 0, 400, Curves.easeOutBack);
+          final appear = _in(t, 0, 260, Curves.easeOutBack);
           // Pressed like a button: in, then back with a bounce, and that knocks the piece out.
-          final press = _in(t, 450, 570, Curves.easeOut) * (1 - _in(t, 570, 800, Curves.easeOutBack));
+          final press = _in(t, 280, 360, Curves.easeOut) * (1 - _in(t, 360, 520, Curves.easeOutBack));
           // The mark jolts a little as the piece goes.
-          final recoil = sin(pi * _in(t, 570, 870)) * 0.04;
-          final exit = _in(t, 2850, 3300, Curves.easeInCubic);
+          final recoil = sin(pi * _in(t, 360, 560)) * 0.04;
+          final exit = _in(t, 1700, 2000, Curves.easeInCubic);
           final scale = (0.6 + 0.4 * appear - 0.14 * press + recoil) * (1 + 9 * exit);
           final width = min(MediaQuery.sizeOf(context).width * 0.62, 380.0);
           return Container(
-            color: AppColors.bg.withValues(alpha: 1 - _in(t, 2900, 3300, Curves.easeOut)),
+            color: AppColors.bg.withValues(alpha: 1 - _in(t, 1730, 2000, Curves.easeOut)),
             alignment: Alignment.center,
             child: Opacity(
-              opacity: _in(t, 0, 200) * (1 - _in(t, 2950, 3300)),
+              opacity: _in(t, 0, 130) * (1 - _in(t, 1760, 2000)),
               child: Transform.scale(
                 scale: scale,
                 child: CustomPaint(
                   size: Size(width, width * _LogoPainter.box.height / _LogoPainter.box.width),
                   painter: _LogoPainter(
                     press: press,
-                    fall: _in(t, 500, 1400),
-                    slide: _in(t, 1350, 2000, Curves.easeInOutCubic),
-                    write: _in(t, 1500, 2450, Curves.easeInOut),
-                    glow: _in(t, 1650, 2200) - 0.6 * _in(t, 2200, 2850),
-                    sheen: t < 2250 || t > 2900 ? null : _in(t, 2250, 2900, Curves.easeInOut),
+                    fall: _in(t, 320, 950),
+                    slide: _in(t, 780, 1180, Curves.easeInOutCubic),
+                    write: _in(t, 860, 1420, Curves.easeInOut),
+                    glow: _in(t, 950, 1300) - 0.6 * _in(t, 1300, 1700),
+                    sheen: t < 1330 || t > 1730 ? null : _in(t, 1330, 1730, Curves.easeInOut),
                   ),
                 ),
               ),

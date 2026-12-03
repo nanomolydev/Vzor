@@ -84,7 +84,8 @@ class CollapsClient {
               number: int.tryParse(epNum)?.toString() ?? epNum,
               title: '$epNum серия',
               duration: (e['duration'] as num?)?.toDouble() ?? 0,
-              poster: e['poster'] as String?,
+              // Some episodes have a 1×1 "data:" placeholder instead of a picture.
+              poster: '${e['poster'] ?? ''}'.startsWith('http') ? e['poster'] as String : null,
               sources: [
                 EpisodeSource(
                   provider: Provider.collaps,

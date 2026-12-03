@@ -161,7 +161,10 @@ class Updater extends ChangeNotifier {
               ? 'Vzor-macos.dmg'
               : Platform.isWindows
                   ? 'Vzor-windows.zip'
-                  : 'Vzor-linux-x64.tar.gz';
+                  // Started from the AppImage (it sets APPIMAGE): the new AppImage.
+                  : Platform.environment.containsKey('APPIMAGE')
+                      ? 'Vzor-linux-x86_64.AppImage'
+                      : 'Vzor-linux-x64.tar.gz';
 
   /// iOS: hands the IPA to LiveContainer; elsewhere the browser downloads the new build.
   Future<void> install() async {

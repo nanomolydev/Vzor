@@ -24,6 +24,7 @@ import 'ui/downloads_screen.dart';
 import 'ui/home.dart';
 import 'ui/library_screen.dart';
 import 'ui/settings_screen.dart';
+import 'ui/splash.dart';
 import 'ui/web_player.dart';
 import 'ui/widgets.dart';
 
@@ -92,7 +93,14 @@ class VzorApp extends StatelessWidget {
         snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
         useMaterial3: true,
       ),
-      builder: (context, child) => PlayerHost(key: PlayerHost.hostKey, child: child!),
+      builder: (context, child) => Stack(
+        textDirection: TextDirection.ltr,
+        fit: StackFit.expand,
+        children: [
+          PlayerHost(key: PlayerHost.hostKey, child: child!),
+          const Positioned.fill(child: Splash()),
+        ],
+      ),
       home: const RootScreen(),
     );
   }

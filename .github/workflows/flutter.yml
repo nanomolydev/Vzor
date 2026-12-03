@@ -170,6 +170,10 @@ jobs:
           cp -R build/macos/Build/Products/Release/Vzor.app dmg/
           ln -s /Applications dmg/Applications
           hdiutil create -volname Vzor -srcfolder dmg -ov -format UDZO ../out/Vzor-macos.dmg
+          # The same app as an installer: puts Vzor.app into Applications.
+          pkgbuild --component build/macos/Build/Products/Release/Vzor.app --install-location /Applications \
+            --identifier "$(defaults read "$PWD/build/macos/Build/Products/Release/Vzor.app/Contents/Info" CFBundleIdentifier)" \
+            --version "${{ steps.macmode.outputs.ver }}" ../out/Vzor-macos.pkg
       - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: macos, path: out/* }
@@ -328,6 +332,32 @@ jobs:
         run: |
           mkdir -p ../out
           tar -C build/linux/x64/release -czf ../out/Vzor-linux-x64.tar.gz bundle
+      # One file that runs on most Linux systems: the bundle with mpv and its libraries inside. The
+      # desktop's own GTK and graphics stay in use (they must match the system).
+      - if: steps.mode.outputs.mode != 'patch'
+        continue-on-error: true
+        env: { APPIMAGE_EXTRACT_AND_RUN: 1 }
+        run: |
+          base=https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous
+          curl -fsSL -o /tmp/linuxdeploy "$base/linuxdeploy-x86_64.AppImage"
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/linuxdeploy /tmp/appimagetool
+          rm -rf AppDir && mkdir -p AppDir/usr/bin
+          cp -a build/linux/x64/release/bundle/. AppDir/usr/bin/
+          printf '[Desktop Entry]\nType=Application\nName=Vzor\nComment=Kinogo client\nExec=vzor %%U\nIcon=vzor\nCategories=AudioVideo;Video;Player;\nMimeType=x-scheme-handler/vzor;\nTerminal=false\n' > /tmp/vzor.desktop
+          cp ../brand/vzor-icon.svg /tmp/vzor.svg
+          ex=""
+          for l in 'libgtk-3.so*' 'libgdk-3.so*' 'libgdk_pixbuf-2.0.so*' 'libglib-2.0.so*' 'libgobject-2.0.so*' 'libgio-2.0.so*' \
+                   'libgmodule-2.0.so*' 'libpango*' 'libcairo*' 'libatk*' 'libatspi.so*' 'libharfbuzz.so*' 'libepoxy.so*' \
+                   'libwayland-*' 'libxkbcommon*' 'libdbus-1.so*' 'libsystemd.so*' 'libvulkan.so*' 'libdrm.so*' 'libgbm.so*' \
+                   'libva*.so*' 'libvdpau.so*' 'libpulse*.so*' 'libasound.so*'; do ex="$ex --exclude-library=$l"; done
+          /tmp/linuxdeploy --appdir AppDir -e AppDir/usr/bin/vzor --deploy-deps-only AppDir/usr/bin/lib \
+            -d /tmp/vzor.desktop -i /tmp/vzor.svg $ex
+          # Flutter finds lib/ and data/ next to the program, so AppRun starts it where it is.
+          rm -f AppDir/AppRun
+          printf '#!/bin/sh\nhere="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$here/usr/bin/lib:$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$here/usr/bin/vzor" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          ARCH=x86_64 /tmp/appimagetool AppDir ../out/Vzor-linux-x86_64.AppImage
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: linux, path: out/* }

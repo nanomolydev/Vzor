@@ -14,6 +14,10 @@ on:
         description: 'Apple machine type (macos-15, macos-26, macos-14); another pool helps when one is busy'
         required: false
         default: 'macos-15'
+      flutter:
+        description: 'Flutter revision for Shorebird (all systems of one version must use the same; empty: Shorebird default)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -109,7 +113,7 @@ jobs:
       - if: steps.mode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          bash ../.github/retry.sh shorebird release android --artifact apk --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release android --artifact apk ${{ github.event.inputs.flutter && format('--flutter-version={0} ', github.event.inputs.flutter) || '' }}--no-confirm -- --no-tree-shake-icons
           mkdir -p ../out
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-android-arm64.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-android-armv7.apk
@@ -155,7 +159,7 @@ jobs:
       - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          bash ../.github/retry.sh shorebird release macos --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release macos ${{ github.event.inputs.flutter && format('--flutter-version={0} ', github.event.inputs.flutter) || '' }}--no-confirm -- --no-tree-shake-icons
           git tag "sb-macos-${{ steps.macmode.outputs.ver }}" && git push origin "sb-macos-${{ steps.macmode.outputs.ver }}"
       - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
@@ -203,7 +207,7 @@ jobs:
       - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode == 'release'"
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          bash ../.github/retry.sh shorebird release ios --no-codesign --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release ios --no-codesign ${{ github.event.inputs.flutter && format('--flutter-version={0} ', github.event.inputs.flutter) || '' }}--no-confirm -- --no-tree-shake-icons
           mkdir -p ../out Payload
           cp -r build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app Payload/Vzor.app
           zip -qry ../out/Vzor-ios-unsigned.ipa Payload
@@ -270,7 +274,7 @@ jobs:
         shell: bash
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          bash ../.github/retry.sh shorebird release windows --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release windows ${{ github.event.inputs.flutter && format('--flutter-version={0} ', github.event.inputs.flutter) || '' }}--no-confirm -- --no-tree-shake-icons
           git tag "sb-windows-${{ steps.mode.outputs.ver }}" && git push origin "sb-windows-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         shell: bash
@@ -315,7 +319,7 @@ jobs:
       - if: steps.mode.outputs.mode == 'release'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: |
-          bash ../.github/retry.sh shorebird release linux --no-confirm -- --no-tree-shake-icons
+          bash ../.github/retry.sh shorebird release linux ${{ github.event.inputs.flutter && format('--flutter-version={0} ', github.event.inputs.flutter) || '' }}--no-confirm -- --no-tree-shake-icons
           git tag "sb-linux-${{ steps.mode.outputs.ver }}" && git push origin "sb-linux-${{ steps.mode.outputs.ver }}"
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }

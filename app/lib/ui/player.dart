@@ -205,28 +205,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _fpBusy = false;
 
   void _onAlign(String event, String from, Map p) async {
-    if (p['url'] != widget.media.url || p['ep'] != episode.id || p['at'] is! num) return;
+    if (p['at'] is! num) return;
     final at = (p['at'] as num).toDouble();
     if (event == 'fp-ask') {
+      final base = {'url': p['url'], 'ep': p['ep'], 'prov': p['prov'], 'at': at};
+      // Every refusal is said out loud: the asker's log is the only one anybody reads.
+      void refuse(String why) {
+        Diag.log('align', 'fp-refuse', {'why': why});
+        party.send('fp', {...base, 'err': why});
+      }
+      if (p['url'] != widget.media.url || p['ep'] != episode.id) {
+        return refuse('другая серия: ${episode.id}');
+      }
+      if (p['prov'] != _playingProv?.name) return refuse('играет ${_playingProv?.name}');
       final src = _playing;
-      if (p['prov'] != _playingProv?.name || _fpBusy) return;
+      if (src == null || !started) return refuse('видео ещё не идёт');
+      if (_fpBusy) return refuse('занят прошлым замером');
       _fpBusy = true;
-      final base = {'url': widget.media.url, 'ep': episode.id, 'prov': p['prov'], 'at': at};
+      party.send('fp-stage', {...base, 'stage': 'замеряю'});
       try {
-        if (src == null || !started) {
-          party.send('fp', {...base, 'err': 'not playing'});
-          return;
-        }
         final id = player.state.track.audio.id;
-        final line = await Aligner.known(AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id), at);
+        final line = await Aligner.known(AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id), at)
+            .timeout(const Duration(seconds: 60), onTimeout: () => const <double>[]);
         Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round()});
         if (!party.active) return;
-        party.send('fp', line.length >= 150 ? {...base, 'v': [for (final x in line) (x * 10).round()]} : {...base, 'err': 'short ${line.length}'});
+        if (line.length >= 150) {
+          party.send('fp', {...base, 'v': [for (final x in line) (x * 10).round()]});
+        } else {
+          refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
+        }
       } catch (e) {
-        party.send('fp', {...base, 'err': '$e'});
+        refuse('$e');
       } finally {
         _fpBusy = false;
       }
+    } else if (event == 'fp-stage') {
+      Diag.log('align', 'fp-stage', {'stage': '${p['stage']}'});
     } else {
       final w = _fpWait['${p['prov']}|${at.round()}'];
       if (w == null || w.isCompleted) return;
@@ -909,8 +923,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o.provider != Provider.alloha) _skips = const [];
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     final headers = acdnHeaders ?? Net.headers(o.provider);
-    _playing = o.offline ? null : AlignSource(url, headers);
-    _playingProv = o.offline ? null : o.provider;
+    // A downloaded file has its player's timeline and is the easiest thing to measure.
+    _playing = o.offline ? AlignSource(url, const {}) : AlignSource(url, headers);
+    _playingProv = o.offline ? _dl?.provider : o.provider;
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
   }
 

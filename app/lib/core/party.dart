@@ -388,6 +388,7 @@ class WatchParty extends ChangeNotifier {
         }
         onSignal?.call(event, from, p);
       case 'fp-ask':
+      case 'fp-stage':
       case 'fp':
         onAlign?.call(event, from, p);
       case 'hello':

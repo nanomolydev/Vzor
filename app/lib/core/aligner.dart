@@ -93,20 +93,26 @@ class Aligner {
       ]) {
         await np.setProperty(k, v);
       }
+      lastError = null;
+      p.stream.error.listen((e) => lastError = e);
       sub = p.stream.completed.listen((c) {
         if (c && !done.isCompleted) done.complete();
       });
       await p.open(Media(s.url, httpHeaders: s.headers, start: Duration(milliseconds: (from * 1000).round())));
       await done.future.timeout(const Duration(seconds: 45), onTimeout: () {});
     } catch (e) {
+      lastError = '$e';
       Diag.log('align', 'probe-failed', {'error': '$e'});
     } finally {
       await sub?.cancel();
-      // Closing the player closes the file.
-      await p.dispose();
+      // Closing the player closes the file (a hung close must not hang the measuring).
+      await p.dispose().timeout(const Duration(seconds: 5), onTimeout: () {});
     }
     try {
-      if (!file.existsSync()) return const [];
+      if (!file.existsSync()) {
+        lastError = 'файл звука не создан';
+        return const [];
+      }
       final bytes = file.readAsBytesSync();
       return AlignMath.fromWav(bytes);
     } catch (e) {
@@ -120,4 +126,7 @@ class Aligner {
   }
 
   static int _n = 0;
+
+  /// What went wrong in the last probe (said to friends who asked for a sound line).
+  static String? lastError;
 }

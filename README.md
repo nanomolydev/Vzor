@@ -40,7 +40,7 @@
 | Android | `Vzor-android-arm64.apk` | Открыть файл на телефоне и разрешить установку. Для старых 32-битных телефонов есть `armv7` |
 | Mac | `Vzor-macos.dmg` или `Vzor-macos.pkg` | DMG: перетащить в «Программы». PKG: установщик сам положит Vzor в «Программы». Сборка без подписи, поэтому первый запуск (и открытие PKG) через правый клик → «Открыть» |
 | Windows | `Vzor-windows.zip` | Распаковать и запустить `vzor.exe` |
-| Linux | `Vzor-linux-x86_64.AppImage` | Один файл, mpv уже внутри: `chmod +x Vzor-linux-x86_64.AppImage` и запустить. Или `Vzor-linux-x64.tar.gz`: распаковать и запустить `bundle/vzor`, для видео нужен mpv (`sudo apt install libmpv2`) |
+| Linux | `Vzor-linux-x86_64.AppImage` | Один файл, mpv уже внутри: `chmod +x Vzor-linux-x86_64.AppImage` и запустить. Или `Vzor-linux-x64.tar.gz`: распаковать и запустить `bundle/vzor`, mpv тоже внутри |
 
 ## Как это работает
 

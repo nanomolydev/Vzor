@@ -93,6 +93,7 @@ Vzor открыт, свободен и развивается вместе. Вм
 - **С чего начать:** задачи [good first issue](https://github.com/nanomolydev/vzor/labels/good%20first%20issue) и [help wanted](https://github.com/nanomolydev/vzor/labels/help%20wanted).
 - **Как прислать изменения:** [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Нашёл ошибку или есть идея:** [открой задачу](https://github.com/nanomolydev/vzor/issues/new).
+- **Нейросети:** Vzor пишется с нейросетью (Claude Code), и мы этого не скрываем. Pull request'ы, сделанные с ИИ, принимаются наравне с остальными, если ты сам их проверил.
 
 ## Важно
 

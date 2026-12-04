@@ -353,6 +353,7 @@ jobs:
         with: { path: files, merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}
+          PICK: ${{ github.event.inputs.platforms }}
         run: |
           ls -la files 2>/dev/null || true
           if [ -z "$(ls -A files 2>/dev/null)" ]; then echo "Only patches this time, no files to publish"; exit 0; fi
@@ -360,6 +361,24 @@ jobs:
             gh release create flutter-latest --title "Vzor" --notes "Сборки для всех устройств"
           gh release upload flutter-latest files/* --clobber
           # Written last: Android and desktop see a new version only once their files are uploaded.
+          # A build of some systems only (the "platforms" input) keeps "version" as it was and names
+          # its own under "platforms" (Platform.operatingSystem names, read by the app's updater).
           ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//; s/+.*//')
-          printf '{"version":"%s","notes":%s}\n' "$ver" "$(git log -1 --format=%s | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))')" > latest.json
+          gh release download flutter-latest -p latest.json -O old.json 2>/dev/null || echo '{}' > old.json
+          VER="$ver" NOTES="$(git log -1 --format=%s)" python3 - <<'PY'
+          import json, os
+          old = json.load(open('old.json'))
+          names = ['android', 'ios', 'macos', 'windows', 'linux']
+          pick = [p for p in os.environ.get('PICK', '').split() if p in names]
+          ver, notes = os.environ['VER'], os.environ['NOTES']
+          if not pick or len(set(pick)) == len(names):
+              new = {'version': ver, 'notes': notes}
+          else:
+              plats = dict(old.get('platforms') or {})
+              for p in pick:
+                  plats[p] = ver
+              new = {'version': old.get('version', ver), 'notes': notes, 'platforms': plats}
+          json.dump(new, open('latest.json', 'w'), ensure_ascii=False)
+          print(new)
+          PY
           gh release upload flutter-latest latest.json --clobber

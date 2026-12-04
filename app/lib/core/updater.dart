@@ -92,7 +92,10 @@ class Updater extends ChangeNotifier {
       } else {
         // Written after all other files are uploaded, so the APK or installer is already the new one.
         final j = jsonDecode(await _fetchLatest()) as Map;
-        latest = '${j['version']}';
+        // A release for some systems only names their version under "platforms"; "version" stays
+        // the one every system has.
+        final mine = j['platforms'] is Map ? (j['platforms'] as Map)[Platform.operatingSystem] : null;
+        latest = '${mine ?? j['version']}';
         notes = '${j['notes'] ?? ''}';
       }
       if (_newer(latest, current)) {

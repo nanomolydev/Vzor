@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.11",
-          "date": "2026-12-03",
-          "localizedDescription": "Launch animation: the play button is pressed, a piece flies off, the V writes \"zor\"; 2.9.11",
+          "version": "2.9.12",
+          "date": "2026-12-04",
+          "localizedDescription": "Linux: the site works again (vzor-web gets through the \"not a robot\" check); 2.9.12",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 25076081,
+          "size": 25083795,
           "minOSVersion": "15.0"
         }
       ]

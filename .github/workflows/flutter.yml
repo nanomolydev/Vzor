@@ -369,6 +369,8 @@ jobs:
           cp -a AppDir/usr/bin/. pkg/bundle/
           cp -an AppDir/usr/lib/. pkg/bundle/lib/  # Flutter's own plugin files stay as they are
           patchelf --set-rpath '$ORIGIN/lib' pkg/bundle/vzor
+          # vzor-web must not look next to itself: WebKit takes the system's libraries.
+          [ -f pkg/bundle/vzor-web ] && patchelf --remove-rpath pkg/bundle/vzor-web
           tar -C pkg -czf ../out/Vzor-linux-x64.tar.gz bundle
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4

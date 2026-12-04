@@ -63,7 +63,10 @@ pkg_check_modules(WEBKIT IMPORTED_TARGET webkit2gtk-4.1)
 if(WEBKIT_FOUND)
   add_executable(vzor-web "web/vzor_web.cc")
   target_link_libraries(vzor-web PRIVATE PkgConfig::WEBKIT)
-  set_target_properties(vzor-web PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/intermediates_do_not_run")
+  # No "$ORIGIN/lib" like the app: next to it lie the app's own copies of common libraries, and
+  # WebKit must get the system's.
+  set_target_properties(vzor-web PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/intermediates_do_not_run"
+    INSTALL_RPATH "" BUILD_WITH_INSTALL_RPATH TRUE)
 else()
   message(WARNING "webkit2gtk-4.1 not found: building without vzor-web")
 endif()

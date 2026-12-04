@@ -57,6 +57,17 @@ pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# vzor-web, the browser for the site's pages on Linux (see web/vzor_web.cc). Built where the
+# WebKitGTK headers are; the app works without it, only the site's "not a robot" check stops it.
+pkg_check_modules(WEBKIT IMPORTED_TARGET webkit2gtk-4.1)
+if(WEBKIT_FOUND)
+  add_executable(vzor-web "web/vzor_web.cc")
+  target_link_libraries(vzor-web PRIVATE PkgConfig::WEBKIT)
+  set_target_properties(vzor-web PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/intermediates_do_not_run")
+else()
+  message(WARNING "webkit2gtk-4.1 not found: building without vzor-web")
+endif()
+
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
@@ -93,6 +104,9 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}/lib")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
+if(WEBKIT_FOUND)
+  install(TARGETS vzor-web RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+endif()
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'diag.dart';
+import 'linux_web.dart';
 import 'models.dart';
 import 'net.dart';
 import 'parser.dart';
@@ -30,10 +31,15 @@ class SiteClient {
   static final shared = SiteClient._();
   static const base = 'https://kinogo-films.vip';
 
-  /// Web views exist on all targets except Linux; there pages are fetched directly.
+  /// In-app web views (flutter_inappwebview) exist on all targets except Linux; there the site's
+  /// pages go through vzor-web ([LinuxWeb]).
   static bool get hasWebView => !kIsWeb && !Platform.isLinux;
 
   final verification = ValueNotifier<Verification?>(null);
+
+  /// Linux: vzor-web's window with the "not a robot" check is open.
+  final linuxCheck = ValueNotifier<bool>(false);
+  Future<bool>? _linuxCheck;
   String userAgent = Platform.isAndroid || Platform.isIOS
       ? Net.ua
       : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -123,6 +129,66 @@ class SiteClient {
     } catch (_) {}
   }
 
+  /// Linux: through vzor-web; when it can't run here, straight requests (the check stops those).
+  Future<String> _viaLinux(String url, {bool quiet = false}) async {
+    final w = LinuxWeb.shared;
+    if (!await w.ready()) {
+      try {
+        return await _direct(url);
+      } on SiteError catch (e) {
+        if (identical(e, SiteError.challenge)) {
+          Diag.log('site', 'challenge-no-webkit', {'why': w.failure});
+          throw SiteError.needWebKit;
+        }
+        rethrow;
+      }
+    }
+    if (w.userAgent != null) userAgent = w.userAgent!;
+    final id = await w.open();
+    try {
+      var page = await w.load(id, url);
+      // Cloudflare usually lets a real browser through by itself after a few seconds.
+      for (var i = 0; i < 8 && SiteParser.isChallenge(page); i++) {
+        await Future.delayed(const Duration(seconds: 1));
+        page = await w.html(id);
+      }
+      if (!SiteParser.isChallenge(page)) return page;
+      if (quiet) throw SiteError.challenge;
+      // One check for all: requests that run into it meanwhile wait for it, then load again.
+      final running = _linuxCheck;
+      if (running != null) {
+        if (!await running) throw SiteError.challenge;
+        page = await w.load(id, url);
+        if (!SiteParser.isChallenge(page)) return page;
+      }
+      final done = Completer<bool>();
+      _linuxCheck = done.future;
+      Diag.log('site', 'challenge', {'url': url, 'linux': true});
+      linuxCheck.value = true;
+      try {
+        var closed = false;
+        unawaited(w.show(id).then((_) => closed = true));
+        final until = DateTime.now().add(const Duration(minutes: 5));
+        while (SiteParser.isChallenge(page)) {
+          if (closed || DateTime.now().isAfter(until)) throw SiteError.challenge;
+          await Future.delayed(const Duration(seconds: 1));
+          try {
+            page = await w.html(id);
+          } catch (_) {}
+        }
+        done.complete(true);
+        Diag.log('site', 'challenge-passed', {'linux': true});
+        return page;
+      } finally {
+        if (!done.isCompleted) done.complete(false);
+        _linuxCheck = null;
+        linuxCheck.value = false;
+      }
+    } finally {
+      w.close(id);
+    }
+  }
+
   Future<String> _direct(String url) async {
     final r = await Net.get(url, headers: {
       'User-Agent': userAgent,
@@ -142,7 +208,7 @@ class SiteClient {
     if (hit != null && DateTime.now().difference(hit.$1) < maxAge) return hit.$2;
     final started = DateTime.now();
     try {
-      final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _direct(url);
+      final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _viaLinux(url, quiet: quiet);
       final data = SiteParser.parse(text, url);
       Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, 'ms': Diag.ms(started)});
       _cache[url] = (DateTime.now(), data);

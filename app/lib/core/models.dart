@@ -206,6 +206,8 @@ class SiteError implements Exception {
   static const noStream = SiteError('Ни один плеер сейчас не отдаёт видео');
   static const blocked = SiteError('Сайт не пропускает запрос');
   static const challenge = SiteError('Сайт просит проверку, что ты не робот');
+  static const needWebKit = SiteError(
+      'Сайт просит проверку, что ты не робот, а для неё на Linux нужен WebKitGTK. Поставь его (Ubuntu, Mint, Debian: sudo apt install libwebkit2gtk-4.1-0) и перезапусти Vzor.');
 
   @override
   String toString() => message;

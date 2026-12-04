@@ -299,7 +299,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv patchelf
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv patchelf libwebkit2gtk-4.1-dev
         working-directory: .
       - name: Build mode
         id: mode
@@ -345,6 +345,9 @@ jobs:
           chmod +x /tmp/linuxdeploy /tmp/appimagetool
           rm -rf AppDir && mkdir -p AppDir/usr/bin
           cp -a build/linux/x64/release/bundle/. AppDir/usr/bin/
+          # vzor-web goes in after linuxdeploy: it must use the system's WebKitGTK and its libraries,
+          # never copies inside the AppImage.
+          mv AppDir/usr/bin/vzor-web /tmp/vzor-web 2>/dev/null || true
           printf '[Desktop Entry]\nType=Application\nName=Vzor\nComment=Kinogo client\nExec=vzor %%U\nIcon=vzor\nCategories=AudioVideo;Video;Player;\nMimeType=x-scheme-handler/vzor;\nTerminal=false\n' > /tmp/vzor.desktop
           cp ../brand/vzor-icon.svg /tmp/vzor.svg
           ex=""
@@ -354,6 +357,7 @@ jobs:
                    'libpulse*.so*' 'libasound.so*'; do ex="$ex --exclude-library=$l"; done
           /tmp/linuxdeploy --appdir AppDir -e AppDir/usr/bin/vzor --deploy-deps-only AppDir/usr/bin/lib \
             -d /tmp/vzor.desktop -i /tmp/vzor.svg $ex
+          [ -f /tmp/vzor-web ] && cp /tmp/vzor-web AppDir/usr/bin/vzor-web
           # Flutter finds lib/ and data/ next to the program, so AppRun starts it where it is.
           rm -f AppDir/AppRun
           printf '#!/bin/sh\nhere="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$here/usr/bin/lib:$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$here/usr/bin/vzor" "$@"\n' > AppDir/AppRun

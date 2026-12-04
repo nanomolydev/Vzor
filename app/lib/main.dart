@@ -128,6 +128,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SiteClient.shared.verification.addListener(_verify);
+    SiteClient.shared.linuxCheck.addListener(_linuxCheck);
     // An invite link (now or one the app was opened with): straight into the room.
     Links.ready((code) => PlayerHost.open(PartyLoader(code: code)));
     TransferServer.shared.addListener(_transfer);
@@ -146,6 +147,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     SiteClient.shared.verification.removeListener(_verify);
+    SiteClient.shared.linuxCheck.removeListener(_linuxCheck);
     TransferServer.shared.removeListener(_transfer);
     Updater.shared.removeListener(_update);
     super.dispose();
@@ -171,6 +173,20 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     navKey.currentState!
         .push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => VerificationScreen(v: v)))
         .whenComplete(() => showingVerification = false);
+  }
+
+  /// Linux: the check opens in vzor-web's own window; this says so in the app.
+  void _linuxCheck() {
+    final m = messengerKey.currentState;
+    if (m == null) return;
+    if (SiteClient.shared.linuxCheck.value) {
+      m.showSnackBar(const SnackBar(
+        duration: Duration(minutes: 5),
+        content: Text('Сайт просит проверку «я не робот». Пройди её в открывшемся окне, и всё загрузится.'),
+      ));
+    } else {
+      m.hideCurrentSnackBar();
+    }
   }
 
   void _transfer() {

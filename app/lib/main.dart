@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'core/voice.dart';
@@ -31,6 +32,9 @@ import 'ui/widgets.dart';
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  // CI's smoke test (.github/workflows/linux-smoke.yml): only a player on this file, nothing else.
+  final smoke = Platform.environment['VZOR_SMOKE_VIDEO'];
+  if (smoke != null) return runApp(SmokePlayer(smoke));
   await FloatWindow.init();
   await Diag.start();
   await DiskStore.init();
@@ -50,7 +54,11 @@ Future<void> main(List<String> args) async {
   PackageInfo.fromPlatform().then((i) => WatchParty.appVersion = '${i.version}+${i.buildNumber}');
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Links.init(args); // invite links: vzor://join/CODE and the join page
-  Diag.log('app', 'launch', {'version': '2.5.1'});
+  Diag.log('app', 'launch', {
+    'version': '2.5.1',
+    // Linux: the system's libmpv in use (main.cc), or "bundled".
+    if (Platform.isLinux) 'mpv': Platform.environment['VZOR_MPV'],
+  });
   Orientation2.app();
   runApp(const VzorApp());
 }
@@ -401,4 +409,35 @@ Future<void> restartForPatch(BuildContext context) async {
     await Account.shared.syncNow();
     exit(0);
   }
+}
+
+/// The smoke test's whole app: one player on a local file, its state printed every second.
+class SmokePlayer extends StatefulWidget {
+  const SmokePlayer(this.path, {super.key});
+  final String path;
+
+  @override
+  State<SmokePlayer> createState() => _SmokePlayerState();
+}
+
+class _SmokePlayerState extends State<SmokePlayer> {
+  final player = Player();
+  late final controller = VideoController(player);
+
+  @override
+  void initState() {
+    super.initState();
+    // ignore: avoid_print
+    player.stream.error.listen((e) => print('smoke error $e'));
+    player.open(Media(widget.path));
+    Stream.periodic(const Duration(seconds: 1)).listen((_) {
+      final s = player.state;
+      // ignore: avoid_print
+      print('smoke t=${s.position.inMilliseconds} playing=${s.playing} size=${s.width}x${s.height} mpv=${Platform.environment['VZOR_MPV']}');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      MaterialApp(debugShowCheckedModeBanner: false, home: Scaffold(body: Video(controller: controller)));
 }

@@ -1,8 +1,9 @@
 name: Linux smoke test
 
-# Builds the Linux app (plain Flutter, nothing published) and tries it on a virtual screen:
-# vzor-web on its own (a plain page, then the site), then the whole app for a while. Logs and
-# screenshots come back as the run's artifact.
+# Builds the Linux app the way releases are built (Ubuntu 22.04, the same packing script; nothing
+# published) and tries the AppImage and the archive on a newer system (Ubuntu 24.04) on a virtual
+# screen: video playback with the carried mpv and with the system's, then the whole app for a
+# while. Logs and screenshots come back as the run's artifact.
 on:
   workflow_dispatch:
 
@@ -10,66 +11,72 @@ env:
   FLUTTER_VERSION: 3.47.9
 
 jobs:
-  smoke:
-    runs-on: ubuntu-24.04
+  build:
+    runs-on: ubuntu-22.04
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv libwebkit2gtk-4.1-dev xvfb imagemagick pulseaudio
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv patchelf libwebkit2gtk-4.1-dev
         working-directory: .
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - run: flutter build linux --release
-      - name: vzor-web alone
+      - run: mkdir -p ../out && bash ../.github/linux-package.sh ../out && ls -la ../out
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-pkg, path: out/* }
+
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: linux-pkg, path: pkg }
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb imagemagick pulseaudio ffmpeg libmpv2 libwebkit2gtk-4.1-0 libgtk-3-0
+      - name: unpack
         run: |
-          mkdir -p ../smoke
-          B=build/linux/x64/release/bundle
-          ls -la $B
-          cat > /tmp/drive.sh <<'SH'
-          set -u
-          B=$1; OUT=$2
-          coproc W { "$B/vzor-web" /tmp/vw 2>"$OUT/vzor-web.stderr"; }
-          get() { local l; if read -r -t "$1" l <&"${W[0]}"; then printf '%s\n' "$l"; else echo "TIMEOUT"; fi; }
-          show() { # one reply: kind, id and the page's <title>
-            local l="$1" kind id body
-            kind=$(printf '%s' "$l" | cut -f1); id=$(printf '%s' "$l" | cut -f2)
-            if [ "$kind" = html ]; then
-              body=$(printf '%s' "$l" | cut -f3 | base64 -d 2>/dev/null)
-              printf '%s %s bytes=%s title=%s\n' "$kind" "$id" "${#body}" "$(printf '%s' "$body" | grep -o '<title>[^<]*' | head -1)"
-              printf '%s' "$body" > "$OUT/page-$id-$(date +%s).html"
-            else printf '%s\n' "$l" | cut -c1-300; fi
-          }
-          echo "start: $(get 30 | cut -c1-200)"
-          printf 'load\t1\thttps://example.com/\n' >&"${W[1]}"; show "$(get 40)"
-          printf 'done\t1\n' >&"${W[1]}"
-          printf 'load\t2\thttps://kinogo-films.vip/\n' >&"${W[1]}"; show "$(get 40)"
-          for i in 1 2 3 4 5 6 7 8; do sleep 1; printf 'html\t2\n' >&"${W[1]}"; show "$(get 15)"; done
-          printf 'show\t2\n' >&"${W[1]}"; sleep 6
-          import -window root "$OUT/vzor-web-window.png" || true
-          printf 'html\t2\n' >&"${W[1]}"; show "$(get 15)"
-          printf 'quit\n' >&"${W[1]}"; sleep 1
-          SH
-          xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/drive.sh "$PWD/$B" "$PWD/../smoke" | tee ../smoke/vzor-web.txt
-      - name: the whole app
-        run: |
-          B=build/linux/x64/release/bundle
+          mkdir -p smoke tar
+          tar -C tar -xzf pkg/Vzor-linux-x64.tar.gz
+          chmod +x pkg/Vzor-linux-x86_64.AppImage
+          ffmpeg -loglevel error -f lavfi -i testsrc=duration=40:size=1280x720:rate=30 -f lavfi -i sine=duration=40 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest /tmp/t.mp4
           pulseaudio -D --exit-idle-time=-1 || true
           pactl load-module module-null-sink || true
-          cat > /tmp/app.sh <<'SH'
-          "$1/vzor" > "$2/app.stdout" 2>&1 &
+      - name: playback
+        env: { APPIMAGE_EXTRACT_AND_RUN: 1 }
+        run: |
+          cat > /tmp/play.sh <<'SH'
+          # $1 name, $2 program, the rest: VAR=value for its environment
+          name=$1; prog=$2; shift 2
+          env "$@" VZOR_SMOKE_VIDEO=/tmp/t.mp4 "$prog" > "smoke/$name.out" 2>&1 &
           P=$!
-          for t in 10 25 45 70; do
-            sleep $((t - ${last:-0})); last=$t
-            import -window root "$2/app-$t.png" || true
-          done
-          kill $P 2>/dev/null; sleep 2
+          sleep 12
+          for c in $(pgrep -P $P) $P; do grep -o '/[^ ]*libmpv[^ ]*' /proc/$c/maps 2>/dev/null; done | sort -u > "smoke/$name.maps"
+          import -window root "smoke/$name.png" || true
+          sleep 6
+          if kill -0 $P 2>/dev/null; then echo "$name: still running"; pkill -P $P; kill $P; else wait $P; echo "$name: EXITED code $?"; fi
+          echo "  mpv: $(tr '\n' ' ' < smoke/$name.maps)"
+          grep -m1 -E 'Assertion|Aborted|error while loading|smoke error' "smoke/$name.out" || true
+          grep 'smoke t=' "smoke/$name.out" | tail -2
           SH
-          xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/app.sh "$PWD/$B" "$PWD/../smoke" || true
-          cp ~/.local/share/com.kinogo.kinogo/events.jsonl ../smoke/ 2>/dev/null || find ~/.local/share -name events.jsonl -exec cp {} ../smoke/ \;
-          tail -c 3000 ../smoke/app.stdout || true
-          grep -E '"c":"(site|linuxweb)"' ../smoke/events.jsonl | cut -c1-300 | head -40 || true
+          for run in "tar-bundled tar/bundle/vzor VZOR_MPV=bundled" "tar-system tar/bundle/vzor" \
+                     "appimage-bundled pkg/Vzor-linux-x86_64.AppImage VZOR_MPV=bundled" "appimage-system pkg/Vzor-linux-x86_64.AppImage"; do
+            set -- $run
+            xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/play.sh "$@" | tee -a smoke/summary.txt
+          done
+      - name: the whole app
+        env: { APPIMAGE_EXTRACT_AND_RUN: 1 }
+        run: |
+          cat > /tmp/app.sh <<'SH'
+          pkg/Vzor-linux-x86_64.AppImage > smoke/app.out 2>&1 &
+          P=$!
+          sleep 40
+          import -window root smoke/app.png || true
+          pkill -P $P; kill $P 2>/dev/null; sleep 2
+          SH
+          xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/app.sh || true
+          cp ~/.local/share/com.kinogo.kinogo/events.jsonl smoke/ 2>/dev/null || true
+          grep -E '"c":"(app|site|linuxweb)"' smoke/events.jsonl | cut -c1-220 | head -20 || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: linux-smoke, path: smoke/ }

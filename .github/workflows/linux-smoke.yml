@@ -50,10 +50,12 @@ jobs:
           name=$1; prog=$2; shift 2
           env "$@" VZOR_SMOKE_VIDEO=/tmp/t.mp4 "$prog" > "smoke/$name.out" 2>&1 &
           P=$!
-          sleep 12
+          # On this machine the first frame takes up to a minute (software rendering, font cache).
+          for i in $(seq 90); do sleep 1; grep -q 'smoke t=[1-9]' "smoke/$name.out" 2>/dev/null && break; kill -0 $P 2>/dev/null || break; done
+          sleep 8
           for c in $(pgrep -P $P) $P; do grep -o '/[^ ]*libmpv[^ ]*' /proc/$c/maps 2>/dev/null; done | sort -u > "smoke/$name.maps"
           import -window root "smoke/$name.png" || true
-          sleep 6
+          sleep 4
           if kill -0 $P 2>/dev/null; then echo "$name: still running"; pkill -P $P; kill $P; else wait $P; echo "$name: EXITED code $?"; fi
           echo "  mpv: $(tr '\n' ' ' < smoke/$name.maps)"
           grep -m1 -E 'Assertion|Aborted|error while loading|smoke error' "smoke/$name.out" || true

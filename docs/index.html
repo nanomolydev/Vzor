@@ -104,8 +104,8 @@ h2{font-size:clamp(30px,4.6vw,44px);letter-spacing:-1px;line-height:1.1;margin:0
 
 /* Features: one even grid */
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.feat{position:relative;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;transition:border-color .25s,background .25s}
-.feat:hover{border-color:var(--line2);background:var(--card-hi)}
+.feat{position:relative;display:block;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;transition:border-color .25s,background .25s}
+.feat:hover{border-color:var(--line2);background:var(--card-hi);text-decoration:none}
 .feat h3{margin:16px 0 6px;font-size:17px;line-height:1.3}
 .feat p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.55}
 .new{position:absolute;top:22px;right:20px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(255,122,46,.16);color:var(--a1)}
@@ -214,6 +214,7 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
     <nav>
       <a href="#features">Возможности</a>
       <a href="#how">Как работает</a>
+      <a href="#together">Участвовать</a>
       <a href="#download" class="keep">Скачать</a>
       <a href="https://github.com/nanomolydev/vzor" class="keep">GitHub</a>
     </nav>
@@ -388,6 +389,42 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
 </div>
 
 <div class="wrap">
+  <section id="together">
+    <div class="head">
+      <h2 class="rv">Делаем вместе</h2>
+      <p class="rv">Vzor открыт и свободен. Вместо своей копии приходи с pull request'ом: всё принятое сразу доходит до пользователей на всех платформах. Вот куда идём дальше.</p>
+    </div>
+    <div class="grid4">
+      <a class="feat rv" href="https://github.com/nanomolydev/vzor/issues/1">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0"/><path d="M12 18v3"/></svg></div>
+        <h3>Шумоподавление до конца</h3>
+        <p>Убрать фильм из микрофона, модель сильнее, «послушать себя».</p>
+      </a>
+      <a class="feat rv" href="https://github.com/nanomolydev/vzor/issues/2">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M14 8h4v3h-4z"/></svg></div>
+        <h3>Без водяных знаков</h3>
+        <p>Находить логотипы поверх видео и размывать их при просмотре.</p>
+      </a>
+      <a class="feat rv" href="https://github.com/nanomolydev/vzor/issues/3">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg></div>
+        <h3>Пропуск вшитой рекламы</h3>
+        <p>По сравнению звука и отметкам зрителей, как в SponsorBlock.</p>
+      </a>
+      <a class="feat rv" href="https://github.com/nanomolydev/vzor/issues/4">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l4 6"/><path d="M21 9l-4 6"/></svg></div>
+        <h3>Тише рекламный голос</h3>
+        <p>Приглушать рекламу, наложенную поверх фильма.</p>
+      </a>
+    </div>
+    <div class="under rv">
+      <a href="https://github.com/nanomolydev/vzor/blob/main/ROADMAP.md">Вся карта развития</a>
+      <a href="https://github.com/nanomolydev/vzor/labels/good%20first%20issue">Задачи для первого pull request'а</a>
+      <a href="https://github.com/nanomolydev/vzor/blob/main/CONTRIBUTING.md">Как прислать изменения</a>
+    </div>
+  </section>
+</div>
+
+<div class="wrap">
   <section id="important" style="padding-top:24px;padding-bottom:16px">
     <div class="fine rv">
       <p><b>Неофициальный клиент сайта kinogo-films.vip.</b>Проект никак не связан с этим сайтом, его владельцами или плеерами, которые встроены на сайт.</p>
@@ -421,7 +458,7 @@ footer nav a{margin:0 0 0 20px;color:var(--muted)}
 <footer>
   <div class="wrap row">
     <a class="logo" href="./"><svg aria-hidden="true"><use href="#v-logo"/></svg>Vzor</a>
-    <span>Открытый проект, бесплатно и без рекламы.</span>
+    <span>Открытый проект под GPL-3.0, бесплатно и без рекламы.</span>
     <nav>
       <a href="https://github.com/nanomolydev/vzor">GitHub</a>
       <a href="https://github.com/nanomolydev/vzor/releases">Релизы</a>

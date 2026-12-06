@@ -833,6 +833,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!);
           final hlsFirst = Platform.isIOS || Platform.isAndroid;
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
+        case Provider.veon:
+          // Copies of one file; a dead one falls through to the next.
+          for (final (i, f) in s.files.indexed) {
+            out.add(_Option(source: s, label: s.files.length > 1 ? 'VEON ${i + 1}' : 'VEON', url: f));
+          }
         case Provider.kinoton:
           if (s.dubs.isEmpty) continue;
           final named = savedDub == null || preferred != Provider.kinoton ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);

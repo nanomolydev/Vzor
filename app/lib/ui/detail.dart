@@ -524,7 +524,8 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     for (final e in widget.content.episodes)
       for (final s in e.sources)
         if ((s.provider == Provider.collaps && s.download != null) ||
-            (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))))
+            (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))) ||
+            (s.provider == Provider.veon && s.files.isNotEmpty))
           s.provider
   }.toList();
   late Provider? provider = providers.contains(Provider.kinoton) ? Provider.kinoton : providers.firstOrNull;
@@ -570,7 +571,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         Wrap(spacing: 8, children: [
           for (final p in providers)
             ChoiceChip(
-              label: Text(p == Provider.collaps ? 'CCDN' : 'KINOGO'),
+              label: Text(p.title),
               selected: p == provider,
               showCheckmark: false,
               selectedColor: AppColors.accent,

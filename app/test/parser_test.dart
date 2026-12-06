@@ -41,8 +41,24 @@ void main() {
     final d = SiteParser.parse(page, 'https://kinogo-films.vip/48296-svaty.html').detail!;
     expect(d.allohaURL, 'https://polygamist.stravers.live/?token_movie=a&token=b');
     expect(d.kinotonURL, 'https://player.kinoton.cc/embed/x');
+    expect(d.veonURL, 'https://player.shortener2.link/balancer-api/iframe?movie_id=1');
     expect(d.collapsURL, isNull);
-    expect(d.players.map((p) => p.source), ['aloha', 'trailer', 'kinoton', 'trailer']);
+    expect(d.players.map((p) => p.source), ['aloha', 'veon', 'kinoton', 'trailer']);
+  });
+
+  test('veon episodes', () {
+    const body = '[{"id":1,"order":1,"season":{"id":9,"order":1},"m3u8MasterFilePath":null,"episodeVariants":['
+        '{"duration":0,"filepath":"https://x/dead.mp4","previewImageFilepath":""},'
+        '{"duration":3419,"filepath":"https://x/a.mp4","previewImageFilepath":"https://x/p.jpg"}]},'
+        '{"id":2,"order":2,"season":{"id":9,"order":1},"episodeVariants":[]},'
+        '{"id":3,"order":1,"season":{"id":10,"order":2},"episodeVariants":[{"duration":100,"filepath":"https://x/b.mp4"}]}]';
+    final eps = VeonClient.parse(body, 'https://player.shortener2.link/balancer-api/iframe?movie_id=1');
+    expect(eps.map((e) => e.id), ['1-1', '2-1']);
+    expect(eps.first.sources.first.files, ['https://x/a.mp4', 'https://x/dead.mp4']);
+    expect(eps.first.duration, 3419);
+    expect(eps.first.poster, 'https://x/p.jpg');
+    final movie = VeonClient.parse('[{"order":1,"season":null,"episodeVariants":[{"duration":5,"filepath":"https://x/m.mp4"}]}]', '');
+    expect(movie.single.isMovie, isTrue);
   });
 
   test('series detail', () {

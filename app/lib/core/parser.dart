@@ -16,14 +16,15 @@ class SiteParser {
   }
 
   /// Some pages (e.g. older series) leave out data-kinogo-source; the site's own player number
-  /// (0 CCDN, 1 ACDN, 8 KINOGO; the trailer's varies) or the tab name tells the player then.
+  /// (0 CCDN, 1 ACDN, 7 VEON, 8 KINOGO; the trailer's varies) or the tab name tells the player then.
   static String _sourceOf(String? provider, String name) {
-    final known = {'0': 'collapse', '1': 'aloha', '8': 'kinoton'}[provider];
+    final known = {'0': 'collapse', '1': 'aloha', '7': 'veon', '8': 'kinoton'}[provider];
     if (known != null) return known;
     return switch (name.trim().toUpperCase()) {
       'CCDN' => 'collapse',
       'ACDN' => 'aloha',
       'KINOGO' => 'kinoton',
+      'VEON' => 'veon',
       _ => 'trailer',
     };
   }
@@ -125,7 +126,10 @@ class SiteParser {
         final name = txt(li.querySelector('.player-tab-name'));
         players.add(PlayerTab(
           name: name.isEmpty ? txt(li) : name,
-          source: li.attributes['data-kinogo-source'] ?? _sourceOf(li.attributes['data-provider'], name.isEmpty ? txt(li) : name),
+          // VEON's link tells it whatever the tab says (its data-kinogo-source isn't known yet).
+          source: (li.attributes['data-src'] ?? '').contains('/balancer-api/iframe')
+              ? 'veon'
+              : li.attributes['data-kinogo-source'] ?? _sourceOf(li.attributes['data-provider'], name.isEmpty ? txt(li) : name),
           url: abs(li.attributes['data-src']),
         ));
       }

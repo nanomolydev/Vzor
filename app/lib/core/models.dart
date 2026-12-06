@@ -89,6 +89,7 @@ class MediaDetail {
   String? get collapsURL => _src('collapse');
   String? get kinotonURL => _src('kinoton');
   String? get allohaURL => _src('aloha');
+  String? get veonURL => _src('veon');
 
   String? _src(String s) {
     for (final p in players) {
@@ -110,7 +111,8 @@ enum Provider {
   collaps('CCDN', 'https://api.datavex.ws/'),
   kinoton('KINOGO', 'https://player.kinoton.cc/'),
   // Its host changes; requests take the origin from the embed link (AllohaClient.headers).
-  alloha('ACDN', '');
+  alloha('ACDN', ''),
+  veon('VEON', 'https://player.shortener2.link/');
 
   const Provider(this.title, this.referer);
   final String title;
@@ -142,6 +144,7 @@ class EpisodeSource {
     this.download,
     this.audioNames = const [],
     this.dubs = const [],
+    this.files = const [],
     this.failed = false,
   });
 
@@ -154,6 +157,9 @@ class EpisodeSource {
   final String? download;
   final List<String> audioNames;
   final List<Dub> dubs;
+
+  /// VEON: copies of the same file (plain MP4), some of them dead; tried in order.
+  final List<String> files;
 }
 
 class Episode {

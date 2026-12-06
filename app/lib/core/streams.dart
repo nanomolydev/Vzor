@@ -158,6 +158,53 @@ extension _Let<T> on T? {
   R? let<R>(R Function(T) f) => this == null ? null : f(this as T);
 }
 
+/// VEON (player.shortener2.link): its catalog gives every episode with plain MP4 files, no
+/// signing; the embed link carries the title's movie_id.
+class VeonClient {
+  static const api = 'https://player.shortener2.link/balancer-api/proxy/playlists/catalog-api';
+
+  static Future<List<Episode>> load(String embed) async {
+    final id = Uri.parse(embed).queryParameters['movie_id'];
+    if (id == null || id.isEmpty) throw SiteError.noStream;
+    final r = await Net.get('$api/episodes?content-id=$id', headers: Net.headers(Provider.veon));
+    if (r.status != 200) throw SiteError.blocked;
+    final eps = parse(r.body, embed);
+    Diag.log('veon', 'parsed', {'episodes': eps.length, 'movie': eps.firstOrNull?.isMovie});
+    return eps;
+  }
+
+  static List<Episode> parse(String body, String embed) {
+    final list = (jsonDecode(body) as List).cast<Map>();
+    final seasons = {for (final e in list) (e['season'] as Map?)?['order']}..remove(null);
+    final movie = seasons.isEmpty && list.length == 1;
+    final out = <Episode>[];
+    for (final e in list) {
+      final vs = ((e['episodeVariants'] as List?) ?? const []).cast<Map>();
+      // Copies that know their length first: the ones without it are often dead.
+      final known = [...vs.where((v) => ((v['duration'] as num?) ?? 0) > 0), ...vs.where((v) => ((v['duration'] as num?) ?? 0) <= 0)];
+      final files = <String>[
+        if (e['m3u8MasterFilePath'] is String && (e['m3u8MasterFilePath'] as String).isNotEmpty) e['m3u8MasterFilePath'] as String,
+        for (final v in known)
+          if (v['filepath'] is String && (v['filepath'] as String).isNotEmpty) v['filepath'] as String,
+      ];
+      if (files.isEmpty) continue;
+      final duration = vs.map((v) => ((v['duration'] as num?) ?? 0).toDouble()).fold<double>(0, (a, b) => b > a ? b : a);
+      final poster = vs.map((v) => v['previewImageFilepath']).whereType<String>().where((p) => p.isNotEmpty).firstOrNull;
+      final number = '${e['order'] ?? out.length + 1}';
+      final season = movie ? 0 : ((e['season'] as Map?)?['order'] as num?)?.toInt() ?? 1;
+      out.add(Episode(
+        season: season,
+        number: movie ? '1' : number,
+        title: movie ? '' : '$number серия',
+        duration: duration,
+        poster: poster,
+        sources: [EpisodeSource(provider: Provider.veon, embed: embed, files: files)],
+      ));
+    }
+    return out;
+  }
+}
+
 class KinotonClient {
   static Future<List<Episode>> load(String embed) async {
     String page;
@@ -298,6 +345,7 @@ class StreamResolver {
         Provider.collaps => () => CollapsClient.load(embed),
         Provider.kinoton => () => KinotonClient.load(embed),
         Provider.alloha => () => AllohaClient.load(embed),
+        Provider.veon => () => VeonClient.load(embed),
       };
 
   /// One player's episodes again (it failed before), with its links merged into [episodes].
@@ -337,6 +385,7 @@ class StreamResolver {
       if (d.collapsURL != null) (Provider.collaps, d.collapsURL!),
       if (d.allohaURL != null) (Provider.alloha, d.allohaURL!),
       if (d.kinotonURL != null) (Provider.kinoton, d.kinotonURL!),
+      if (d.veonURL != null) (Provider.veon, d.veonURL!),
     ];
     final results = await Future.wait([for (final p in players) safe(loader(p.$1, p.$2))]);
     final lists = results.whereType<List<Episode>>().where((l) => l.isNotEmpty).toList();

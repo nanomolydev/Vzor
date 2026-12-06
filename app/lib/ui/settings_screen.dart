@@ -138,6 +138,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     DropdownMenuItem(value: Provider.collaps, child: Text('CCDN')),
                     DropdownMenuItem(value: Provider.alloha, child: Text('ACDN')),
                     DropdownMenuItem(value: Provider.kinoton, child: Text('KINOGO')),
+                    DropdownMenuItem(value: Provider.veon, child: Text('VEON')),
                   ],
                   onChanged: st.setProvider,
                 ),

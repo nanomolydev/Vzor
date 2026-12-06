@@ -286,11 +286,12 @@ class DownloadCenter extends ChangeNotifier {
   Future<String?> _resolve(DownloadItem i) async {
     if (i.transferURL != null) return i.transferURL;
     try {
-      final eps = i.provider == Provider.kinoton ? await KinotonClient.load(i.embed) : await CollapsClient.load(i.embed);
+      final eps = await StreamResolver.loader(i.provider, i.embed)();
       final ep = eps.where((e) => e.id == i.episode.id).firstOrNull ?? (eps.length == 1 ? eps.first : null);
       final s = ep?.sources.where((s) => s.provider == i.provider).firstOrNull;
       if (s == null) return null;
       if (s.provider == Provider.collaps) return s.download;
+      if (s.provider == Provider.veon) return await _firstAlive(s.files);
       final dub = s.dubs.where((d) => d.name == i.dubName).firstOrNull ?? s.dubs.firstOrNull;
       final vs = dub?.variants.where((v) => v.mp4 != null).toList() ?? [];
       if (vs.isEmpty) return null;
@@ -299,6 +300,26 @@ class DownloadCenter extends ChangeNotifier {
     } catch (e) {
       Diag.log('download', 'resolve-failed', {'error': '$e'});
       return null;
+    }
+  }
+
+  /// The first of [urls] that answers (VEON has dead copies of a file).
+  static Future<String?> _firstAlive(List<String> urls) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      for (final u in urls) {
+        try {
+          final req = await client.getUrl(Uri.parse(u));
+          req.headers.set('Range', 'bytes=0-0');
+          Net.headers(Provider.veon).forEach(req.headers.set);
+          final resp = await req.close().timeout(const Duration(seconds: 12));
+          await resp.drain<void>();
+          if (resp.statusCode == 200 || resp.statusCode == 206) return u;
+        } catch (_) {}
+      }
+      return null;
+    } finally {
+      client.close(force: true);
     }
   }
 

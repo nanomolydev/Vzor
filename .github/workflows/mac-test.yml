@@ -1,0 +1,53 @@
+# A quick Mac build to try changes on Emil's Mac: Apple Silicon only, plain Flutter (no Shorebird),
+# nothing published. The app comes as the "vzor-mac-test" artifact (a zip of Vzor.app).
+# Run: gh workflow run mac-test.yml [-f ref=branch]
+name: Mac test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+
+concurrency:
+  group: mac-test
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  build:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      # CocoaPods and the Swift packages Xcode fetches (about a minute and a half each time without).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            app/macos/Pods
+            app/build/macos/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+          key: mac-test-${{ hashFiles('app/pubspec.lock') }}
+          restore-keys: mac-test-
+      - name: Build (arm64 only)
+        env:
+          # Passed to xcodebuild as build settings: one architecture, half the compiling.
+          FLUTTER_XCODE_ARCHS: arm64
+          FLUTTER_XCODE_ONLY_ACTIVE_ARCH: 'YES'
+        run: |
+          flutter config --no-analytics >/dev/null
+          flutter build macos --release
+          mkdir -p ../out
+          ditto -c -k --keepParent build/macos/Build/Products/Release/Vzor.app ../out/Vzor-mac-test.zip
+          lipo -archs build/macos/Build/Products/Release/Vzor.app/Contents/MacOS/Vzor
+      - uses: actions/upload-artifact@v4
+        with: { name: vzor-mac-test, path: out/Vzor-mac-test.zip, retention-days: 3, compression-level: 0 }

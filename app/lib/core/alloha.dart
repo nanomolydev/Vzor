@@ -134,8 +134,9 @@ class AllohaClient {
   static Future<(String, Map<String, String>)> working(List<String> mirrors, String embed) async {
     final tried = <String>[];
     String? refusal;
-    // The name the links were asked with first: ACDN gives links for the browser name that asked.
-    for (final ua in [playerUa, ..._uas.where((u) => u != playerUa)]) {
+    // Only the name the links were asked with: ACDN binds them to it, and every refused request
+    // counts against the address.
+    for (final ua in [playerUa]) {
       // Copies of the same playlist are independent; check them together to avoid serial waits.
       final checks = await Future.wait([
         for (final m in mirrors)
@@ -165,11 +166,16 @@ class AllohaClient {
     throw tried.every((t) => t == '403') ? SiteError.refused : SiteError.noStream;
   }
 
-  /// The browser name of the hidden player, always a whole one. It took the site's, which turns
-  /// into the bare name of the macOS web view after the site's first load in a web view (no
-  /// "Safari" in it): ACDN then gave links for that name and refused them, even to its own player.
-  /// So ACDN played for a while after each start of the app and then stopped.
-  static String get playerUa => Platform.isMacOS ? _uas.first : Net.ua;
+  /// The browser name ACDN sees, the same for the hidden player that asks for the links and for
+  /// the requests that play them: ACDN binds its links to the name that asked.
+  static String get playerUa => Platform.isMacOS ? _macUa : Net.ua;
+
+  /// A Safari on a Mac. ACDN punishes many requests at once: after a start that read tens of
+  /// pieces in seconds it refuses the address and browser name for a while (every mirror 403,
+  /// even to its own player, while Chrome and Safari with their own names play the same episode).
+  /// So it is played gently (see MediaProxy.wrap), and this name is one the bursts never used.
+  static const _macUa =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
   static const _uas = [
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
@@ -198,11 +204,6 @@ class AllohaClient {
     final done = Completer<void>();
     _busy = done.future;
     final got = Completer<String>();
-    // The player's own requests after its links: its first playlist request seems to be what makes
-    // the links valid (closed right after the links came, every mirror answered 403, even from
-    // elsewhere; when the player had a moment longer, they played).
-    final seen = <String>[];
-    final listAsked = Completer<void>();
     HeadlessInAppWebView? view;
     try {
       const hook = r'''
@@ -210,7 +211,6 @@ class AllohaClient {
   if (window.__vzorHook) return;
   window.__vzorHook = 1;
   function send(t) { try { window.flutter_inappwebview.callHandler('vzorAcdn', t); } catch (e) {} }
-  function log(u, s) { try { window.flutter_inappwebview.callHandler('vzorAcdnLog', String(u).slice(0, 160), s); } catch (e) {} }
   var open = XMLHttpRequest.prototype.open, sendX = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (m, u) { this.__vzorUrl = String(u); return open.apply(this, arguments); };
   XMLHttpRequest.prototype.send = function () {
@@ -218,7 +218,6 @@ class AllohaClient {
     if (x.__vzorUrl && x.__vzorUrl.indexOf('/bnsi/') >= 0) {
       x.addEventListener('load', function () { if (x.status === 200) send(x.responseText); });
     }
-    x.addEventListener('loadend', function () { log(x.__vzorUrl, x.status); });
     return sendX.apply(this, arguments);
   };
   if (window.fetch) {
@@ -226,7 +225,6 @@ class AllohaClient {
     window.fetch = function (i) {
       var u = String((i && i.url) || i), p = f.apply(this, arguments);
       if (u.indexOf('/bnsi/') >= 0) p.then(function (r) { if (r.ok) r.clone().text().then(send); });
-      p.then(function (r) { log(u, r.status); }, function () { log(u, 0); });
       return p;
     };
   }
@@ -250,15 +248,6 @@ class AllohaClient {
         ),
         onWebViewCreated: (c) {
           c.addJavaScriptHandler(
-            handlerName: 'vzorAcdnLog',
-            callback: (args) {
-              final u = args.isEmpty ? '' : '${args.first}';
-              if (got.isCompleted && seen.length < 12) seen.add('${args.length > 1 ? args[1] : '?'} ${Uri.tryParse(u)?.host ?? ''}${Uri.tryParse(u)?.path ?? u}');
-              if (got.isCompleted && u.contains('.m3u8') && !listAsked.isCompleted) listAsked.complete();
-              return null;
-            },
-          );
-          c.addJavaScriptHandler(
             handlerName: 'vzorAcdn',
             callback: (args) {
               final t = args.isEmpty ? null : args.first;
@@ -269,11 +258,7 @@ class AllohaClient {
         },
       );
       await view.run();
-      final json = await got.future.timeout(const Duration(seconds: 25), onTimeout: () => throw SiteError.timeout);
-      final waited = DateTime.now();
-      await Future.any([listAsked.future, Future<void>.delayed(const Duration(seconds: 3))]);
-      Diag.log('alloha', 'player-after', {'ms': Diag.ms(waited), 'list': listAsked.isCompleted, 'seen': seen});
-      return json;
+      return await got.future.timeout(const Duration(seconds: 25), onTimeout: () => throw SiteError.timeout);
     } finally {
       try {
         await view?.dispose();

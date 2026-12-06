@@ -81,6 +81,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// From choosing an option to the player having its file: the old file may still play (ACDN
   /// takes seconds to give a link), and its time must not count as the new one started.
   bool _opening = false;
+
+  /// Bumped when the option changes: the player's controls take the top bar once and keep it, so
+  /// the names in it listen to this instead of waiting for a rebuild (they showed the old player).
+  final _shown = ValueNotifier<int>(0);
   bool buffering = false;
   Timer? startTimer;
 
@@ -314,7 +318,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Straight, it heard nothing (0 seconds of sound) and the room never lined up.
   Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h) async {
     if (p != Provider.collaps && p != Provider.veon && p != Provider.alloha) return AlignSource(url, h);
-    return AlignSource(await MediaProxy.shared.wrap(url, h), const {});
+    return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {});
   }
 
   /// Measures the shift from [from] to [to] near [at] and remembers it both ways; returns it.
@@ -688,7 +692,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           Timer(const Duration(milliseconds: 300), () => _applyRemote(party.state?.url == widget.media.url ? party.state! : pending, explicit: true));
         }
         startTimer?.cancel();
-        Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label});
+        Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label, 'pos': p.inSeconds});
+        _shown.value++;
         final mine = _myProv;
         if (mine != null && !widget.media.url.startsWith('file:')) Settings.shared.setLastPlayed(widget.media.url, mine);
         final sw = _switchFrom;
@@ -715,6 +720,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _save(force: true);
+    _shown.dispose();
     startTimer?.cancel();
     saveTimer?.cancel();
     _recoverTimer?.cancel();
@@ -951,6 +957,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final o = current;
     started = false;
     _opening = true;
+    _shown.value++;
     // The old file stops at once: it would go on under the new player's name while the new one loads.
     if (player.state.playing) unawaited(player.pause());
     _hush(3000);
@@ -968,7 +975,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       error = null;
       status = quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
     });
-    Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label});
+    Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label, 'at': at?.inSeconds});
     var url = o.url;
     Map<String, String>? acdnHeaders;
     if (o.lazy) {
@@ -1019,7 +1026,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!o.offline &&
         !o.progressive &&
         (o.provider == Provider.collaps || o.provider == Provider.veon || o.provider == Provider.alloha)) {
-      url = await MediaProxy.shared.wrap(url, headers);
+      url = await MediaProxy.shared.wrap(url, headers, gentle: o.provider == Provider.alloha);
       // The first requests of this start go to the log with their timings (where the start's time goes).
       MediaProxy.shared.trace(o.label);
       headers = const {};
@@ -1030,7 +1037,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _playingProv = o.offline ? _dl?.provider : o.provider;
     _inPlayer = o;
     try {
-      await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
+      // ACDN: no more ahead than a browser's player keeps (half a minute); it punishes bursts.
+    final np = player.platform;
+    if (np is NativePlayer) {
+      try {
+        await np.setProperty('cache-secs', o.provider == Provider.alloha && !o.offline ? '30' : '120');
+      } catch (_) {}
+    }
+    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
     } finally {
       if (current == o) _opening = false;
     }
@@ -1403,8 +1417,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(widget.media.title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.offline ? 'офлайн' : o.label].join(' · '),
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          ListenableBuilder(
+            listenable: _shown,
+            builder: (_, _) {
+              final o = current;
+              return Text([if (!episode.isMovie) episode.longLabel, if (o != null) o.offline ? 'офлайн' : o.label].join(' · '),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12));
+            },
+          ),
         ]),
       ),
       if (index > 0 && !narrow)
@@ -1482,7 +1502,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onPressed: _settings,
           style: TextButton.styleFrom(foregroundColor: Colors.white),
           icon: const Icon(CupertinoIcons.slider_horizontal_3),
-          label: Text(o == null ? 'Плеер' : (o.offline ? 'Офлайн' : o.provider.title)),
+          label: ListenableBuilder(
+            listenable: _shown,
+            builder: (_, _) {
+              final o = current;
+              return Text(o == null ? 'Плеер' : (o.offline ? 'Офлайн' : o.provider.title));
+            },
+          ),
         ),
     ];
   }

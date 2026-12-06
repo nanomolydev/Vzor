@@ -31,6 +31,26 @@ class MediaProxy {
     Diag.log('proxy', 'trace', {'what': what});
   }
 
+  /// Keys of [wrap]'s gentle sources.
+  final _gentle = <String>{};
+
+  /// Per host, the end of the request before (gentle sources: one at a time).
+  final _lanes = <String, Future<void>>{};
+
+  /// Waits for the host's lane; the returned function frees it, a moment later.
+  Future<void Function()> _lane(String host) async {
+    final before = _lanes[host] ?? Future<void>.value();
+    final mine = Completer<void>();
+    _lanes[host] = mine.future;
+    await before;
+    var freed = false;
+    return () {
+      if (freed) return;
+      freed = true;
+      Future<void>.delayed(const Duration(milliseconds: 250), mine.complete);
+    };
+  }
+
   /// Headers per source, by a short key in the address (an address may not carry them itself).
   final _headers = <String, Map<String, String>>{};
 
@@ -39,7 +59,9 @@ class MediaProxy {
   }
 
   /// The address the player opens instead of [url], or [url] when the server isn't up.
-  Future<String> wrap(String url, Map<String, String> headers) async {
+  /// [gentle]: a source that punishes many requests at once (ACDN refuses the address and browser
+  /// name for a while): one request at a time, a pause between them, nothing fetched ahead.
+  Future<String> wrap(String url, Map<String, String> headers, {bool gentle = false}) async {
     try {
       await ensure();
     } catch (e) {
@@ -47,6 +69,7 @@ class MediaProxy {
       return url;
     }
     final key = _keyOf(headers);
+    if (gentle) _gentle.add(key);
     // A DASH manifest by a path that keeps the source's own: its pieces' links are relative to it
     // or templates ("…/seg-$Number$.m4s") that only work as paths.
     if (Uri.tryParse(url)?.path.endsWith('.mpd') ?? false) return _pathAddress(key, url);
@@ -109,11 +132,14 @@ class MediaProxy {
     }
     HttpClientResponse? up;
     var early = false;
+    final gentle = _gentle.contains(seg[1]);
+    final free = gentle ? await _lane(Uri.tryParse(url)?.host ?? '') : null;
     final traced = _traceLeft > 0;
     if (traced) _traceLeft--;
     final began = DateTime.now();
     var headMs = -1, bytes = 0;
     void note([Object? error]) {
+      free?.call();
       if (!traced) return;
       final u = Uri.tryParse(url!);
       final name = u?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
@@ -139,7 +165,7 @@ class MediaProxy {
         early = true;
         headMs = Diag.ms(began);
         final isList = got.type.contains('mpegurl') || got.url.path.endsWith('.m3u8');
-        final body = isList ? _playlist(utf8.decode(got.bytes, allowMalformed: true), got.url, seg[1], headers) : got.bytes;
+        final body = isList ? _playlist(utf8.decode(got.bytes, allowMalformed: true), got.url, seg[1], headers, gentle: gentle) : got.bytes;
         res.statusCode = 200;
         res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : got.type);
         res.headers.contentLength = body.length;
@@ -175,7 +201,7 @@ class MediaProxy {
       // ACDN answers a playlist asked "from byte 0" with 206: the whole of it all the same.
       if (isPlaylist && (up.statusCode == 200 || up.statusCode == 206)) {
         final text = await utf8.decodeStream(up);
-        final body = _playlist(text, finalUrl, seg[1], headers);
+        final body = _playlist(text, finalUrl, seg[1], headers, gentle: gentle);
         res.statusCode = 200;
         res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
         res.headers.contentLength = body.length;
@@ -198,7 +224,9 @@ class MediaProxy {
       }
       if (req.method == 'HEAD') {
         await up.drain<void>();
-        return await res.close();
+        await res.close();
+        note();
+        return;
       }
       bytes = await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader));
       await res.close();
@@ -222,11 +250,10 @@ class MediaProxy {
 
   /// A playlist for the player, its links through here, and what the player will ask for next
   /// fetched ahead.
-  Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers) {
-    _fetchAhead(ahead(text, base), headers);
-    // A list of pieces without its end mark counts as a live stream: the player can't jump in it
-    // and, to start mid-episode, reads every piece from the start (ACDN). All sources here are
-    // whole films and episodes.
+  Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers, {bool gentle = false}) {
+    if (!gentle) _fetchAhead(ahead(text, base), headers);
+    // A list of pieces without its end mark counts as a live stream, where the player can't jump.
+    // All sources here are whole films and episodes.
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
       Diag.log('proxy', 'endlist-added', {'host': base.host, 'file': base.pathSegments.lastOrNull});

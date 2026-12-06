@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/net.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/media_proxy.dart';
 import '../core/party.dart';
 import '../core/voice.dart';
 import '../core/settings.dart';
@@ -842,7 +843,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // Several files per episode, unnamed in the catalog: each is read to show its quality and
           // length. Dead ones go, same quality and length is one entry; the best quality first.
           if (s.files.any((f) => !VeonClient.isProbed(f))) {
-            unawaited(VeonClient.probeAll(s.files));
+            // After the player's first request: VEON's server answers 500 to several at once.
+            unawaited(Future.delayed(const Duration(seconds: 3), () => VeonClient.probeAll(s.files)));
           }
           final alive = s.files.where((f) => !VeonClient.isProbed(f) || VeonClient.info(f) != null).toList();
           final seen = <String>{};
@@ -958,7 +960,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _mpvLogLeft = 25;
     if (o.provider != Provider.alloha) _skips = const [];
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
-    final headers = acdnHeaders ?? Net.headers(o.provider);
+    var headers = acdnHeaders ?? Net.headers(o.provider);
+    // CCDN and VEON through the app: the player's own HTTPS hangs on CCDN's servers, VEON's
+    // answers 500 now and then (see MediaProxy).
+    if (!o.offline && !o.progressive && (o.provider == Provider.collaps || o.provider == Provider.veon)) {
+      url = await MediaProxy.shared.wrap(url, headers);
+      headers = const {};
+      if (!mounted || current != o) return;
+    }
     // A downloaded file has its player's timeline and is the easiest thing to measure.
     _playing = o.offline ? AlignSource(url, const {}) : AlignSource(url, headers);
     _playingProv = o.offline ? _dl?.provider : o.provider;

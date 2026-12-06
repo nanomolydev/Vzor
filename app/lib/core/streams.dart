@@ -187,22 +187,40 @@ class VeonClient {
   static bool isProbed(String url) => _probed.containsKey(url);
   static VeonFile? info(String url) => _probed[url];
 
+  /// One file after another: VEON's server answers 500 to several requests at once.
   static Future<void> probeAll(List<String> urls) async {
-    final todo = [for (final u in urls) if (!_probed.containsKey(u)) _probing[u] ??= _probe(u)];
-    if (todo.isEmpty) return;
-    await Future.wait(todo);
+    var any = false;
+    for (final u in urls) {
+      if (_probed.containsKey(u)) continue;
+      await (_probing[u] ??= _probe(u));
+      any = true;
+    }
+    if (!any) return;
     probed.value++;
+    Diag.log('veon', 'probed', {
+      'files': [for (final u in urls) _probed[u] == null ? 'dead' : '${_probed[u]!.height}p/${_probed[u]!.seconds}s'],
+    });
   }
 
   static Future<void> _probe(String url) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(Uri.parse(url));
-      Net.headers(Provider.veon).forEach(req.headers.set);
-      req.headers.set('Range', 'bytes=0-262143');
-      final resp = await req.close().timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200 && resp.statusCode != 206) {
-        await resp.drain<void>();
+      HttpClientResponse? resp;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) await Future.delayed(Duration(milliseconds: 800 * attempt));
+        final req = await client.getUrl(Uri.parse(url));
+        Net.headers(Provider.veon).forEach(req.headers.set);
+        req.headers.set('Range', 'bytes=0-262143');
+        final r = await req.close().timeout(const Duration(seconds: 10));
+        if (r.statusCode >= 500 && attempt < 2) {
+          await r.drain<void>();
+          continue;
+        }
+        resp = r;
+        break;
+      }
+      if (resp == null || (resp.statusCode != 200 && resp.statusCode != 206)) {
+        await resp?.drain<void>();
         _probed[url] = null;
         return;
       }

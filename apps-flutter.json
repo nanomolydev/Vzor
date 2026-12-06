@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.12",
-          "date": "2026-12-04",
+          "version": "2.9.15",
+          "date": "2026-12-06",
           "localizedDescription": "Linux: the site works again (vzor-web gets through the \"not a robot\" check); 2.9.12",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 25083795,
+          "size": 25164487,
           "minOSVersion": "15.0"
         }
       ]

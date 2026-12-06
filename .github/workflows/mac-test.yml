@@ -29,20 +29,17 @@ jobs:
         with: { ref: '${{ github.event.inputs.ref }}' }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      # CocoaPods, the Swift packages, and the last build itself: Xcode then compiles only what
-      # changed (usually just the Dart code) instead of every plugin again. A new entry each run,
-      # the newest one restored.
+      # CocoaPods and the Swift packages Xcode fetches. (Keeping the last build too was tried: its
+      # 1.9 GB took 75 s to restore and saved about as much in Xcode, the checkout's fresh file
+      # times make it rebuild most things anyway.)
       - uses: actions/cache@v4
         with:
           path: |
             app/macos/Pods
-            app/build/macos
-            app/.dart_tool/flutter_build
+            app/build/macos/SourcePackages
             ~/Library/Caches/org.swift.swiftpm
-          key: mac-test-build-${{ github.sha }}-${{ github.run_id }}
-          restore-keys: |
-            mac-test-build-${{ github.sha }}-
-            mac-test-build-
+          key: mac-test-${{ hashFiles('app/pubspec.lock') }}
+          restore-keys: mac-test-
       - name: Build (arm64 only)
         env:
           # Passed to xcodebuild as build settings: one architecture, half the compiling.

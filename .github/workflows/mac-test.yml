@@ -29,10 +29,18 @@ jobs:
         with: { ref: '${{ github.event.inputs.ref }}' }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      # CocoaPods and the Swift packages Xcode fetches. (Keeping the last build too was tried: its
-      # 1.9 GB took 75 s to restore and saved about as much in Xcode, the checkout's fresh file
-      # times make it rebuild most things anyway.)
-      - uses: actions/cache@v4
+      # The app from the last full build with the same native parts (plugins, macos/, Flutter): then
+      # only the Dart code is compiled (about a minute) and put into it, instead of Xcode building
+      # every plugin again (about four).
+      - name: Last app with the same native parts
+        id: lastapp
+        uses: actions/cache/restore@v4
+        with:
+          path: app-cache/Vzor.app
+          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock', 'app/pubspec.yaml', 'app/macos/**') }}
+      # CocoaPods and the Swift packages Xcode fetches, for a full build.
+      - if: steps.lastapp.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
         with:
           path: |
             app/macos/Pods
@@ -40,7 +48,8 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: mac-test-${{ hashFiles('app/pubspec.lock') }}
           restore-keys: mac-test-
-      - name: Build (arm64 only)
+      - name: Full build (arm64 only)
+        if: steps.lastapp.outputs.cache-hit != 'true'
         env:
           # Passed to xcodebuild as build settings: one architecture, half the compiling.
           FLUTTER_XCODE_ARCHS: arm64
@@ -48,8 +57,37 @@ jobs:
         run: |
           flutter config --no-analytics >/dev/null
           flutter build macos --release
+          mkdir -p ../app-cache && rm -rf ../app-cache/Vzor.app
+          ditto build/macos/Build/Products/Release/Vzor.app ../app-cache/Vzor.app
+      - name: Dart only, into the last app
+        if: steps.lastapp.outputs.cache-hit == 'true'
+        run: |
+          flutter config --no-analytics >/dev/null
+          flutter pub get
+          # What Xcode's "Flutter Assemble" phase runs for a release build.
+          flutter assemble --no-version-check --output=../dartout/ -dTargetPlatform=darwin \
+            -dTargetFile=lib/main.dart -dBuildMode=release -dConfiguration=Release -dDarwinArchs=arm64 \
+            -dSdkRoot="$(xcrun --sdk macosx --show-sdk-path)" -dTreeShakeIcons=true -dAction=build \
+            release_macos_bundle_flutter_assets
+          APP=../app-cache/Vzor.app
+          rm -rf "$APP/Contents/Frameworks/App.framework"
+          ditto ../dartout/App.framework "$APP/Contents/Frameworks/App.framework"
+          # Signed again as Xcode does (ad hoc), keeping the app's rights: without its sandbox it
+          # would look for its data in another folder.
+          codesign -d --entitlements - --xml "$APP" > ../entitlements.plist
+          codesign --force --sign - "$APP/Contents/Frameworks/App.framework"
+          codesign --force --sign - --entitlements ../entitlements.plist "$APP"
+          codesign --verify --deep --strict "$APP"
+          plutil -p ../entitlements.plist | grep -q app-sandbox
+          rm -rf build/macos/Build/Products/Release/Vzor.app && mkdir -p build/macos/Build/Products/Release
+          ditto "$APP" build/macos/Build/Products/Release/Vzor.app
+      - name: Pack
+        run: |
           mkdir -p ../out
           ditto -c -k --keepParent build/macos/Build/Products/Release/Vzor.app ../out/Vzor-mac-test.zip
           lipo -archs build/macos/Build/Products/Release/Vzor.app/Contents/MacOS/Vzor
       - uses: actions/upload-artifact@v4
         with: { name: vzor-mac-test, path: out/Vzor-mac-test.zip, retention-days: 3, compression-level: 0 }
+      - if: steps.lastapp.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: app-cache/Vzor.app, key: '${{ steps.lastapp.outputs.cache-primary-key }}' }

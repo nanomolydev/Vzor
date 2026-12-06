@@ -831,8 +831,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
           final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!);
           final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!);
-          final mode = Settings.shared.collaps;
-          final hlsFirst = mode == CollapsMode.compatible || (mode == CollapsMode.auto && (Platform.isIOS || Platform.isAndroid));
+          final hlsFirst = Platform.isIOS || Platform.isAndroid;
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.kinoton:
           if (s.dubs.isEmpty) continue;

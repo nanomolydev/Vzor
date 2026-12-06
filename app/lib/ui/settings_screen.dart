@@ -142,17 +142,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: st.setProvider,
                 ),
               ),
-              ListTile(
-                leading: _icon(CupertinoIcons.slider_horizontal_3, Colors.purple),
-                title: const Text('Качество CCDN'),
-                subtitle: const Text('1080p нагружает телефон сильнее', style: TextStyle(color: AppColors.secondary, fontSize: 12)),
-                trailing: DropdownButton<CollapsMode>(
-                  value: st.collaps,
-                  underline: const SizedBox.shrink(),
-                  items: [for (final m in CollapsMode.values) DropdownMenuItem(value: m, child: Text(m.title))],
-                  onChanged: (v) => st.setCollaps(v ?? CollapsMode.auto),
-                ),
-              ),
               SwitchListTile(
                 secondary: _icon(CupertinoIcons.forward_end_fill, Colors.teal),
                 title: const Text('Следующая серия автоматически'),

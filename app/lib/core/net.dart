@@ -9,7 +9,12 @@ class Net {
   static const ua =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
-  static Map<String, String> headers(Provider p) => {'User-Agent': ua, 'Referer': p.referer};
+  static Map<String, String> headers(Provider p) => {
+        'User-Agent': ua,
+        'Referer': p.referer,
+        // CCDN's video servers answer 400 to a Referer without an Origin (a browser's player sends both).
+        if (p == Provider.collaps) 'Origin': p.referer.substring(0, p.referer.length - 1),
+      };
 
   static final HttpClient _client = HttpClient()
     ..userAgent = ua

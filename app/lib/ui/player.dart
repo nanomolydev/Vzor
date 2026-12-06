@@ -867,8 +867,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           out.add(_Option(source: s, label: 'ACDN', url: '', dub: di, height: preferredHeight));
         case Provider.collaps:
           // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
-          final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!);
-          final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!);
+          final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!, height: 1080);
+          final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!, height: 720);
           final hlsFirst = Platform.isIOS || Platform.isAndroid;
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.veon:
@@ -983,8 +983,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
         if (mounted && current == o) {
-          _notice(e == SiteError.refused
-              ? '${o.provider.title} не пускает с твоего адреса, похоже, включён VPN. Включаю другой плеер'
+          _notice(e == SiteError.refused || e == SiteError.blocked
+              ? '${o.provider.title} отклонил запрос; возможно, мешает VPN. Включаю другой плеер'
               : '${o.provider.title} сейчас не отдаёт видео, включаю другой плеер');
           _fallback('${o.provider.title} не отдаёт ссылку на видео');
         }
@@ -993,6 +993,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _mpvLogLeft = 25;
     if (o.provider != Provider.alloha) _skips = const [];
+    // Long enough for a slow start: on mobile internet one in ten working starts takes 15-20 s.
+    // A source that is plainly dead fails sooner through the player's error.
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     var headers = acdnHeaders ?? Net.headers(o.provider);
     // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
@@ -1002,6 +1004,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         !o.progressive &&
         (o.provider == Provider.collaps || o.provider == Provider.veon || o.provider == Provider.alloha)) {
       url = await MediaProxy.shared.wrap(url, headers);
+      // The first requests of this start go to the log with their timings (where the start's time goes).
+      MediaProxy.shared.trace(o.label);
       headers = const {};
       if (!mounted || current != o) return;
     }
@@ -1058,6 +1062,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _choose(_Option o) {
     _markSwitch(current, player.state.position);
     preferred = o.provider;
+    if (o.height != null) preferredHeight = o.height;
     _remember(o.provider, null);
     final at = player.state.position;
     optionIndex = options.indexOf(o);
@@ -1190,12 +1195,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         if (options.length > 1) {
           children.add(title('ПЛЕЕР'));
-          // KINOGO lower qualities are fallbacks; they are picked under «Качество», not here.
-          final kh = o != null && o.provider == Provider.kinoton
-              ? o.height
-              : options.where((x) => x.provider == Provider.kinoton).firstOrNull?.height;
-          for (final x in options.where((x) => x.provider != Provider.kinoton || x.offline || x.height == kh)) {
-            children.add(item(x.label, x == o, () => _choose(x)));
+          // A player gets one row; its variants are listed under quality below.
+          final players = <_Option>[];
+          final seen = <String>{};
+          for (final x in options) {
+            // The downloaded file and the one still downloading are rows of their own.
+            final key = x.offline ? 'download' : x.progressive ? 'progressive' : x.provider.name;
+            final same = o != null && !o.offline && !o.progressive && !x.offline && !x.progressive && x.provider == o.provider;
+            if (seen.add(key)) players.add(same ? o : x);
+          }
+          for (final x in players) {
+            final label = x.offline || x.progressive
+                ? x.label
+                : x.source.failed
+                    ? '${x.provider.title} (повторить)'
+                    : x.provider.title;
+            children.add(item(label, x == o, () => _choose(x)));
           }
         }
         if (o != null && o.provider == Provider.alloha && !o.offline && !o.source.failed) {
@@ -1224,9 +1239,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               children.add(item(dubs[i].name, i == o.dub, () => _kinoton(dub: i)));
             }
           }
-          children.add(title('КАЧЕСТВО'));
-          for (final v in dubs[o.dub].variants) {
-            children.add(item('${v.height}p', v.height == o.height, () => _kinoton(height: v.height)));
+          final variants = options.where((x) => x.provider == o.provider && x.height != null).toList();
+          if (variants.map((x) => x.height).toSet().length > 1) {
+            children.add(title('КАЧЕСТВО'));
+            final seenHeights = <int>{};
+            for (final x in variants) {
+              if (!seenHeights.add(x.height!)) continue;
+              children.add(item('${x.height}p', x.height == o.height, () => _kinoton(height: x.height)));
+            }
           }
         } else {
           final audio = _audioTracks;
@@ -1238,6 +1258,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 player.setAudioTrack(audio[i]);
                 _remember(current?.provider ?? Provider.collaps, _audioName(audio[i], i, audio));
               }));
+            }
+          }
+          final sourceVariants = o == null || o.offline || o.progressive
+              ? <_Option>[]
+              : options.where((x) => x.provider == o.provider && !x.progressive && !x.source.failed && x.height != null).toList();
+          if (o != null && o.provider != Provider.alloha && sourceVariants.map((x) => x.height).toSet().length > 1) {
+            children.add(title('КАЧЕСТВО'));
+            final seenHeights = <int>{};
+            for (final x in sourceVariants) {
+              if (!seenHeights.add(x.height!)) continue;
+              children.add(item('${x.height}p', x.height == o.height, () => _choose(x)));
             }
           }
           final video = _videoTracks;

@@ -19,6 +19,17 @@ class MediaProxy {
     ..connectionTimeout = const Duration(seconds: 15)
     ..autoUncompress = false;
 
+  /// The first requests after a start, logged with their timings; see [trace].
+  int _traceLeft = 0;
+  DateTime _traceFrom = DateTime(2000);
+
+  /// Logs the next requests (what the player asks for to start, and how long each takes).
+  void trace(String what) {
+    _traceLeft = 30;
+    _traceFrom = DateTime.now();
+    Diag.log('proxy', 'trace', {'what': what});
+  }
+
   /// Headers per source, by a short key in the address (an address may not carry them itself).
   final _headers = <String, Map<String, String>>{};
 
@@ -72,8 +83,29 @@ class MediaProxy {
       return res.close();
     }
     HttpClientResponse? up;
+    final traced = _traceLeft > 0;
+    if (traced) _traceLeft--;
+    final began = DateTime.now();
+    var headMs = -1, bytes = 0;
+    void note([Object? error]) {
+      if (!traced) return;
+      final u = Uri.tryParse(url!);
+      final name = u?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
+      Diag.log('proxy', 'req', {
+        'at': began.difference(_traceFrom).inMilliseconds,
+        'host': u?.host,
+        'file': name.length > 40 ? '…${name.substring(name.length - 40)}' : name,
+        'range': req.headers.value(HttpHeaders.rangeHeader),
+        'status': up?.statusCode,
+        'head': headMs,
+        'ms': Diag.ms(began),
+        'bytes': bytes,
+        'error': ?error?.toString(),
+      });
+    }
     try {
       up = await _fetch(url, headers, req.headers.value(HttpHeaders.rangeHeader), head: req.method == 'HEAD');
+      headMs = Diag.ms(began);
       final finalUrl = up.redirects.isEmpty ? Uri.parse(url) : up.redirects.last.location.isAbsolute
           ? up.redirects.last.location
           : Uri.parse(url).resolveUri(up.redirects.last.location);
@@ -86,7 +118,10 @@ class MediaProxy {
         res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
         res.headers.contentLength = body.length;
         res.add(body);
-        return await res.close();
+        bytes = body.length;
+        await res.close();
+        note();
+        return;
       }
       res.statusCode = up.statusCode;
       for (final h in [
@@ -103,9 +138,11 @@ class MediaProxy {
         await up.drain<void>();
         return await res.close();
       }
-      await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader));
+      bytes = await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader));
       await res.close();
+      note();
     } catch (e) {
+      note(e);
       // The player closing a connection mid-file lands here too; only real failures matter.
       if (e is! SocketException && e is! HttpException && e is! _PlayerGone) {
         Diag.log('proxy', 'failed', {'host': Uri.tryParse(url)?.host, 'error': '$e'});
@@ -128,7 +165,7 @@ class MediaProxy {
   /// The source's body to the player. When the source's connection breaks or gets stuck mid-file, the
   /// rest is asked for from the same byte on and goes on in the same answer: the player sees no break
   /// (its own reconnect lands at the wrong place and gives broken pictures).
-  Future<void> _pipe(HttpClientResponse up, HttpResponse res, String url, Map<String, String> headers, String? range) async {
+  Future<int> _pipe(HttpClientResponse up, HttpResponse res, String url, Map<String, String> headers, String? range) async {
     final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range ?? '');
     final start = m == null ? 0 : int.parse(m.group(1)!);
     final end = m == null || m.group(2)!.isEmpty ? null : int.parse(m.group(2)!);
@@ -151,7 +188,7 @@ class MediaProxy {
             await res.flush().catchError((Object e) => throw _PlayerGone(e));
           }
         }
-        if (expected < 0 || sent >= expected) return;
+        if (expected < 0 || sent >= expected) return sent;
         throw const HttpException('short body');
       } on _PlayerGone {
         rethrow;

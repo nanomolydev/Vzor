@@ -133,17 +133,19 @@ class AllohaClient {
   static Future<(String, Map<String, String>)> working(List<String> mirrors, String embed) async {
     final tried = <String>[];
     for (final ua in _uas) {
-      for (final m in mirrors) {
-        final h = headers(embed, ua: ua);
-        try {
-          final r = await Net.get(m, headers: h, timeout: const Duration(seconds: 8));
-          tried.add('${r.status}');
-          if (r.status == 200 && r.body.contains('#EXTM3U')) {
-            Diag.log('alloha', 'mirror', {'tried': tried, 'host': Uri.parse(m).host, 'ua': ua.substring(0, 30)});
-            return (m, h);
-          }
-        } catch (e) {
-          tried.add('x');
+      // Copies of the same playlist are independent; check them together to avoid serial waits.
+      final checks = await Future.wait([
+        for (final m in mirrors)
+          Net.get(m, headers: headers(embed, ua: ua), timeout: const Duration(seconds: 5)).then(
+            (r) => (url: m, headers: headers(embed, ua: ua), status: r.status, body: r.body),
+            onError: (_) => (url: m, headers: headers(embed, ua: ua), status: 0, body: ''),
+          ),
+      ]);
+      for (final c in checks) {
+        tried.add(c.status == 0 ? 'x' : '${c.status}');
+        if (c.status == 200 && c.body.contains('#EXTM3U')) {
+          Diag.log('alloha', 'mirror', {'tried': tried, 'host': Uri.parse(c.url).host, 'ua': ua.substring(0, 30)});
+          return (c.url, c.headers);
         }
       }
     }

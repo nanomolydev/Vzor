@@ -29,6 +29,9 @@ for l in 'libgtk-3.so*' 'libgdk-3.so*' 'libgdk_pixbuf-2.0.so*' 'libglib-2.0.so*'
 /tmp/linuxdeploy --appdir AppDir -e AppDir/usr/bin/vzor --deploy-deps-only AppDir/usr/bin/lib \
   -d /tmp/vzor.desktop -i /tmp/vzor.svg "${ex[@]}"
 if [ -f /tmp/vzor-web ]; then cp /tmp/vzor-web AppDir/usr/bin/vzor-web; fi
+# The icon file managers show for the AppImage (the AppImage catalog requires it; SVG not accepted).
+rm -f AppDir/.DirIcon  # linuxdeploy may have made it a link to the SVG
+cp ../brand/vzor-icon-256.png AppDir/.DirIcon
 # Flutter finds lib/ and data/ next to the program, so AppRun starts it where it is.
 rm -f AppDir/AppRun
 printf '#!/bin/sh\nhere="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$here/usr/bin/lib:$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$here/usr/bin/vzor" "$@"\n' > AppDir/AppRun

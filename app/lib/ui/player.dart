@@ -78,6 +78,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool started = false;
   bool buffering = false;
   Timer? startTimer;
+
+  /// The option whose link is in the player now. An ACDN option takes a few seconds to get its
+  /// link, and an error the previous link reports meanwhile is not about it.
+  _Option? _inPlayer;
   Timer? saveTimer;
   final subs = <StreamSubscription>[];
   Provider? preferred = Settings.shared.provider;
@@ -558,6 +562,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final i = cur == null ? -1 : fresh.indexWhere((o) => o.url == cur.url);
     if (i < 0) return;
     setState(() {
+      if (_inPlayer == cur) _inPlayer = fresh[i];
       options = fresh;
       optionIndex = i;
     });
@@ -641,6 +646,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
     }));
     subs.add(player.stream.error.listen((e) {
+      if (_inPlayer != current) {
+        Diag.log('player', 'error-stale', {'from': _inPlayer?.label, 'error': e});
+        return;
+      }
       Diag.log('player', 'error', {'provider': current?.provider.name, 'error': e, 'started': started});
       if (!started) {
         _fallback('Источник не отвечает');
@@ -926,6 +935,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A downloaded file has its player's timeline and is the easiest thing to measure.
     _playing = o.offline ? AlignSource(url, const {}) : AlignSource(url, headers);
     _playingProv = o.offline ? _dl?.provider : o.provider;
+    _inPlayer = o;
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
   }
 

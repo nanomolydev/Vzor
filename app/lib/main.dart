@@ -51,11 +51,13 @@ Future<void> main(List<String> args) async {
   PaintingBinding.instance.imageCache
     ..maximumSize = 2000
     ..maximumSizeBytes = 256 << 20;
-  PackageInfo.fromPlatform().then((i) => WatchParty.appVersion = '${i.version}+${i.buildNumber}');
+  final packageInfo = await PackageInfo.fromPlatform();
+  final appVersion = '${packageInfo.version}+${packageInfo.buildNumber}';
+  WatchParty.appVersion = appVersion;
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Links.init(args); // invite links: vzor://join/CODE and the join page
   Diag.log('app', 'launch', {
-    'version': '2.5.1',
+    'version': appVersion,
     // Linux: the system's libmpv in use (main.cc), or "bundled".
     if (Platform.isLinux) 'mpv': Platform.environment['VZOR_MPV'],
   });

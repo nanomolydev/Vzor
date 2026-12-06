@@ -1,0 +1,29 @@
+{
+  "name": "Vzor (тестовые сборки)",
+  "identifier": "com.kinogo.source.flutter.test",
+  "sourceURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-test.json",
+  "apps": [
+    {
+      "name": "Vzor",
+      "bundleIdentifier": "com.kinogo.kinogo",
+      "developerName": "Vzor",
+      "subtitle": "Тестовые сборки: самые свежие правки",
+      "localizedDescription": "Vzor — неофициальный клиент сайта kinogo-films.vip: каталог, поиск, плеер mpv с выбором озвучки и качества, «Моё» и история с синхронизацией, загрузки и передача видео между своими устройствами. Видео не хранится и не раздаётся приложением: всё загружается с сайта и его плееров.",
+      "iconURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/brand/vzor-icon.png",
+      "tintColor": "ff732e",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "2.9.15",
+          "buildVersion": "1",
+          "date": "2026-12-06",
+          "localizedDescription": "Тестовая сборка 1: iPhone test build (ios-test.yml): with the same native parts as last time only the Dart code is compiled into the last app, about 3 minutes [skip ci]",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
+          "size": 24433446,
+          "minOSVersion": "15.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

@@ -762,6 +762,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in subs) {
       s.cancel();
     }
+    MediaProxy.shared.acdnPlaylistFetch = null;
+    unawaited(AllohaClient.closeWebView());
     player.dispose();
     super.dispose();
   }
@@ -1064,7 +1066,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (o.provider == Provider.alloha) {
         url = await MediaProxy.shared.wrap(url, headers, gentle: true, start: at);
         startInList = at != null && at > Duration.zero;
+        // Route ACDN playlist (.m3u8) requests through the live WebView so they use the same
+        // network path as the ACDN iframe (avoids 403 when Dart's HttpClient differs).
+        MediaProxy.shared.acdnPlaylistFetch = AllohaClient.fetchPlaylistViaWebView;
       } else {
+        // Switching away from ACDN: release the WebView.
+        MediaProxy.shared.acdnPlaylistFetch = null;
+        unawaited(AllohaClient.closeWebView());
         url = await MediaProxy.shared.wrap(url, headers);
       }
       // The first requests of this start go to the log with their timings (where the start's time goes).

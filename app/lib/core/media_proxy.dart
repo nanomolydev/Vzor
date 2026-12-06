@@ -32,6 +32,11 @@ class MediaProxy {
     Diag.log('proxy', 'trace', {'what': what});
   }
 
+  /// When set, playlist (.m3u8) requests for gentle (ACDN) sources go through this callback
+  /// instead of Dart's HttpClient.  Avoids 403 when the app's network path differs from the
+  /// WKWebView's (e.g. a VPN that tunnels Dart traffic but not the browser engine).
+  Future<String?> Function(String url)? acdnPlaylistFetch;
+
   /// Where the playlists of a key say to begin.
   final _starts = <String, Duration>{};
 
@@ -193,6 +198,22 @@ class MediaProxy {
         await res.close();
         note();
         return;
+      }
+      // For gentle (ACDN) playlist requests, try the WebView path first: it uses the same
+      // network route and credentials as the ACDN iframe, where Dart's HttpClient may get 403.
+      if (gentle && req.method != 'HEAD' && url.contains('.m3u8') && acdnPlaylistFetch != null) {
+        final wvText = await acdnPlaylistFetch!(url).catchError((_) => null as String?);
+        if (wvText != null) {
+          final body = _playlist(wvText, Uri.parse(url), seg[1], headers, gentle: true);
+          res.statusCode = 200;
+          res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
+          res.headers.contentLength = body.length;
+          res.add(body);
+          bytes = body.length;
+          await res.close();
+          note();
+          return;
+        }
       }
       up = await _fetch(url, headers, range, head: req.method == 'HEAD');
       headMs = Diag.ms(began);

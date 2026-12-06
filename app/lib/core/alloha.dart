@@ -132,9 +132,23 @@ class AllohaClient {
           if (int.parse(m.group(2)!) > int.parse(m.group(1)!)) (int.parse(m.group(1)!), int.parse(m.group(2)!))
       ];
 
-  /// The first mirror and browser name the stream server lets in (it answers 403 to some names
-  /// from an address at times, so several are tried), with the headers to play it with.
+  /// The first mirror the stream server accepts, with the headers to play it with.
+  ///
+  /// First checks whether the WebView-fetched playlist from the most-recent resolve() covers one
+  /// of the mirrors: that fetch ran in the same session as the ACDN iframe (same TLS fingerprint,
+  /// same cookies) so it succeeds where a plain Dart request may get 403.  Falls back to a Dart
+  /// HTTP check when no prefetched result is available (e.g. Mac simulator, no WebView).
   static Future<(String, Map<String, String>)> working(List<String> mirrors, String embed) async {
+    // Consume the prefetched playlists from the most-recent _fromPlayer call (WebView context).
+    final pf = _lastPrefetched;
+    _lastPrefetched = {};
+    for (final m in mirrors) {
+      if (pf.containsKey(m)) {
+        Diag.log('alloha', 'mirror-wv', {'host': Uri.parse(m).host});
+        return (m, headers(embed));
+      }
+    }
+    // Fallback: Dart HTTP (works when there is no session/fingerprint restriction, e.g. no VPN).
     final tried = <String>[];
     String? refusal;
     // Only the name the links were asked with: ACDN binds them to it, and every refused request
@@ -196,29 +210,102 @@ class AllohaClient {
 
   static Future<void>? _busy;
 
-  /// Opens the player in an iframe of a page on the site's address (it plays only framed there)
-  /// and returns the body of its links request.
+  /// Playlists fetched via the WebView for the most-recent resolve() call, consumed by working().
+  /// Map from mirror URL to m3u8 body.
+  static Map<String, String> _lastPrefetched = {};
+
+  /// Live WebView kept open after resolve() so MediaProxy can route ACDN playlist requests
+  /// through it (same network path/cookies as the player iframe, avoids Dart-vs-WKWebView
+  /// routing differences that cause 403 on some setups).
+  static HeadlessInAppWebView? _liveView;
+  static InAppWebViewController? _liveController;
+
+  /// Fetches an HLS playlist URL through the live WebView (if one is open), so the request
+  /// travels the same network path as the ACDN iframe rather than through Dart's HttpClient.
+  /// Returns the m3u8 text, or null if the WebView is gone or the fetch failed.
+  static Future<String?> fetchPlaylistViaWebView(String url) async {
+    final c = _liveController;
+    if (c == null) return null;
+    try {
+      final res = await c.callAsyncJavaScript(
+        functionBody: 'const r = await fetch(url); return r.ok ? await r.text() : null;',
+        arguments: {'url': url},
+      ).timeout(const Duration(seconds: 8));
+      final text = res?.value;
+      Diag.log('alloha', 'wv-fetch', {'host': Uri.parse(url).host, 'ok': text is String && text.contains('#EXTM3U')});
+      return text is String && text.contains('#EXTM3U') ? text : null;
+    } catch (e) {
+      Diag.log('alloha', 'wv-fetch-err', {'host': Uri.parse(url).host, 'error': '$e'});
+      return null;
+    }
+  }
+
+  /// Disposes the live WebView (called when ACDN is no longer playing or the player closes).
+  static Future<void> closeWebView() async {
+    final v = _liveView;
+    _liveView = null;
+    _liveController = null;
+    if (v != null) {
+      try { await v.dispose(); } catch (_) {}
+    }
+  }
+
+  /// Opens the player in an iframe of a page on the site's address (it plays only framed there),
+  /// returns the body of its links request and keeps the WebView alive for MediaProxy to use.
   static Future<String> _fromPlayer(String url) async {
     if (!SiteClient.hasWebView) throw SiteError.noStream;
+    // Close any previously-open live view before creating a new one.
+    await closeWebView();
     while (_busy != null) {
       await _busy;
     }
     final done = Completer<void>();
     _busy = done.future;
-    final got = Completer<String>();
+    final gotJson = Completer<String>();
+    final plMap = <String, String>{}; // mirrorUrl -> m3u8Body, filled as fetches complete
+    final gotPl = Completer<Map<String, String>>();
+    InAppWebViewController? capturedController;
     HeadlessInAppWebView? view;
     try {
+      // After intercepting the /bnsi/ response, also fetch every mirror URL from this frame so
+      // the prefetched playlists arrive via the same network path and credentials as the player.
       const hook = r'''
 (function () {
   if (window.__vzorHook) return;
   window.__vzorHook = 1;
   function send(t) { try { window.flutter_inappwebview.callHandler('vzorAcdn', t); } catch (e) {} }
+  function sendPl(u, b) { try { window.flutter_inappwebview.callHandler('vzorAcdnPl', u, b); } catch (e) {} }
   var open = XMLHttpRequest.prototype.open, sendX = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (m, u) { this.__vzorUrl = String(u); return open.apply(this, arguments); };
   XMLHttpRequest.prototype.send = function () {
     var x = this;
     if (x.__vzorUrl && x.__vzorUrl.indexOf('/bnsi/') >= 0) {
-      x.addEventListener('load', function () { if (x.status === 200) send(x.responseText); });
+      x.addEventListener('load', function () {
+        if (x.status !== 200) return;
+        send(x.responseText);
+        try {
+          var d = JSON.parse(x.responseText), sources = d.hlsSource || [];
+          var urls = [];
+          for (var si = 0; si < sources.length; si++) {
+            var q = sources[si].quality || {};
+            Object.values(q).forEach(function(v) {
+              String(v).split(' or ').forEach(function(mu) {
+                mu = mu.trim();
+                if (mu.startsWith('http')) urls.push(mu);
+              });
+            });
+          }
+          if (!urls.length) { sendPl('', ''); return; }
+          var pending = urls.length;
+          function done() { if (--pending === 0) sendPl('__done__', ''); }
+          urls.forEach(function(mu) {
+            fetch(mu).then(function(r) {
+              if (r.ok) r.text().then(function(t) { sendPl(mu, t); done(); }).catch(done);
+              else { sendPl('__err_' + r.status, ''); done(); }
+            }).catch(function(e) { sendPl('__exc_' + String(e).substring(0, 60), ''); done(); });
+          });
+        } catch(e) { sendPl('', ''); }
+      });
     }
     return sendX.apply(this, arguments);
   };
@@ -249,22 +336,50 @@ class AllohaClient {
           userAgent: playerUa,
         ),
         onWebViewCreated: (c) {
+          capturedController = c;
           c.addJavaScriptHandler(
             handlerName: 'vzorAcdn',
             callback: (args) {
               final t = args.isEmpty ? null : args.first;
-              if (t is String && t.contains('hlsSource') && !got.isCompleted) got.complete(t);
+              if (t is String && t.contains('hlsSource') && !gotJson.isCompleted) gotJson.complete(t);
+              return null;
+            },
+          );
+          c.addJavaScriptHandler(
+            handlerName: 'vzorAcdnPl',
+            callback: (args) {
+              final u = args.length > 0 ? '${args[0]}' : '';
+              final b = args.length > 1 ? '${args[1]}' : '';
+              if (u.startsWith('__')) {
+                Diag.log('alloha', 'prefetch-err', {'msg': u.length > 60 ? u.substring(0, 60) : u});
+                if (u == '__done__' && !gotPl.isCompleted) gotPl.complete(Map.unmodifiable(plMap));
+              } else if (u.isEmpty) {
+                if (!gotPl.isCompleted) gotPl.complete(Map.unmodifiable(plMap));
+              } else if (b.contains('#EXTM3U')) {
+                plMap[u] = b;
+              }
               return null;
             },
           );
         },
       );
       await view.run();
-      return await got.future.timeout(const Duration(seconds: 25), onTimeout: () => throw SiteError.timeout);
-    } finally {
+      final json = await gotJson.future.timeout(const Duration(seconds: 25), onTimeout: () => throw SiteError.timeout);
       try {
-        await view?.dispose();
-      } catch (_) {}
+        _lastPrefetched = await gotPl.future.timeout(const Duration(seconds: 10));
+      } catch (_) {
+        _lastPrefetched = Map.unmodifiable(plMap);
+      }
+      Diag.log('alloha', 'prefetch', {'count': _lastPrefetched.length});
+      // Keep the WebView alive: MediaProxy will use it to fetch ACDN playlists via the same
+      // network path (avoids 403 when Dart's HttpClient takes a different route than WKWebView).
+      _liveView = view;
+      _liveController = capturedController;
+      view = null; // don't dispose in finally
+      return json;
+    } finally {
+      // Dispose only if we didn't save it (error before the save above).
+      try { await view?.dispose(); } catch (_) {}
       _busy = null;
       done.complete();
     }

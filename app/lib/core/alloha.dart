@@ -174,9 +174,9 @@ class AllohaClient {
   /// pieces in seconds it refuses the address and browser name for a while (every mirror 403,
   /// even to its own player, while Chrome and Safari with their own names play the same episode).
   /// So it is played gently (see MediaProxy.wrap), and this name is one the bursts never used
-  /// (Safari 17, 26.1 and 26.0 were refused after them).
+  /// (Safari 17, 26.1, 26.0 and 18.6 were refused after them).
   static const _macUa =
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15';
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
 
   static const _uas = [
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',

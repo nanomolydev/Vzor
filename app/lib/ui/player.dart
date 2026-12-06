@@ -242,6 +242,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return refuse('другая серия: ${episode.id}');
       }
       if (p['prov'] != _playingProv?.name) return refuse('играет ${_playingProv?.name}');
+      if (_playingProv == Provider.alloha) return refuse('ACDN не замеряется: он блокирует за быстрое чтение');
       final src = _playing;
       if (src == null || !started) return refuse('видео ещё не идёт');
       if (_fpBusy) return refuse('занят прошлым замером');
@@ -338,6 +339,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_offsets.containsKey(k)) return _offsets[k];
     final failed = _measureFailed[k];
     if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return null;
+    // ACDN is never read to measure: the measuring reads minutes of it as fast as it comes, and
+    // ACDN refuses the app for that (it did, every time).
+    if (from == Provider.alloha || to == Provider.alloha) {
+      Diag.log('align', 'skip-acdn', {'from': from.name, 'to': to.name});
+      return null;
+    }
     if (!_measuring.add(k)) return null;
     final ep = episode.id;
     double? off;
@@ -1050,12 +1057,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _playingProv = o.offline ? _dl?.provider : o.provider;
     _inPlayer = o;
     try {
-      // ACDN: no more ahead than a browser's player keeps (half a minute); it punishes bursts.
+      // ACDN: no more ahead than a browser's player keeps; it refuses the app for reading faster
+    // than the film plays (the seconds limit alone didn't hold: 23 pieces in 23 s). Bytes too.
     final np = player.platform;
     if (np is NativePlayer) {
-      try {
-        await np.setProperty('cache-secs', o.provider == Provider.alloha && !o.offline ? '30' : '120');
-      } catch (_) {}
+      final gentle = o.provider == Provider.alloha && !o.offline;
+      for (final (k, v) in [
+        ('cache-secs', gentle ? '20' : '120'),
+        ('demuxer-readahead-secs', gentle ? '20' : '1'),
+        ('demuxer-max-bytes', gentle ? '${12 << 20}' : '${96 << 20}'),
+      ]) {
+        try {
+          await np.setProperty(k, v);
+        } catch (_) {}
+      }
     }
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
     } finally {

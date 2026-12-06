@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -224,7 +225,12 @@ class MediaProxy {
         note();
         return;
       }
-      bytes = await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader));
+      final file = finalUrl.pathSegments.lastOrNull ?? '';
+      final peek = _inspected < 4 && (file.endsWith('.m4s') || file.endsWith('.mp4')) ? (List<int> head) {
+        _inspected++;
+        Diag.log('proxy', 'boxes', {'file': file, 'boxes': describeBoxes(head)});
+      } : null;
+      bytes = await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader), peek: peek);
       await res.close();
       note();
     } catch (e) {
@@ -248,6 +254,20 @@ class MediaProxy {
   /// fetched ahead.
   Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers, {bool gentle = false}) {
     if (!gentle) _fetchAhead(ahead(text, base), headers);
+    // How a list of pieces is made (several header pieces, breaks): starting mid-episode depends on it.
+    if (text.contains('#EXTINF') && _described.add(base.path)) {
+      final maps = RegExp(r'#EXT-X-MAP:[^\n]*').allMatches(text).map((m) => m.group(0)!).toList();
+      final lines = const LineSplitter().convert(text);
+      Diag.log('proxy', 'list', {
+        'host': base.host,
+        'pieces': '#EXTINF'.allMatches(text).length,
+        'maps': maps.length,
+        'mapNames': {for (final m in maps) RegExp(r'URI="([^"?]*)').firstMatch(m)?.group(1)?.split('/').last}.take(6).toList(),
+        'breaks': '#EXT-X-DISCONTINUITY'.allMatches(text).length,
+        'head': lines.take(8).map((l) => l.length > 120 ? '${l.substring(0, 120)}…' : l).toList(),
+        'tags': {for (final l in lines) if (l.startsWith('#')) l.split(':').first}.toList(),
+      });
+    }
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
@@ -256,6 +276,48 @@ class MediaProxy {
     }
     return utf8.encode(rewrite(text, base, (u) => _address(key, u)));
   }
+
+  int _inspected = 0;
+
+  /// The boxes at the start of an MP4 piece, with the fields that place its samples (for the log).
+  @visibleForTesting
+  static List<String> describeBoxes(List<int> b, [int from = 0, int to = -1, int depth = 0]) {
+    final out = <String>[];
+    final end = to < 0 ? b.length : to;
+    int u32(int i) => i + 4 <= b.length ? (b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3] : -1;
+    int u64(int i) => i + 8 <= b.length ? (u32(i) << 32) | u32(i + 4) : -1;
+    var i = from;
+    while (i + 8 <= end && out.length < 30) {
+      final size = u32(i);
+      final type = String.fromCharCodes(b.sublist(i + 4, i + 8));
+      if (size < 8) break;
+      var info = '${'  ' * depth}$type $size @$i';
+      if (type == 'tfhd') {
+        final flags = u32(i + 8) & 0xffffff;
+        info += ' flags=0x${flags.toRadixString(16)}';
+        if (flags & 1 != 0) info += ' base=${u64(i + 16)}';
+      } else if (type == 'trun') {
+        final flags = u32(i + 8) & 0xffffff;
+        info += ' flags=0x${flags.toRadixString(16)} n=${u32(i + 12)}';
+        if (flags & 1 != 0) info += ' off=${u32(i + 16).toSigned(32)}';
+      } else if (type == 'tfdt') {
+        info += ' t=${b[i + 8] == 1 ? u64(i + 12) : u32(i + 12)}';
+      } else if (type == 'mfhd') {
+        info += ' seq=${u32(i + 12)}';
+      } else if (type == 'sidx') {
+        info += ' v=${b[i + 8]}';
+      }
+      out.add(info);
+      if (const {'moof', 'traf', 'moov', 'mvex', 'trak', 'mdia'}.contains(type)) {
+        out.addAll(describeBoxes(b, i + 8, min(i + size, b.length), depth + 1));
+      }
+      i += size;
+    }
+    return out;
+  }
+
+  /// Lists already described in the log.
+  final _described = <String>{};
 
   /// Answers fetched ahead, by link, kept a minute.
   final _ahead = <String, ({DateTime at, Future<_Whole?> body})>{};
@@ -357,7 +419,9 @@ class MediaProxy {
   /// The source's body to the player. When the source's connection breaks or gets stuck mid-file, the
   /// rest is asked for from the same byte on and goes on in the same answer: the player sees no break
   /// (its own reconnect lands at the wrong place and gives broken pictures).
-  Future<int> _pipe(HttpClientResponse up, HttpResponse res, String url, Map<String, String> headers, String? range) async {
+  Future<int> _pipe(HttpClientResponse up, HttpResponse res, String url, Map<String, String> headers, String? range,
+      {void Function(List<int> head)? peek}) async {
+    final head = <int>[];
     final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range ?? '');
     final start = m == null ? 0 : int.parse(m.group(1)!);
     final end = m == null || m.group(2)!.isEmpty ? null : int.parse(m.group(2)!);
@@ -374,12 +438,20 @@ class MediaProxy {
           }
           sent += chunk.length;
           unflushed += chunk.length;
+          if (peek != null && head.length < 4096) {
+            head.addAll(chunk.take(4096 - head.length));
+            if (head.length >= 4096) {
+              peek(head);
+              peek = null;
+            }
+          }
           // Not faster than the player takes it.
           if (unflushed > 512 * 1024) {
             unflushed = 0;
             await res.flush().catchError((Object e) => throw _PlayerGone(e));
           }
         }
+        if (peek != null && head.isNotEmpty) peek(head);
         if (expected < 0 || sent >= expected) return sent;
         throw const HttpException('short body');
       } on _PlayerGone {

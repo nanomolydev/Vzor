@@ -501,9 +501,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final o = current;
     if (o == null || o.offline) return;
     final s = o.source;
-    final dub = o.provider == Provider.kinoton && s.dubs.isNotEmpty ? s.dubs[o.dub.clamp(0, s.dubs.length - 1)].name : null;
-    DownloadCenter.shared.enqueue(widget.media, [episode],
-        provider: o.provider, dubName: dub, height: o.provider == Provider.kinoton ? o.height : null);
+    final voices = o.provider == Provider.kinoton || o.provider == Provider.alloha;
+    final dub = voices && s.dubs.isNotEmpty ? s.dubs[o.dub.clamp(0, s.dubs.length - 1)].name : null;
+    // ACDN: the quality playing now.
+    final height = switch (o.provider) { Provider.kinoton => o.height, Provider.alloha => _acdnHeight, _ => null };
+    DownloadCenter.shared.enqueue(widget.media, [episode], provider: o.provider, dubName: dub, height: height);
     _notice('Серия скачивается');
   }
 

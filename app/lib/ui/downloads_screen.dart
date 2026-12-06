@@ -120,8 +120,10 @@ class DownloadsScreen extends StatelessWidget {
   Widget _row(BuildContext context, DownloadItem i, List<DownloadItem> group) {
     final dc = DownloadCenter.shared;
     final speed = dc.speed(i.id);
+    final note = dc.note(i.id);
     final status = switch (i.state) {
       DownloadState.done => formatBytes(i.total),
+      DownloadState.downloading when note != null => note,
       DownloadState.downloading =>
         '${formatBytes(i.written)}${i.total > 0 ? ' из ${formatBytes(i.total)}' : ''}${speed > 0 ? ' · ${formatBytes(speed.round())}/с' : ''}',
       DownloadState.queued => 'В очереди',

@@ -549,9 +549,13 @@ class _DownloadSheetState extends State<_DownloadSheet> {
       for (final s in e.sources)
         if ((s.provider == Provider.collaps && s.download != null) ||
             (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))) ||
-            (s.provider == Provider.veon && s.files.isNotEmpty))
+            (s.provider == Provider.veon && s.files.isNotEmpty) ||
+            (s.provider == Provider.alloha && s.dubs.isNotEmpty))
           s.provider
   }.toList();
+
+  /// ACDN tells its qualities only when an episode is asked for; the one picked or the next below.
+  static const _acdnHeights = [1080, 720, 480, 360];
   late Provider? provider = providers.contains(Provider.kinoton) ? Provider.kinoton : providers.firstOrNull;
   int dub = 0;
   int? height;
@@ -578,10 +582,12 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   @override
   Widget build(BuildContext context) {
     final s = sample;
-    final dubs = provider == Provider.kinoton ? (s?.dubs ?? const <Dub>[]) : const <Dub>[];
-    final heights = dubs.isEmpty
-        ? const <int>[]
-        : dubs[dub.clamp(0, dubs.length - 1)].variants.where((v) => v.mp4 != null).map((v) => v.height).toList();
+    final dubs = provider == Provider.kinoton || provider == Provider.alloha ? (s?.dubs ?? const <Dub>[]) : const <Dub>[];
+    final heights = provider == Provider.alloha
+        ? _acdnHeights
+        : dubs.isEmpty
+            ? const <int>[]
+            : dubs[dub.clamp(0, dubs.length - 1)].variants.where((v) => v.mp4 != null).map((v) => v.height).toList();
     height ??= heights.where((h) => h <= 1080).firstOrNull ?? heights.firstOrNull;
     final seasons = widget.content.seasons;
     return ListView(controller: widget.scroll, padding: const EdgeInsets.all(16), children: [
@@ -640,6 +646,12 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             child: Text('CCDN качает файл со всеми озвучками в лучшем доступном качестве.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
+        if (provider == Provider.alloha)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Text('Если у серии нет такого качества, ACDN даст ближайшее ниже. Через VPN ACDN не работает.',
+                style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+          ),
         if (seasons.isNotEmpty) ...[
           const SizedBox(height: 16),
           SizedBox(
@@ -681,16 +693,20 @@ class _DownloadSheetState extends State<_DownloadSheet> {
           onPressed: selected.isEmpty || provider == null
               ? null
               : () {
-                  DownloadCenter.shared.enqueue(
+                  final added = DownloadCenter.shared.enqueue(
                     widget.media,
                     widget.content.episodes.where((e) => selected.contains(e.id)).toList(),
                     provider: provider!,
                     dubName: dubs.isEmpty ? null : dubs[dub.clamp(0, dubs.length - 1)].name,
-                    height: provider == Provider.kinoton ? height : null,
+                    height: provider == Provider.kinoton || provider == Provider.alloha ? height : null,
                   );
                   Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Добавлено в загрузки: ${selected.length}')));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(added == 0
+                          ? (selected.length == 1 ? 'Это уже в загрузках' : 'Всё это уже в загрузках')
+                          : added < selected.length
+                              ? 'Добавлено в загрузки: $added, остальное там уже есть'
+                              : 'Добавлено в загрузки: $added')));
                 },
           child: Text(selected.length > 1 ? 'Скачать ${selected.length} серий' : 'Скачать'),
         ),

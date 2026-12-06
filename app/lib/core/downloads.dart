@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import 'alloha.dart';
 import 'diag.dart';
 import 'library.dart';
 import 'models.dart';
@@ -129,6 +132,9 @@ class DownloadCenter extends ChangeNotifier {
   File _part(DownloadItem i) => File('${folder.path}/${i.fileName}.part');
   int _partSize(DownloadItem i) => _part(i).existsSync() ? _part(i).lengthSync() : 0;
 
+  /// A stream in pieces (ACDN): how many pieces of it are in the part file so far.
+  File _segs(DownloadItem i) => File('${folder.path}/${i.fileName}.segs');
+
   /// What of the file is on disk now: the finished file, or the part still being written.
   File? diskFile(DownloadItem i) {
     for (final f in [file(i), _part(i)]) {
@@ -145,14 +151,23 @@ class DownloadCenter extends ChangeNotifier {
     return f.existsSync() ? f : null;
   }
 
-  void enqueue(MediaItem media, List<Episode> episodes, {required Provider provider, String? dubName, int? height}) {
+  /// Queues [episodes]; returns how many were added. One already in the downloads stays as it is,
+  /// unless it failed or this asks for another player, voice or quality (then it starts anew); a
+  /// paused one goes on.
+  int enqueue(MediaItem media, List<Episode> episodes, {required Provider provider, String? dubName, int? height}) {
     var added = 0;
     for (final e in episodes) {
       final src = e.sources.where((s) => s.provider == provider).firstOrNull;
       if (src == null) continue;
       final id = makeID(media.url, e.id);
       final existing = item(media.url, e.id);
-      if (existing != null && existing.state != DownloadState.failed) continue;
+      if (existing != null && existing.state != DownloadState.failed) {
+        final same = existing.provider == provider && existing.dubName == dubName && existing.height == height;
+        if (same || existing.state == DownloadState.done) {
+          if (existing.state == DownloadState.paused) resume(existing.id);
+          continue;
+        }
+      }
       if (existing != null) _remove(existing);
       items.add(DownloadItem(
         id: id,
@@ -167,9 +182,10 @@ class DownloadCenter extends ChangeNotifier {
       ));
       added++;
     }
-    Diag.log('download', 'enqueue', {'media': media.title, 'count': added, 'provider': provider.name, 'height': height});
+    Diag.log('download', 'enqueue', {'media': media.title, 'count': added, 'provider': provider.name, 'height': height, 'dub': dubName});
     _save(force: true);
     _pump();
+    return added;
   }
 
   /// Files offered by another Vzor device: downloaded straight from it.
@@ -264,7 +280,7 @@ class DownloadCenter extends ChangeNotifier {
   void _remove(DownloadItem i) {
     _running.remove(i.id)?.cancel();
     items.remove(i);
-    for (final f in [file(i), _part(i)]) {
+    for (final f in [file(i), _part(i), _segs(i)]) {
       try {
         if (f.existsSync()) f.deleteSync();
       } catch (_) {}
@@ -283,22 +299,40 @@ class DownloadCenter extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String?> _resolve(DownloadItem i) async {
-    if (i.transferURL != null) return i.transferURL;
+  Future<_Link?> _resolve(DownloadItem i) async {
+    if (i.transferURL != null) return _Link(i.transferURL!, const {});
     try {
-      final eps = await StreamResolver.loader(i.provider, i.embed)();
+      final eps = await StreamResolver.loader(i.provider, i.embed)().timeout(const Duration(seconds: 60));
       final ep = eps.where((e) => e.id == i.episode.id).firstOrNull ?? (eps.length == 1 ? eps.first : null);
       final s = ep?.sources.where((s) => s.provider == i.provider).firstOrNull;
-      if (s == null) return null;
-      if (s.provider == Provider.collaps) return s.download;
-      if (s.provider == Provider.veon) return await _firstAlive(s.files);
-      final dub = s.dubs.where((d) => d.name == i.dubName).firstOrNull ?? s.dubs.firstOrNull;
-      final vs = dub?.variants.where((v) => v.mp4 != null).toList() ?? [];
+      if (ep == null || s == null) return null;
+      final headers = Net.headers(i.provider);
+      if (s.provider == Provider.collaps) return s.download == null ? null : _Link(s.download!, headers);
+      if (s.provider == Provider.veon) {
+        final u = await _firstAlive(s.files);
+        return u == null ? null : _Link(u, headers);
+      }
+      // The voice by name; an episode may name it a little otherwise (its quality), so by the voice alone next.
+      final voice = i.dubName?.split(' · ').first;
+      final dub = s.dubs.where((d) => d.name == i.dubName).firstOrNull ??
+          s.dubs.where((d) => d.name.split(' · ').first == voice).firstOrNull ??
+          s.dubs.firstOrNull;
+      if (dub == null) return null;
+      if (s.provider == Provider.alloha) {
+        // ACDN: the stream (in pieces) for this voice, the quality asked or the next below.
+        final links = await AllohaClient.resolve(i.embed, ep, dub, fresh: true).timeout(const Duration(seconds: 60));
+        final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
+        final h = hs.firstWhere((h) => h <= (i.height ?? 1080), orElse: () => hs.last);
+        final (url, h2) = await AllohaClient.working(links[h]!, i.embed);
+        Diag.log('download', 'acdn-link', {'height': h, 'dub': dub.name});
+        return _Link(url, h2, pieces: true);
+      }
+      final vs = dub.variants.where((v) => v.mp4 != null).toList();
       if (vs.isEmpty) return null;
       final target = i.height ?? vs.first.height;
-      return (vs.where((v) => v.height <= target).firstOrNull ?? vs.last).mp4;
+      return _Link((vs.where((v) => v.height <= target).firstOrNull ?? vs.last).mp4!, headers);
     } catch (e) {
-      Diag.log('download', 'resolve-failed', {'error': '$e'});
+      Diag.log('download', 'resolve-failed', {'provider': i.provider.name, 'error': '$e'});
       return null;
     }
   }
@@ -323,71 +357,30 @@ class DownloadCenter extends ChangeNotifier {
     }
   }
 
+  /// How long a download may get no data before the connection counts as stuck and is made anew.
+  static const _stall = Duration(seconds: 30);
+
   Future<void> _run(DownloadItem i, _Job job) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     job.client = client;
-    var retries = 0;
     try {
-      final url = await _resolve(i);
+      job.note = 'Получаю ссылку…';
+      notifyListeners();
+      final link = await _resolve(i);
       if (job.cancelled) return;
-      if (url == null) return _fail(i, 'Не удалось получить ссылку на файл');
-      i.source = url;
-      await ProgressiveServer.shared.ensure();
-      while (!job.cancelled) {
-        final part = _part(i);
-        final offset = part.existsSync() ? part.lengthSync() : 0;
-        try {
-          final req = await client.getUrl(Uri.parse(url));
-          if (i.transferURL == null) Net.headers(i.provider).forEach(req.headers.set);
-          if (offset > 0) req.headers.set('Range', 'bytes=$offset-');
-          final resp = await req.close();
-          if (resp.statusCode == 416 && offset > 0) break;
-          if (resp.statusCode != 200 && resp.statusCode != 206) {
-            await resp.drain<void>();
-            throw HttpException('HTTP ${resp.statusCode}');
-          }
-          final fromStart = resp.statusCode == 200;
-          final len = resp.contentLength;
-          i.total = fromStart ? len : (offset + max(len, 0));
-          final sink = part.openWrite(mode: fromStart ? FileMode.write : FileMode.append);
-          i.written = fromStart ? 0 : offset;
-          var lastTick = DateTime.now();
-          var lastBytes = i.written;
-          try {
-            await for (final chunk in resp) {
-              if (job.cancelled) break;
-              sink.add(chunk);
-              i.written += chunk.length;
-              final now = DateTime.now();
-              final dt = now.difference(lastTick).inMilliseconds;
-              if (dt > 700) {
-                job.speed = (i.written - lastBytes) * 1000 / dt;
-                lastTick = now;
-                lastBytes = i.written;
-                notifyListeners();
-                _save();
-              }
-            }
-          } finally {
-            await sink.close();
-          }
-          if (job.cancelled) return;
-          if (i.total > 0 && i.written < i.total) throw const HttpException('обрыв связи');
-          break;
-        } catch (e) {
-          if (job.cancelled) return;
-          retries++;
-          Diag.log('download', 'retry', {'provider': i.provider.name, 'error': '$e', 'n': retries});
-          if (retries > 6) return _fail(i, 'Загрузка прервалась: $e');
-          await Future.delayed(Duration(seconds: min(30, 2 * retries)));
-        }
-      }
-      if (job.cancelled) return;
+      if (link == null) return _fail(i, 'Не удалось получить ссылку на файл');
+      job.note = null;
+      final ok = link.pieces ? await _runPieces(i, job, client, link) : await _runFile(i, job, client, link);
+      if (job.cancelled || !ok) return;
+      final segs = _segs(i);
+      if (segs.existsSync()) segs.deleteSync();
       _part(i).renameSync(file(i).path);
       i.state = DownloadState.done;
       i.total = file(i).lengthSync();
       i.written = i.total;
       Diag.log('download', 'done', {'provider': i.provider.name, 'bytes': i.total});
+    } catch (e) {
+      if (!job.cancelled) _fail(i, 'Не скачалось: ${_say(e)}');
     } finally {
       client.close(force: true);
       if (_running[i.id] == job) _running.remove(i.id);
@@ -398,6 +391,193 @@ class DownloadCenter extends ChangeNotifier {
     }
   }
 
+  /// One file by its link, going on from the part already on disk. A connection that gets stuck is
+  /// made anew; it gives up after several tries in a row that brought nothing.
+  Future<bool> _runFile(DownloadItem i, _Job job, HttpClient client, _Link link) async {
+    i.source = link.url;
+    await ProgressiveServer.shared.ensure();
+    var retries = 0;
+    while (!job.cancelled) {
+      final part = _part(i);
+      final offset = part.existsSync() ? part.lengthSync() : 0;
+      final before = offset;
+      try {
+        final req = await client.getUrl(Uri.parse(link.url));
+        link.headers.forEach(req.headers.set);
+        if (offset > 0) req.headers.set('Range', 'bytes=$offset-');
+        final resp = await req.close().timeout(_stall);
+        if (resp.statusCode == 416 && offset > 0) return true;
+        if (resp.statusCode != 200 && resp.statusCode != 206) {
+          await resp.drain<void>();
+          throw HttpException('HTTP ${resp.statusCode}');
+        }
+        final fromStart = resp.statusCode == 200;
+        final len = resp.contentLength;
+        i.total = fromStart ? len : (offset + max(len, 0));
+        final sink = part.openWrite(mode: fromStart ? FileMode.write : FileMode.append);
+        i.written = fromStart ? 0 : offset;
+        job.note = null;
+        final meter = _Meter(i.written);
+        try {
+          await for (final chunk in resp.timeout(_stall)) {
+            if (job.cancelled) break;
+            sink.add(chunk);
+            i.written += chunk.length;
+            if (meter.tick(i.written, job)) {
+              notifyListeners();
+              _save();
+            }
+          }
+        } finally {
+          await sink.close();
+        }
+        if (job.cancelled) return false;
+        if (i.total > 0 && i.written < i.total) throw const HttpException('обрыв связи');
+        return true;
+      } catch (e) {
+        if (job.cancelled) return false;
+        // Something came this time: the count starts over.
+        if (i.written > before) retries = 0;
+        retries++;
+        job.speed = 0;
+        job.note = e is TimeoutException ? 'Нет ответа, пробую снова ($retries)' : 'Связь прервалась, пробую снова ($retries)';
+        notifyListeners();
+        Diag.log('download', 'retry', {'provider': i.provider.name, 'error': '$e', 'n': retries});
+        if (retries > 8) {
+          _fail(i, 'Загрузка прервалась: ${_say(e)}');
+          return false;
+        }
+        await Future.delayed(Duration(seconds: min(30, 2 * retries)));
+      }
+    }
+    return false;
+  }
+
+  /// A stream in pieces (HLS, as ACDN gives it): its pieces one after another into one file, a few
+  /// fetched at once. How many are in the file is kept next to it, so a stopped download goes on
+  /// from there. The links expire, so after a few failures they are asked for anew.
+  Future<bool> _runPieces(DownloadItem i, _Job job, HttpClient client, _Link first) async {
+    var link = first;
+    var list = await _Hls.load(link);
+    final part = _part(i);
+    final segs = _segs(i);
+    // Where the last run stopped, if it was the same stream.
+    var done = 0, bytes = 0;
+    try {
+      final saved = jsonDecode(segs.readAsStringSync()) as Map;
+      if (saved['count'] == list.pieces.length && part.existsSync() && part.lengthSync() >= (saved['bytes'] as num)) {
+        done = (saved['done'] as num).toInt();
+        bytes = done == 0 ? 0 : (saved['bytes'] as num).toInt();
+      }
+    } catch (_) {}
+    final raf = part.openSync(mode: done > 0 ? FileMode.append : FileMode.write);
+    try {
+      raf.truncateSync(bytes);
+      raf.setPositionSync(bytes);
+      if (done == 0 && list.init != null) {
+        raf.writeFromSync(await _piece(client, list.init!, link.headers));
+        bytes = raf.positionSync();
+      }
+      final total = list.pieces.length;
+      final seconds = list.pieces.fold<double>(0, (a, p) => a + p.seconds);
+      double secondsDone() => list.pieces.take(done).fold<double>(0, (a, p) => a + p.seconds);
+      i.written = bytes;
+      final meter = _Meter(bytes);
+      var failures = 0;
+      Diag.log('download', 'pieces', {'count': total, 'from': done, 'init': list.init != null, 'seconds': seconds.round()});
+      while (done < total && !job.cancelled) {
+        // A few pieces at once; written in order.
+        final batch = [for (var k = done; k < min(done + 4, total); k++) _piece(client, list.pieces[k], link.headers)];
+        // A later piece failing while an earlier one is awaited is not an unhandled error.
+        for (final f in batch) {
+          unawaited(f.then((_) {}, onError: (_) {}));
+        }
+        try {
+          for (final f in batch) {
+            final data = await f;
+            if (job.cancelled) return false;
+            raf.writeFromSync(data);
+            done++;
+            bytes += data.length;
+            i.written = bytes;
+            failures = 0;
+            job.note = null;
+            // The size of the whole from the part done so far.
+            final sd = secondsDone();
+            i.total = sd > 0 && seconds > 0 ? max(bytes, (bytes * seconds / sd).round()) : 0;
+            if (meter.tick(bytes, job)) {
+              segs.writeAsStringSync(jsonEncode({'count': total, 'done': done, 'bytes': bytes}));
+              notifyListeners();
+              _save();
+            }
+          }
+        } catch (e) {
+          if (job.cancelled) return false;
+          raf.flushSync();
+          segs.writeAsStringSync(jsonEncode({'count': total, 'done': done, 'bytes': bytes}));
+          failures++;
+          job.speed = 0;
+          job.note = e is TimeoutException ? 'Нет ответа, пробую снова ($failures)' : 'Связь прервалась, пробую снова ($failures)';
+          notifyListeners();
+          Diag.log('download', 'retry', {'provider': i.provider.name, 'error': '$e', 'n': failures, 'piece': done, 'of': total});
+          if (failures > 8) {
+            _fail(i, 'Загрузка прервалась: ${_say(e)}');
+            return false;
+          }
+          await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+          if (job.cancelled) return false;
+          if (failures % 3 == 0) {
+            // The links may have expired: new ones, the same stream.
+            job.note = 'Получаю ссылку заново…';
+            notifyListeners();
+            try {
+              final fresh = await _resolve(i);
+              if (fresh == null || !fresh.pieces) continue;
+              final again = await _Hls.load(fresh);
+              if (again.pieces.length != total) {
+                Diag.log('download', 'pieces-changed', {'was': total, 'now': again.pieces.length});
+                continue;
+              }
+              link = fresh;
+              list = again;
+            } catch (e) {
+              Diag.log('download', 'relink-failed', {'error': '$e'});
+            }
+          }
+        }
+      }
+      raf.flushSync();
+      return !job.cancelled;
+    } finally {
+      raf.closeSync();
+    }
+  }
+
+  /// One piece of a stream, whole; a piece that stops coming counts as failed.
+  static Future<List<int>> _piece(HttpClient client, _Piece p, Map<String, String> headers) async {
+    final req = await client.getUrl(p.url);
+    headers.forEach(req.headers.set);
+    if (p.length != null) req.headers.set('Range', 'bytes=${p.offset}-${p.offset + p.length! - 1}');
+    final resp = await req.close().timeout(_stall);
+    if (resp.statusCode != 200 && resp.statusCode != 206) {
+      await resp.drain<void>();
+      throw HttpException('HTTP ${resp.statusCode}');
+    }
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in resp.timeout(_stall)) {
+      out.add(chunk);
+    }
+    if (resp.contentLength > 0 && out.length < resp.contentLength) throw const HttpException('обрыв связи');
+    return out.takeBytes();
+  }
+
+  static String _say(Object e) => switch (e) {
+        TimeoutException() => 'сервер перестал отвечать',
+        HttpException(:final message) => message,
+        SocketException(:final message) => message.isEmpty ? 'нет связи' : message,
+        _ => '$e',
+      };
+
   void _fail(DownloadItem i, String text) {
     i.state = DownloadState.failed;
     i.error = text;
@@ -405,6 +585,9 @@ class DownloadCenter extends ChangeNotifier {
   }
 
   double speed(String id) => _running[id]?.speed ?? 0;
+
+  /// What a running download is doing besides downloading (getting the link, trying again).
+  String? note(String id) => _running[id]?.note;
 
   void _save({bool force = false}) {
     if (!force && DateTime.now().difference(_lastSave).inSeconds < 3) return;
@@ -423,9 +606,129 @@ class _Job {
   bool cancelled = false;
   HttpClient? client;
   double speed = 0;
+  String? note;
 
   void cancel() {
     cancelled = true;
     client?.close(force: true);
+  }
+}
+
+/// Where a download comes from: a file, or a stream in pieces ([pieces], HLS).
+class _Link {
+  _Link(this.url, this.headers, {this.pieces = false});
+  final String url;
+  final Map<String, String> headers;
+  final bool pieces;
+}
+
+/// Download speed, measured about every 0.7 s.
+class _Meter {
+  _Meter(this._bytes);
+  DateTime _at = DateTime.now();
+  int _bytes;
+
+  /// True when a new speed was measured (time to show and save the progress).
+  bool tick(int bytes, _Job job) {
+    final now = DateTime.now();
+    final dt = now.difference(_at).inMilliseconds;
+    if (dt <= 700) return false;
+    job.speed = (bytes - _bytes) * 1000 / dt;
+    _at = now;
+    _bytes = bytes;
+    return true;
+  }
+}
+
+class _Piece {
+  _Piece(this.url, this.seconds, {this.offset = 0, this.length});
+  final Uri url;
+  final double seconds;
+  final int offset;
+  final int? length;
+}
+
+/// The list of pieces of an HLS stream.
+class _Hls {
+  _Hls(this.pieces, this.init);
+  final List<_Piece> pieces;
+
+  /// fMP4 streams: the header piece that goes before all others.
+  final _Piece? init;
+
+  static Future<_Hls> load(_Link link) async {
+    var r = await Net.get(link.url, headers: link.headers);
+    if (r.status != 200 || !r.body.contains('#EXTM3U')) throw HttpException('список частей: HTTP ${r.status}');
+    var base = r.url;
+    // A master list: the best of its versions (ACDN gives one per quality).
+    if (r.body.contains('#EXT-X-STREAM-INF')) {
+      final lines = r.body.split('\n').map((l) => l.trim()).toList();
+      String? best;
+      var bw = -1;
+      for (var k = 0; k < lines.length; k++) {
+        if (!lines[k].startsWith('#EXT-X-STREAM-INF')) continue;
+        final b = int.tryParse(RegExp(r'BANDWIDTH=(\d+)').firstMatch(lines[k])?.group(1) ?? '') ?? 0;
+        final next = lines.skip(k + 1).firstWhere((l) => l.isNotEmpty && !l.startsWith('#'), orElse: () => '');
+        if (next.isNotEmpty && b > bw) {
+          bw = b;
+          best = next;
+        }
+      }
+      // Sound as a separate stream can't be put into one file here.
+      if (RegExp(r'#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI=').hasMatch(r.body)) {
+        Diag.log('download', 'hls-separate-audio', {'head': r.body.substring(0, min(600, r.body.length))});
+        throw const HttpException('звук идёт отдельно от видео, такое скачать пока нельзя');
+      }
+      if (best == null) throw const HttpException('пустой список частей');
+      final u = base.resolve(best).toString();
+      r = await Net.get(u, headers: link.headers);
+      if (r.status != 200 || !r.body.contains('#EXTM3U')) throw HttpException('список частей: HTTP ${r.status}');
+      base = r.url;
+    }
+    final pieces = <_Piece>[];
+    _Piece? init;
+    double? seconds;
+    int? length, offset;
+    var end = 0;
+    for (final raw in r.body.split('\n')) {
+      final l = raw.trim();
+      if (l.isEmpty) continue;
+      if (l.startsWith('#EXT-X-KEY')) {
+        if (!l.contains('METHOD=NONE')) {
+          Diag.log('download', 'hls-encrypted', {'line': l.length > 200 ? l.substring(0, 200) : l});
+          throw const HttpException('видео зашифровано, такое скачать пока нельзя');
+        }
+      } else if (l.startsWith('#EXT-X-MAP')) {
+        final uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
+        final br = RegExp(r'BYTERANGE="(\d+)(?:@(\d+))?"').firstMatch(l);
+        if (uri != null) {
+          init = _Piece(base.resolve(uri), 0,
+              length: br == null ? null : int.parse(br.group(1)!), offset: br?.group(2) == null ? 0 : int.parse(br!.group(2)!));
+        }
+      } else if (l.startsWith('#EXTINF:')) {
+        seconds = double.tryParse(l.substring(8).split(',').first) ?? 0;
+      } else if (l.startsWith('#EXT-X-BYTERANGE:')) {
+        final m = RegExp(r'(\d+)(?:@(\d+))?').firstMatch(l.substring(17));
+        if (m != null) {
+          length = int.parse(m.group(1)!);
+          offset = m.group(2) == null ? end : int.parse(m.group(2)!);
+        }
+      } else if (!l.startsWith('#')) {
+        pieces.add(_Piece(base.resolve(l), seconds ?? 0, offset: offset ?? 0, length: length));
+        if (length != null) end = (offset ?? 0) + length;
+        seconds = null;
+        length = null;
+        offset = null;
+      }
+    }
+    if (pieces.isEmpty) throw const HttpException('пустой список частей');
+    final first = pieces.first.url.path;
+    Diag.log('download', 'hls', {
+      'pieces': pieces.length,
+      'init': init != null,
+      'ext': first.contains('.') ? first.substring(first.lastIndexOf('.')) : '',
+      'host': pieces.first.url.host,
+    });
+    return _Hls(pieces, init);
   }
 }

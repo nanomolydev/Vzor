@@ -14,7 +14,18 @@ import 'settings.dart';
 /// only introduces them. Everyone with voice on connects to everyone else (fine for 2 to 4 people).
 class Voice extends ChangeNotifier {
   Voice._() {
-    party.onSignal = _signal;
+    party.onSignal = (event, from, p) {
+      // One peer's messages in order: an offer is answered before the candidates after it.
+      final next = (_queue[from] ?? Future<void>.value())
+          .then((_) => _signal(event, from, p))
+          .catchError((Object e) {
+        Diag.log('voice', 'signal-failed', {'event': event, 'error': '$e'});
+      });
+      _queue[from] = next;
+      next.whenComplete(() {
+        if (_queue[from] == next) _queue.remove(from);
+      });
+    };
     party.onJoined = (_) => _announce();
     party.onLeft = _close;
     party.addListener(() {
@@ -26,6 +37,7 @@ class Voice extends ChangeNotifier {
   }
   static final shared = Voice._();
   bool _wasActive = false;
+  final _queue = <String, Future<void>>{};
 
   static final party = WatchParty.shared;
 
@@ -475,20 +487,66 @@ class Voice extends ChangeNotifier {
       party.send('rtc', {'to': id, 'type': 'ice', 'candidate': c.candidate, 'mid': c.sdpMid, 'index': c.sdpMLineIndex});
     };
     pc.onConnectionState = (s) {
+      if (_peers[id] != pc) return;
       Diag.log('voice', 'link', {'state': s.name});
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         connected.add(id);
+        _retry.remove(id)?.cancel();
+        if (_restarts.remove(id) != null) {
+          Diag.log('voice', 'reconnected', {'peer': id});
+          error = null;
+        }
       } else if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
-          s == RTCPeerConnectionState.RTCPeerConnectionStateClosed ||
           s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
         connected.remove(id);
-        if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-          error = 'Не удалось соединить голос напрямую. Попробуй другую сеть или выключи VPN.';
-        }
+        _scheduleRestart(id, failed: s == RTCPeerConnectionState.RTCPeerConnectionStateFailed);
+      } else if (s == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+        connected.remove(id);
       }
       notifyListeners();
     };
     return pc;
+  }
+
+  /// A link that dropped (the network changed, a VPN went on) is brought back: the same connection
+  /// looks for a new path (an ICE restart, which older app versions answer as any offer). The side
+  /// that calls first in this pair starts it; the other one too after a while, in case the first is
+  /// an older version that doesn't. After a few tries the connection is made anew.
+  final _retry = <String, Timer>{};
+  final _restarts = <String, int>{};
+
+  void _scheduleRestart(String id, {required bool failed}) {
+    if (!on || _retry.containsKey(id)) return;
+    final first = party.me.compareTo(id) < 0;
+    final wait = Duration(seconds: (failed ? 1 : 4) + (first ? 0 : 6));
+    _retry[id] = Timer(wait, () async {
+      _retry.remove(id);
+      final pc = _peers[id];
+      if (!on || pc == null || connected.contains(id)) return;
+      final n = (_restarts[id] ?? 0) + 1;
+      _restarts[id] = n;
+      Diag.log('voice', 'restart', {'peer': id, 'try': n});
+      if (n > 3) {
+        error = 'Голос не соединяется. Попробуй другую сеть или выключи VPN.';
+        notifyListeners();
+        if (n > 6) return;
+        // Made anew: the old connection may be stuck in a state a restart can't leave.
+        await _close(id);
+        _restarts[id] = n;
+        if (first) await _call(id);
+        _scheduleRestart(id, failed: true);
+        return;
+      }
+      try {
+        final offer = await pc.createOffer({'offerToReceiveAudio': true, 'iceRestart': true});
+        await pc.setLocalDescription(offer);
+        party.send('rtc', {'to': id, 'type': 'offer', 'sdp': offer.sdp});
+      } catch (e) {
+        Diag.log('voice', 'restart-failed', {'error': '$e'});
+      }
+      // Not back in a while: try again.
+      _scheduleRestart(id, failed: true);
+    });
   }
 
   Future<void> _call(String id) async {
@@ -503,6 +561,8 @@ class Voice extends ChangeNotifier {
   }
 
   Future<void> _close(String id) async {
+    _retry.remove(id)?.cancel();
+    _restarts.remove(id);
     connected.remove(id);
     _talk.remove(id);
     _remoteSet.remove(id);
@@ -544,8 +604,26 @@ class Voice extends ChangeNotifier {
     try {
       switch (p['type']) {
         case 'offer':
-          final pc = await _peer(from);
-          await pc.setRemoteDescription(RTCSessionDescription('${p['sdp']}', 'offer'));
+          var pc = await _peer(from);
+          // Both sides restarted at once: the one that calls first in this pair keeps its own offer.
+          final state = pc.signalingState;
+          if (state == RTCSignalingState.RTCSignalingStateHaveLocalOffer) {
+            if (party.me.compareTo(from) < 0) return;
+            await pc.setLocalDescription(RTCSessionDescription('', 'rollback'));
+          }
+          try {
+            await pc.setRemoteDescription(RTCSessionDescription('${p['sdp']}', 'offer'));
+          } catch (e) {
+            // The other side made its connection anew while this one still holds the old one:
+            // the new offer doesn't fit it, so this side starts anew too.
+            if (connected.contains(from)) rethrow;
+            Diag.log('voice', 'offer-anew', {'error': '$e'});
+            final n = _restarts[from];
+            await _close(from);
+            if (n != null) _restarts[from] = n;
+            pc = await _peer(from);
+            await pc.setRemoteDescription(RTCSessionDescription('${p['sdp']}', 'offer'));
+          }
           _remoteSet.add(from);
           await _flush(from, pc);
           final answer = await pc.createAnswer();

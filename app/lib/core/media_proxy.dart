@@ -34,21 +34,17 @@ class MediaProxy {
   /// Keys of [wrap]'s gentle sources.
   final _gentle = <String>{};
 
-  /// Per host, the end of the request before (gentle sources: one at a time).
-  final _lanes = <String, Future<void>>{};
+  /// Per host, when the next request of a gentle source may start.
+  final _next = <String, DateTime>{};
 
-  /// Waits for the host's lane; the returned function frees it, a moment later.
-  Future<void Function()> _lane(String host) async {
-    final before = _lanes[host] ?? Future<void>.value();
-    final mine = Completer<void>();
-    _lanes[host] = mine.future;
-    await before;
-    var freed = false;
-    return () {
-      if (freed) return;
-      freed = true;
-      Future<void>.delayed(const Duration(milliseconds: 250), mine.complete);
-    };
+  /// Spaces a gentle source's requests: each starts at least 0.3 s after the one before. Not one
+  /// at a time: the player keeps a connection open while it starts the next one, and waiting for
+  /// it to end stalled the start.
+  Future<void> _pace(String host) async {
+    final now = DateTime.now();
+    final at = _next[host] == null || _next[host]!.isBefore(now) ? now : _next[host]!;
+    _next[host] = at.add(const Duration(milliseconds: 300));
+    if (at.isAfter(now)) await Future<void>.delayed(at.difference(now));
   }
 
   /// Headers per source, by a short key in the address (an address may not carry them itself).
@@ -60,7 +56,7 @@ class MediaProxy {
 
   /// The address the player opens instead of [url], or [url] when the server isn't up.
   /// [gentle]: a source that punishes many requests at once (ACDN refuses the address and browser
-  /// name for a while): one request at a time, a pause between them, nothing fetched ahead.
+  /// name for a while): requests spaced out, nothing fetched ahead.
   Future<String> wrap(String url, Map<String, String> headers, {bool gentle = false}) async {
     try {
       await ensure();
@@ -133,13 +129,12 @@ class MediaProxy {
     HttpClientResponse? up;
     var early = false;
     final gentle = _gentle.contains(seg[1]);
-    final free = gentle ? await _lane(Uri.tryParse(url)?.host ?? '') : null;
+    if (gentle) await _pace(Uri.tryParse(url)?.host ?? '');
     final traced = _traceLeft > 0;
     if (traced) _traceLeft--;
     final began = DateTime.now();
     var headMs = -1, bytes = 0;
     void note([Object? error]) {
-      free?.call();
       if (!traced) return;
       final u = Uri.tryParse(url!);
       final name = u?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';

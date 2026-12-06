@@ -54,6 +54,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final controller = TextEditingController();
   String query = '';
+  SearchKind kind = SearchKind.all;
   Timer? debounce;
 
   void _changed(String v) {
@@ -92,9 +93,50 @@ class _SearchScreenState extends State<SearchScreen> {
           onSubmitted: (v) => setState(() => query = v.trim()),
         ),
       ),
-      body: query.isEmpty
-          ? const CatalogList()
-          : _SmartResults(key: ValueKey(query), query: query),
+      body: Column(children: [
+        _kinds(),
+        Expanded(
+          child: query.isEmpty
+              ? const CatalogList()
+              : _SmartResults(key: ValueKey('$query|${kind.name}'), query: query, kind: kind),
+        ),
+      ]),
+    );
+  }
+
+  /// Film, series, cartoon or anime; a kind typed into the query ("аниме наруто") shows here too.
+  Widget _kinds() {
+    final typed = SearchKind.fromQuery(query).$1;
+    final shown = typed ?? kind;
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        children: [
+          for (final k in SearchKind.values)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: ChoiceChip(
+                label: Text(k.title),
+                selected: k == shown,
+                showCheckmark: false,
+                selectedColor: AppColors.accent,
+                backgroundColor: AppColors.card,
+                side: BorderSide.none,
+                onSelected: (_) {
+                  if (typed != null && k != typed) {
+                    // The kind word in the field would win: take it out.
+                    final rest = SearchKind.fromQuery(query).$2;
+                    controller.text = rest;
+                    query = rest;
+                  }
+                  setState(() => kind = k);
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -102,15 +144,16 @@ class _SearchScreenState extends State<SearchScreen> {
 
 /// Search results; when the typed query found nothing and a fixed one did, says what was searched.
 class _SmartResults extends StatefulWidget {
-  const _SmartResults({super.key, required this.query});
+  const _SmartResults({super.key, required this.query, required this.kind});
   final String query;
+  final SearchKind kind;
 
   @override
   State<_SmartResults> createState() => _SmartResultsState();
 }
 
 class _SmartResultsState extends State<_SmartResults> {
-  late final search = SmartSearch(widget.query);
+  late final search = SmartSearch(widget.query, kind: widget.kind);
 
   @override
   Widget build(BuildContext context) {

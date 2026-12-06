@@ -352,11 +352,15 @@ class AllohaClient {
               final b = args.length > 1 ? '${args[1]}' : '';
               if (u.startsWith('__')) {
                 Diag.log('alloha', 'prefetch-err', {'msg': u.length > 60 ? u.substring(0, 60) : u});
-                if (u == '__done__' && !gotPl.isCompleted) gotPl.complete(Map.unmodifiable(plMap));
+                // __done__ with no successes yet: nothing fetched
+                if (u == '__done__' && !gotPl.isCompleted) gotPl.complete(plMap);
               } else if (u.isEmpty) {
-                if (!gotPl.isCompleted) gotPl.complete(Map.unmodifiable(plMap));
+                if (!gotPl.isCompleted) gotPl.complete(plMap);
               } else if (b.contains('#EXTM3U')) {
                 plMap[u] = b;
+                // Complete on first success so _fromPlayer doesn't wait for all mirrors.
+                // Remaining fetches keep adding to plMap through the live WebView handler.
+                if (!gotPl.isCompleted) gotPl.complete(plMap);
               }
               return null;
             },
@@ -365,10 +369,12 @@ class AllohaClient {
       );
       await view.run();
       final json = await gotJson.future.timeout(const Duration(seconds: 25), onTimeout: () => throw SiteError.timeout);
+      // plMap fills up gradually; wait only for the first success (or 4s timeout).
+      // The live WebView handler keeps adding mirrors to plMap after _fromPlayer returns.
       try {
-        _lastPrefetched = await gotPl.future.timeout(const Duration(seconds: 10));
+        _lastPrefetched = await gotPl.future.timeout(const Duration(seconds: 4));
       } catch (_) {
-        _lastPrefetched = Map.unmodifiable(plMap);
+        _lastPrefetched = plMap;
       }
       Diag.log('alloha', 'prefetch', {'count': _lastPrefetched.length});
       // Keep the WebView alive: MediaProxy will use it to fetch ACDN playlists via the same

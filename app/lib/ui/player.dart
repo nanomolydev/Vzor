@@ -77,6 +77,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? status;
   String? error;
   bool started = false;
+
+  /// From choosing an option to the player having its file: the old file may still play (ACDN
+  /// takes seconds to give a link), and its time must not count as the new one started.
+  bool _opening = false;
   bool buffering = false;
   Timer? startTimer;
 
@@ -297,12 +301,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     final o = options.where((x) => x.provider == p && !x.offline && !x.progressive && !x.source.failed).firstOrNull;
     if (o == null) return null;
-    if (!o.lazy) return AlignSource(o.url, Net.headers(p));
+    if (!o.lazy) return _proxied(p, o.url, Net.headers(p));
     if (p != Provider.alloha) return null;
     final links = await AllohaClient.resolve(o.source.embed, episode, o.source.dubs[o.dub]);
     final hs = links.keys.toList()..sort();
     final (url, h) = await AllohaClient.working(links[hs.first]!, o.source.embed);
-    return AlignSource(url, h);
+    return _proxied(p, url, h);
+  }
+
+  /// The hidden player that measures goes through the app like the visible one: its own HTTPS
+  /// breaks on CCDN's and ACDN's servers, and CCDN's DASH wants the headers on every piece.
+  /// Straight, it heard nothing (0 seconds of sound) and the room never lined up.
+  Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h) async {
+    if (p != Provider.collaps && p != Provider.veon && p != Provider.alloha) return AlignSource(url, h);
+    return AlignSource(await MediaProxy.shared.wrap(url, h), const {});
   }
 
   /// Measures the shift from [from] to [to] near [at] and remembers it both ways; returns it.
@@ -663,6 +675,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
     subs.add(player.stream.position.listen((p) {
+      if (_opening) return;
       _watchSeek(p);
       _skipInsert(p);
       if (!started && p > Duration.zero) {
@@ -937,6 +950,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _openOption({Duration? at, bool quiet = false}) async {
     final o = current;
     started = false;
+    _opening = true;
+    // The old file stops at once: it would go on under the new player's name while the new one loads.
+    if (player.state.playing) unawaited(player.pause());
     _hush(3000);
     _reportLoading();
     if (!quiet) _recoveries = 0;
@@ -1013,7 +1029,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _playing = o.offline ? AlignSource(url, const {}) : AlignSource(url, headers);
     _playingProv = o.offline ? _dl?.provider : o.provider;
     _inPlayer = o;
-    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
+    try {
+      await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
+    } finally {
+      if (current == o) _opening = false;
+    }
   }
 
   void _fallback(String why) {

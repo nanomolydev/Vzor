@@ -224,6 +224,13 @@ class MediaProxy {
   /// fetched ahead.
   Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers) {
     _fetchAhead(ahead(text, base), headers);
+    // A list of pieces without its end mark counts as a live stream: the player can't jump in it
+    // and, to start mid-episode, reads every piece from the start (ACDN). All sources here are
+    // whole films and episodes.
+    if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
+      text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
+      Diag.log('proxy', 'endlist-added', {'host': base.host, 'file': base.pathSegments.lastOrNull});
+    }
     return utf8.encode(rewrite(text, base, (u) => _address(key, u)));
   }
 

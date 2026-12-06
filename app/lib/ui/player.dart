@@ -963,9 +963,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o.provider != Provider.alloha) _skips = const [];
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     var headers = acdnHeaders ?? Net.headers(o.provider);
-    // CCDN and VEON through the app: the player's own HTTPS hangs on CCDN's servers, VEON's
-    // answers 500 now and then (see MediaProxy).
-    if (!o.offline && !o.progressive && (o.provider == Provider.collaps || o.provider == Provider.veon)) {
+    // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
+    // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
+    // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
+    if (!o.offline &&
+        !o.progressive &&
+        (o.provider == Provider.collaps || o.provider == Provider.veon || o.provider == Provider.alloha)) {
       url = await MediaProxy.shared.wrap(url, headers);
       headers = const {};
       if (!mounted || current != o) return;

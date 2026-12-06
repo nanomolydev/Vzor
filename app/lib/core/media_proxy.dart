@@ -103,11 +103,11 @@ class MediaProxy {
         await up.drain<void>();
         return await res.close();
       }
-      await res.addStream(up);
+      await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader));
       await res.close();
     } catch (e) {
       // The player closing a connection mid-file lands here too; only real failures matter.
-      if (e is! SocketException && e is! HttpException) {
+      if (e is! SocketException && e is! HttpException && e is! _PlayerGone) {
         Diag.log('proxy', 'failed', {'host': Uri.tryParse(url)?.host, 'error': '$e'});
       }
       try {
@@ -118,6 +118,54 @@ class MediaProxy {
           await res.close();
         }
       } catch (_) {}
+    }
+  }
+
+  /// How long the source may send nothing in the middle of a file before the connection counts as
+  /// stuck (the player itself would wait minutes).
+  static const _stall = Duration(seconds: 12);
+
+  /// The source's body to the player. When the source's connection breaks or gets stuck mid-file, the
+  /// rest is asked for from the same byte on and goes on in the same answer: the player sees no break
+  /// (its own reconnect lands at the wrong place and gives broken pictures).
+  Future<void> _pipe(HttpClientResponse up, HttpResponse res, String url, Map<String, String> headers, String? range) async {
+    final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range ?? '');
+    final start = m == null ? 0 : int.parse(m.group(1)!);
+    final end = m == null || m.group(2)!.isEmpty ? null : int.parse(m.group(2)!);
+    final expected = up.contentLength;
+    var sent = 0, unflushed = 0, resumes = 0;
+    var from = up;
+    while (true) {
+      try {
+        await for (final chunk in from.timeout(_stall)) {
+          try {
+            res.add(chunk);
+          } catch (e) {
+            throw _PlayerGone(e);
+          }
+          sent += chunk.length;
+          unflushed += chunk.length;
+          // Not faster than the player takes it.
+          if (unflushed > 512 * 1024) {
+            unflushed = 0;
+            await res.flush().catchError((Object e) => throw _PlayerGone(e));
+          }
+        }
+        if (expected < 0 || sent >= expected) return;
+        throw const HttpException('short body');
+      } on _PlayerGone {
+        rethrow;
+      } catch (e) {
+        if (expected < 0 || resumes >= 4) rethrow;
+        resumes++;
+        Diag.log('proxy', 'resume', {'host': Uri.tryParse(url)?.host, 'at': sent, 'of': expected, 'n': resumes, 'error': '$e'});
+        final r = await _fetch(url, headers, 'bytes=${start + sent}-${end ?? ''}');
+        if (r.statusCode != HttpStatus.partialContent) {
+          await r.drain<void>();
+          throw HttpException('resume: status ${r.statusCode}');
+        }
+        from = r;
+      }
     }
   }
 
@@ -179,4 +227,12 @@ class MediaProxy {
     }
     return '${out.join('\n')}\n';
   }
+}
+
+/// The player closed its connection: nothing to resume.
+class _PlayerGone implements Exception {
+  _PlayerGone(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'player gone: $cause';
 }

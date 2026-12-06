@@ -1,0 +1,133 @@
+# A quick iPhone build to try changes on Emil's phone: plain Flutter (no Shorebird), unsigned, arm64.
+# When the native parts (plugins, ios/, Flutter) are the same as last time, only the Dart code is
+# compiled and put into the last app (about 3 minutes instead of 8-11 for a full build).
+# The IPA goes to the "ios-test" pre-release, and apps-test.json (a LiveContainer / SideStore
+# source) points to it.
+# Run: gh workflow run ios-test.yml [-f ref=branch]
+name: iPhone test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-test
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  build:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      # The app from the last full build with the same native parts: then only the Dart code is
+      # compiled (about a minute) and put into it, instead of Xcode building every plugin again.
+      - name: Last app with the same native parts
+        id: lastapp
+        uses: actions/cache/restore@v4
+        with:
+          path: app-cache/Runner.app
+          key: ios-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock', 'app/pubspec.yaml', 'app/ios/**', 'app/packages/**') }}
+      - if: steps.lastapp.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/ios/Pods
+            ~/Library/Caches/org.swift.swiftpm
+          key: ios-test-pods-${{ hashFiles('app/pubspec.lock') }}
+          restore-keys: ios-test-pods-
+      - name: Full build
+        if: steps.lastapp.outputs.cache-hit != 'true'
+        run: |
+          flutter config --no-analytics >/dev/null
+          bash ../.github/retry.sh flutter build ios --release --no-codesign
+          mkdir -p ../app-cache && rm -rf ../app-cache/Runner.app
+          ditto build/ios/iphoneos/Runner.app ../app-cache/Runner.app
+      - name: Dart only, into the last app
+        if: steps.lastapp.outputs.cache-hit == 'true'
+        run: |
+          flutter config --no-analytics >/dev/null
+          flutter precache --ios >/dev/null
+          flutter pub get
+          # What Xcode's "Run Script" (xcode_backend) runs for a release build.
+          flutter assemble --no-version-check --output=../dartout/ -dTargetPlatform=ios \
+            -dTargetFile=lib/main.dart -dBuildMode=release -dConfiguration=Release -dIosArchs=arm64 \
+            -dSdkRoot="$(xcrun --sdk iphoneos --show-sdk-path)" -dTreeShakeIcons=true -dAction=build \
+            -dTrackWidgetCreation=false -dDartObfuscation=false -dXcodeBuildScript=build \
+            release_ios_bundle_flutter_assets
+          test -f ../dartout/App.framework/App && test -f ../dartout/App.framework/Info.plist
+          APP=../app-cache/Runner.app
+          rm -rf "$APP/Frameworks/App.framework"
+          ditto ../dartout/App.framework "$APP/Frameworks/App.framework"
+      - name: Pack
+        id: pack
+        run: |
+          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          APP=../app-cache/Runner.app
+          # Each test build a build number of its own, so the phone sees it as an update.
+          rm -rf ../Payload && mkdir -p ../Payload ../out
+          ditto "$APP" ../Payload/Vzor.app
+          plutil -replace CFBundleVersion -string "${{ github.run_number }}" ../Payload/Vzor.app/Info.plist
+          (cd .. && zip -qry out/Vzor-ios-test.ipa Payload)
+          lipo -archs ../Payload/Vzor.app/Frameworks/App.framework/App
+          ls -l ../out
+      - if: steps.lastapp.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: app-cache/Runner.app, key: '${{ steps.lastapp.outputs.cache-primary-key }}' }
+      - name: Publish
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.pack.outputs.ver }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          export MSG="$(git log -1 --format=%s | cut -c1-200)"
+          msg="$MSG"
+          gh release view ios-test >/dev/null 2>&1 || \
+            gh release create ios-test --prerelease --title "Vzor test (iPhone)" --notes "Быстрые тестовые сборки для iPhone"
+          gh release upload ios-test out/Vzor-ios-test.ipa --clobber
+          gh release edit ios-test --prerelease --title "Vzor $VER test $BUILD" --notes "Тестовая сборка $BUILD: $msg"
+          # The source lives on main, whatever was built.
+          git fetch -q --depth=1 origin main && git checkout -q -f -B main FETCH_HEAD
+          python3 - <<'PY'
+          import json, os, datetime
+          size = os.path.getsize('out/Vzor-ios-test.ipa')
+          src = json.load(open('apps-flutter.json'))
+          src['name'] = 'Vzor (тестовые сборки)'
+          src['identifier'] = 'com.kinogo.source.flutter.test'
+          src['sourceURL'] = 'https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-test.json'
+          app = src['apps'][0]
+          app['subtitle'] = 'Тестовые сборки: самые свежие правки'
+          app['versions'] = [{
+              'version': os.environ['VER'],
+              'buildVersion': os.environ['BUILD'],
+              'date': datetime.date.today().isoformat(),
+              'localizedDescription': 'Тестовая сборка ' + os.environ['BUILD'] + ': ' + os.environ['MSG'],
+              'downloadURL': 'https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa',
+              'size': size,
+              'minOSVersion': '15.0',
+          }]
+          src['news'] = []
+          json.dump(src, open('apps-test.json', 'w'), ensure_ascii=False, indent=2)
+          open('apps-test.json', 'a').write('\n')
+          PY
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add apps-test.json
+          git diff --cached --quiet || { git commit -q -m "apps-test.json: test build $BUILD [skip ci]" && git push -q origin HEAD:main || { git pull -q --rebase origin main && git push -q origin HEAD:main; }; }

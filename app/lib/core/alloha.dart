@@ -71,14 +71,17 @@ class AllohaClient {
 
   static final _cache = <String, (DateTime, Map<int, List<String>>)>{};
 
+  /// ACDN's own player for one episode and dub.
+  static String playerUrl(String embed, Episode ep, Dub dub) => Uri.parse(embed).replace(queryParameters: {
+        ...Uri.parse(embed).queryParameters,
+        if (dub.key != null && dub.key!.isNotEmpty) 'translation': dub.key!,
+        if (!ep.isMovie) 'season': '${ep.season}',
+        if (!ep.isMovie) 'episode': ep.number,
+      }).toString();
+
   /// Stream links (height → master playlist mirrors) for one episode and dub, from the player itself.
   static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub, {bool fresh = false}) async {
-    final url = Uri.parse(embed).replace(queryParameters: {
-      ...Uri.parse(embed).queryParameters,
-      if (dub.key != null && dub.key!.isNotEmpty) 'translation': dub.key!,
-      if (!ep.isMovie) 'season': '${ep.season}',
-      if (!ep.isMovie) 'episode': ep.number,
-    }).toString();
+    final url = playerUrl(embed, ep, dub);
     final hit = _cache[url];
     if (!fresh && hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) return hit.$2;
     final started = DateTime.now();

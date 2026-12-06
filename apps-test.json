@@ -15,11 +15,11 @@
       "versions": [
         {
           "version": "2.9.15",
-          "buildVersion": "1",
+          "buildVersion": "2",
           "date": "2026-12-06",
-          "localizedDescription": "Тестовая сборка 1: iPhone test build (ios-test.yml): with the same native parts as last time only the Dart code is compiled into the last app, about 3 minutes [skip ci]",
+          "localizedDescription": "Тестовая сборка 2: apps-flutter.json: 2.9.15",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24433446,
+          "size": 24433444,
           "minOSVersion": "15.0"
         }
       ]

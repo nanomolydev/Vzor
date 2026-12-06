@@ -645,6 +645,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Rotation and the system bars are set by PlayerHost: full screen or the small window.
     _configureMpv();
     subs.add(player.stream.log.listen((l) {
+      if (l.text.contains('failed too many times, skipping')) _onPieceSkipped();
       if (_mpvLogLeft <= 0) return;
       _mpvLogLeft--;
       Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
@@ -776,6 +777,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
     player.seek(Duration(seconds: r.$2));
     setState(() => _intro = null);
     if (auto) _notice('Пропускаю заставку (${r.$2 - r.$1} с)');
+  }
+
+  /// Pieces of the stream the player gave up on lately. The source's server answers 404 for them
+  /// (CCDN does so through a VPN): the player skips them silently and a still banner stays on the
+  /// screen for the whole episode. A few in a row: another player.
+  int _piecesSkipped = 0;
+  DateTime _piecesSince = DateTime(2000);
+
+  void _onPieceSkipped() {
+    final o = current;
+    if (o == null || o.offline || o.progressive || !mounted) return;
+    final now = DateTime.now();
+    if (now.difference(_piecesSince) > const Duration(seconds: 30)) {
+      _piecesSince = now;
+      _piecesSkipped = 0;
+    }
+    if (++_piecesSkipped != 3) return;
+    Diag.log('player', 'pieces-missing', {'option': o.label});
+    // The next option of another player: the same player's other qualities come from the same server.
+    final next = options.indexWhere((x) => x.provider != o.provider && !x.offline && !x.source.failed, optionIndex + 1);
+    final at = player.state.position;
+    if (next < 0) {
+      _notice('${o.provider.title} не отдаёт части серии (так бывает через VPN), а другого плеера нет');
+      return;
+    }
+    _notice('${o.provider.title} не отдаёт части серии (так бывает через VPN). Включаю ${options[next].provider.title}');
+    _markSwitch(o, at);
+    optionIndex = next;
+    _openOption(at: at > Duration.zero ? at : null);
   }
 
   /// A read error mid-film: reopen the same stream where it stopped, a few times, quietly.

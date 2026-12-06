@@ -321,10 +321,12 @@ class StreamResolver {
   }
 
   static Future<StreamContent> load(MediaDetail d) async {
+    var refused = false;
     Future<List<Episode>?> safe(Future<List<Episode>> Function() f) async {
       try {
         return await f();
       } catch (e) {
+        if (e == SiteError.blocked) refused = true;
         Diag.log('source', 'load-failed', {'error': '$e'});
         return null;
       }
@@ -338,7 +340,8 @@ class StreamResolver {
     ];
     final results = await Future.wait([for (final p in players) safe(loader(p.$1, p.$2))]);
     final lists = results.whereType<List<Episode>>().where((l) => l.isNotEmpty).toList();
-    if (lists.isEmpty) throw SiteError.noStream;
+    // A player that answers with a refusal: usually it doesn't let in the address of a VPN.
+    if (lists.isEmpty) throw refused ? SiteError.refused : SiteError.noStream;
     final failed = [
       for (var i = 0; i < players.length; i++)
         if (results[i] == null || results[i]!.isEmpty) players[i]

@@ -132,6 +132,7 @@ class AllohaClient {
   /// from an address at times, so several are tried), with the headers to play it with.
   static Future<(String, Map<String, String>)> working(List<String> mirrors, String embed) async {
     final tried = <String>[];
+    String? refusal;
     for (final ua in _uas) {
       // Copies of the same playlist are independent; check them together to avoid serial waits.
       final checks = await Future.wait([
@@ -143,13 +144,19 @@ class AllohaClient {
       ]);
       for (final c in checks) {
         tried.add(c.status == 0 ? 'x' : '${c.status}');
+        if (c.status != 200 && c.body.isNotEmpty) refusal ??= c.body.length > 400 ? c.body.substring(0, 400) : c.body;
         if (c.status == 200 && c.body.contains('#EXTM3U')) {
           Diag.log('alloha', 'mirror', {'tried': tried, 'host': Uri.parse(c.url).host, 'ua': ua.substring(0, 30)});
           return (c.url, c.headers);
         }
       }
     }
-    Diag.log('alloha', 'mirror-failed', {'tried': tried, 'hosts': [for (final m in mirrors) Uri.parse(m).host]});
+    Diag.log('alloha', 'mirror-failed', {
+      'tried': tried,
+      'hosts': [for (final m in mirrors) Uri.parse(m).host],
+      // What the server says with its refusal (the why of a 403: address, token, country).
+      'said': refusal,
+    });
     // 403 from every mirror and browser name: the server refuses this address (a VPN, as a rule).
     throw tried.every((t) => t == '403') ? SiteError.refused : SiteError.noStream;
   }

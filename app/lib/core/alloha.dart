@@ -148,7 +148,8 @@ class AllohaClient {
       }
     }
     Diag.log('alloha', 'mirror-failed', {'tried': tried, 'hosts': [for (final m in mirrors) Uri.parse(m).host]});
-    throw SiteError.noStream;
+    // 403 from every mirror and browser name: the server refuses this address (a VPN, as a rule).
+    throw tried.every((t) => t == '403') ? SiteError.refused : SiteError.noStream;
   }
 
   static const _uas = [

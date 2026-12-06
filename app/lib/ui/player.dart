@@ -953,7 +953,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
         if (mounted && current == o) {
-          _notice('${o.provider.title} сейчас не отдаёт видео, включаю другой плеер');
+          _notice(e == SiteError.refused
+              ? '${o.provider.title} не пускает с твоего адреса, похоже, включён VPN. Включаю другой плеер'
+              : '${o.provider.title} сейчас не отдаёт видео, включаю другой плеер');
           _fallback('${o.provider.title} не отдаёт ссылку на видео');
         }
         return;

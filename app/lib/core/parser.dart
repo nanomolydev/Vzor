@@ -15,6 +15,19 @@ class SiteParser {
     return (page.contains('challenge-platform') || page.contains('cf-turnstile')) && !page.contains('dle-content');
   }
 
+  /// Some pages (e.g. older series) leave out data-kinogo-source; the site's own player number
+  /// (0 CCDN, 1 ACDN, 8 KINOGO; the trailer's varies) or the tab name tells the player then.
+  static String _sourceOf(String? provider, String name) {
+    final known = {'0': 'collapse', '1': 'aloha', '8': 'kinoton'}[provider];
+    if (known != null) return known;
+    return switch (name.trim().toUpperCase()) {
+      'CCDN' => 'collapse',
+      'ACDN' => 'aloha',
+      'KINOGO' => 'kinoton',
+      _ => 'trailer',
+    };
+  }
+
   static PageData parse(String source, String pageUrl) {
     final doc = html.parse(source);
     final base = Uri.parse(pageUrl);
@@ -112,7 +125,7 @@ class SiteParser {
         final name = txt(li.querySelector('.player-tab-name'));
         players.add(PlayerTab(
           name: name.isEmpty ? txt(li) : name,
-          source: li.attributes['data-kinogo-source'] ?? 'trailer',
+          source: li.attributes['data-kinogo-source'] ?? _sourceOf(li.attributes['data-provider'], name.isEmpty ? txt(li) : name),
           url: abs(li.attributes['data-src']),
         ));
       }

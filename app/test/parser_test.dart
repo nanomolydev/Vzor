@@ -31,6 +31,20 @@ void main() {
     expect(d.collapsURL, isNotNull);
   });
 
+  test('players without data-kinogo-source (Сваты)', () {
+    const page = '<html><body><h1>Сваты (2008)</h1><div class="f-player tabs-box"><ul class="js-player-tabs player-tabs">'
+        '<li data-src="https://polygamist.stravers.live/?token_movie=a&amp;token=b" data-provider="1" class="current">ACDN</li>'
+        '<li data-src="https://player.shortener2.link/balancer-api/iframe?movie_id=1" data-provider="7">VEON</li>'
+        '<li data-src="https://player.kinoton.cc/embed/x" data-provider="8">KINOGO</li>'
+        '<li data-src="https://polygamist.stravers.live/t/?token_movie=a&amp;token=b" data-provider="6">Трейлер</li>'
+        '</ul></div></body></html>';
+    final d = SiteParser.parse(page, 'https://kinogo-films.vip/48296-svaty.html').detail!;
+    expect(d.allohaURL, 'https://polygamist.stravers.live/?token_movie=a&token=b');
+    expect(d.kinotonURL, 'https://player.kinoton.cc/embed/x');
+    expect(d.collapsURL, isNull);
+    expect(d.players.map((p) => p.source), ['aloha', 'trailer', 'kinoton', 'trailer']);
+  });
+
   test('series detail', () {
     final d = SiteParser.parse(fx('t_series.html'), 'https://kinogo-films.vip/43440-mentalist.html').detail!;
     print('series ${d.title} players=${d.players.map((e) => e.source).join(',')}');

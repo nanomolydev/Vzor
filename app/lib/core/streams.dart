@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math';
 
 import 'alloha.dart';
@@ -173,6 +175,90 @@ class VeonClient {
     return eps;
   }
 
+  /// What the start of each file says: its picture height and length. A file is read once; null
+  /// means it doesn't answer. The catalog names none of this (the site's own player shows its
+  /// copies as "Default", "Default (2)"…), and copies of one episode differ in length.
+  static final _probed = <String, VeonFile?>{};
+  static final _probing = <String, Future<void>>{};
+
+  /// Changes when more files have been read, for the player's menu.
+  static final probed = ValueNotifier<int>(0);
+
+  static bool isProbed(String url) => _probed.containsKey(url);
+  static VeonFile? info(String url) => _probed[url];
+
+  static Future<void> probeAll(List<String> urls) async {
+    final todo = [for (final u in urls) if (!_probed.containsKey(u)) _probing[u] ??= _probe(u)];
+    if (todo.isEmpty) return;
+    await Future.wait(todo);
+    probed.value++;
+  }
+
+  static Future<void> _probe(String url) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      Net.headers(Provider.veon).forEach(req.headers.set);
+      req.headers.set('Range', 'bytes=0-262143');
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200 && resp.statusCode != 206) {
+        await resp.drain<void>();
+        _probed[url] = null;
+        return;
+      }
+      final b = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(const Duration(seconds: 10))) {
+        b.add(chunk);
+        if (b.length >= 262144) break;
+      }
+      _probed[url] = parseHead(b.takeBytes());
+    } catch (_) {
+      _probed[url] = null;
+    } finally {
+      _probing.remove(url);
+      client.close(force: true);
+    }
+  }
+
+  /// The movie header (length) and the video track header (picture size) from an MP4's start;
+  /// zeros when the index sits at the end of the file.
+  @visibleForTesting
+  static VeonFile parseHead(Uint8List b) {
+    final d = ByteData.sublistView(b);
+    int find(String tag, int from) {
+      final t = tag.codeUnits;
+      outer:
+      for (var i = from; i + 4 <= b.length; i++) {
+        for (var k = 0; k < 4; k++) {
+          if (b[i + k] != t[k]) continue outer;
+        }
+        return i;
+      }
+      return -1;
+    }
+
+    var seconds = 0;
+    final m = find('mvhd', 0);
+    if (m >= 0 && m + 40 <= b.length) {
+      final v1 = b[m + 4] == 1;
+      final scale = d.getUint32(m + 8 + (v1 ? 16 : 8));
+      final len = v1 ? d.getUint64(m + 8 + 20) : d.getUint32(m + 8 + 12);
+      if (scale > 0) seconds = len ~/ scale;
+    }
+    var width = 0, height = 0;
+    for (var i = find('tkhd', 0); i >= 0; i = find('tkhd', i + 4)) {
+      final at = i + 8 + (b[i + 4] == 1 ? 32 : 20) + 8 + 8 + 36;
+      if (at + 8 > b.length) break;
+      final w = d.getUint32(at) >> 16, h = d.getUint32(at + 4) >> 16;
+      if (w > 0 && h > 0) {
+        width = w;
+        height = h;
+        break;
+      }
+    }
+    return VeonFile(width: width, height: height, seconds: seconds);
+  }
+
   static List<Episode> parse(String body, String embed) {
     final list = (jsonDecode(body) as List).cast<Map>();
     final seasons = {for (final e in list) (e['season'] as Map?)?['order']}..remove(null);
@@ -203,6 +289,16 @@ class VeonClient {
     }
     return out;
   }
+}
+
+class VeonFile {
+  const VeonFile({required this.width, required this.height, required this.seconds});
+  final int width;
+  final int height;
+  final int seconds;
+
+  /// Named the way players name it (720×404 is 480p, 1280×536 is 720p); 0 when not known.
+  int get quality => width == 0 ? 0 : HLS.nominalHeight(width, height);
 }
 
 class KinotonClient {
@@ -330,7 +426,8 @@ class HLS {
           ? 1080
           : w >= 1200
               ? 720
-              : w >= 800
+              // 720 wide is DVD's width: 480p, whatever the height after cropping.
+              : w >= 700
                   ? 480
                   : w >= 600
                       ? 360

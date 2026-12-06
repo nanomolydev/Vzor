@@ -570,6 +570,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _initParty() {
     StreamResolver.late.addListener(_lateSources);
+    VeonClient.probed.addListener(_lateSources);
     DownloadCenter.shared.addListener(_onDownloads);
     subs.add(player.stream.playing.listen((playing) {
       if (!playing && _swapWhenPaused && started) _toLocal();
@@ -706,6 +707,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _talkTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
     StreamResolver.late.removeListener(_lateSources);
+    VeonClient.probed.removeListener(_lateSources);
     DownloadCenter.shared.removeListener(_onDownloads);
     if (party.onRemote == _remote) party.onRemote = null;
     party.removeListener(_onParty);
@@ -732,6 +734,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await p.setProperty('network-timeout', '25');
       await p.setProperty('stream-lavf-o',
           'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=20000000');
+      // CCDN's playlists list copies on a second server; ffmpeg's HLS reuses one connection and
+      // fails on the other host ("Cannot reuse HTTP connection for different host").
+      await p.setProperty('demuxer-lavf-o', 'http_persistent=0');
       await p.setProperty('demuxer-max-bytes', '${96 << 20}');
       await p.setProperty('cache', 'yes');
       await p.setProperty('cache-secs', '120');
@@ -834,9 +839,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
           final hlsFirst = Platform.isIOS || Platform.isAndroid;
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.veon:
-          // Copies of one file; a dead one falls through to the next.
-          for (final (i, f) in s.files.indexed) {
-            out.add(_Option(source: s, label: s.files.length > 1 ? 'VEON ${i + 1}' : 'VEON', url: f));
+          // Several files per episode, unnamed in the catalog: each is read to show its quality and
+          // length. Dead ones go, same quality and length is one entry; the best quality first.
+          if (s.files.any((f) => !VeonClient.isProbed(f))) {
+            unawaited(VeonClient.probeAll(s.files));
+          }
+          final alive = s.files.where((f) => !VeonClient.isProbed(f) || VeonClient.info(f) != null).toList();
+          final seen = <String>{};
+          final picked = <(String, VeonFile?)>[];
+          for (final f in alive.isEmpty ? s.files : alive) {
+            final v = VeonClient.info(f);
+            if (seen.add(v == null ? f : '${v.quality}|${(v.seconds / 60).round()}')) picked.add((f, v));
+          }
+          picked.sort((a, b) => (b.$2?.quality ?? 0).compareTo(a.$2?.quality ?? 0));
+          final lengths = picked.map((p) => p.$2 == null ? -1 : (p.$2!.seconds / 60).round()).toSet();
+          for (final (i, (f, v)) in picked.indexed) {
+            final q = v == null || v.quality == 0 ? '' : ' ${v.quality}p';
+            final mins = v == null || v.seconds == 0 ? '' : ' · ${(v.seconds / 60).round()} мин';
+            final label = v == null
+                ? (picked.length > 1 ? 'VEON, вариант ${i + 1}' : 'VEON')
+                : 'VEON$q${lengths.length > 1 ? mins : ''}';
+            out.add(_Option(source: s, label: label.trim(), url: f, height: v?.quality == 0 ? null : v?.quality));
           }
         case Provider.kinoton:
           if (s.dubs.isEmpty) continue;

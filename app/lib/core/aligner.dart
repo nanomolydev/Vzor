@@ -87,6 +87,7 @@ class Aligner {
         ('audio-channels', 'mono'),
         ('audio-format', 's16'),
         ('hls-bitrate', 'min'),
+        ('demuxer-lavf-o', 'http_persistent=0'),
         ('hr-seek', 'yes'),
         ('end', (from + secs).toStringAsFixed(1)),
         if (s.audio != null) ('aid', s.audio!),

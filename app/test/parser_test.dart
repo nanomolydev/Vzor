@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +45,23 @@ void main() {
     expect(d.veonURL, 'https://player.shortener2.link/balancer-api/iframe?movie_id=1');
     expect(d.collapsURL, isNull);
     expect(d.players.map((p) => p.source), ['aloha', 'veon', 'kinoton', 'trailer']);
+  });
+
+  test('veon file head', () {
+    final b = BytesBuilder();
+    void u32(int v) => b.add([(v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255]);
+    b.add('....ftypisom'.codeUnits);
+    u32(0); b.add('mvhd'.codeUnits); u32(0); u32(0); u32(0); u32(1000); u32(3419000);
+    // Sound track first (no picture), then video 720x404.
+    for (final (w, h) in [(0, 0), (720, 404)]) {
+      u32(0); b.add('tkhd'.codeUnits); u32(0);
+      for (var i = 0; i < 5; i++) { u32(0); }
+      for (var i = 0; i < 4; i++) { u32(0); }
+      for (var i = 0; i < 9; i++) { u32(0); }
+      u32(w << 16); u32(h << 16);
+    }
+    final v = VeonClient.parseHead(b.takeBytes());
+    expect((v.width, v.height, v.seconds, v.quality), (720, 404, 3419, 480));
   });
 
   test('veon episodes', () {

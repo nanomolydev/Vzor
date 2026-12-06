@@ -1,0 +1,61 @@
+#!/bin/bash
+# Quick Mac build on this Mac, no Xcode needed (Command Line Tools and ~/flutter are enough): only
+# the Dart code is compiled (about half a minute) and put into the installed Vzor.app, which is then
+# signed again with its own rights and started.
+#
+# The installed app must have the same native parts (plugins, app/macos, Flutter) as this checkout;
+# when they changed, build it fully on GitHub (gh workflow run mac-test.yml) and install that, then
+# run "tools/mac-quick.sh --mark" to note its native parts.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+FLUTTER="${FLUTTER:-$HOME/flutter/bin/flutter}"
+MARK="$HOME/.vzor-native"
+APP=/Applications/Vzor.app
+native() { echo "$(git rev-parse HEAD:app/macos) $(git hash-object app/pubspec.lock) $(cat "$HOME/flutter/bin/internal/engine.version" 2>/dev/null)"; }
+
+if [ "${1:-}" = "--mark" ]; then native > "$MARK"; echo "marked: $(cat "$MARK")"; exit 0; fi
+if [ ! -f "$MARK" ] || [ "$(cat "$MARK")" != "$(native)" ]; then
+  echo "Native parts differ from the installed app's: a full build on GitHub is needed (then --mark)." >&2
+  exit 2
+fi
+if ! git diff --quiet HEAD -- app/macos app/pubspec.lock; then
+  echo "Uncommitted changes in app/macos or app/pubspec.lock: they need a full build." >&2
+  exit 2
+fi
+
+T0=$(date +%s)
+OUT=$(mktemp -d /tmp/vzdart.XXXXXX)
+cd app
+"$FLUTTER" pub get >/dev/null
+# pub get rewrites these the way this Flutter writes them (order, test_api); keep the checkout as it was.
+git checkout -- pubspec.lock macos/Flutter/GeneratedPluginRegistrant.swift linux/flutter windows/flutter 2>/dev/null || true
+# What Xcode's "Flutter Assemble" phase runs for a release build.
+"$FLUTTER" assemble --no-version-check --output="$OUT/" -dTargetPlatform=darwin \
+  -dTargetFile=lib/main.dart -dBuildMode=release -dConfiguration=Release -dDarwinArchs=arm64 \
+  -dSdkRoot="$(xcrun --sdk macosx --show-sdk-path)" -dTreeShakeIcons=true -dAction=build \
+  release_macos_bundle_flutter_assets 2>&1 | grep -v -e inappwebview -e '^$' -e 'tree-shaken' || true
+[ -f "$OUT/App.framework/Versions/A/App" ] || { echo "Dart build failed" >&2; exit 1; }
+cd ..
+
+NEW="$OUT/Vzor.app"
+ditto "$APP" "$NEW"
+codesign -d --entitlements - --xml "$NEW" > "$OUT/entitlements.plist" 2>/dev/null
+plutil -p "$OUT/entitlements.plist" | grep -q app-sandbox || { echo "installed app has no sandbox rights" >&2; exit 1; }
+rm -rf "$NEW/Contents/Frameworks/App.framework"
+ditto "$OUT/App.framework" "$NEW/Contents/Frameworks/App.framework"
+# Signed again as Xcode does (ad hoc), with the app's rights: without its sandbox it would look for
+# its data in another folder.
+codesign --force --sign - "$NEW/Contents/Frameworks/App.framework" 2>/dev/null
+codesign --force --sign - --entitlements "$OUT/entitlements.plist" "$NEW" 2>/dev/null
+codesign --verify --deep --strict "$NEW"
+
+osascript -e 'quit app "Vzor"' 2>/dev/null || true
+sleep 2
+pkill -x Vzor 2>/dev/null || true
+sleep 1
+rm -rf /tmp/Vzor-old.app
+mv "$APP" /tmp/Vzor-old.app
+ditto "$NEW" "$APP"
+rm -rf "$OUT"
+open -a "$APP"
+echo "Installed and started in $(( $(date +%s) - T0 ))s ($(git log --oneline -1 | cut -c1-70))"

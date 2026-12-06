@@ -170,11 +170,9 @@ class AllohaClient {
   /// the requests that play them: ACDN binds its links to the name that asked.
   static String get playerUa => Platform.isMacOS ? _macUa : Net.ua;
 
-  /// A Safari on a Mac. ACDN punishes many requests at once: after a start that read tens of
-  /// pieces in seconds it refuses the address and browser name for a while (every mirror 403,
-  /// even to its own player, while Chrome and Safari with their own names play the same episode).
-  /// So it is played gently (see MediaProxy.wrap), and this name is one the bursts never used
-  /// (Safari 17, 26.1, 26.0 and 18.6 were refused after them).
+  /// A whole Safari name on a Mac, fixed. ACDN refuses an address and browser name for a while
+  /// after it was read faster than a film plays; that is prevented by reading it gently (see
+  /// MediaProxy.wrap), not by changing the name.
   static const _macUa =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
 

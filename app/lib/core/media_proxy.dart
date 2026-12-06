@@ -32,21 +32,32 @@ class MediaProxy {
     Diag.log('proxy', 'trace', {'what': what});
   }
 
+  /// Where the playlists of a key say to begin.
+  final _starts = <String, Duration>{};
+
   /// Keys of [wrap]'s gentle sources.
   final _gentle = <String>{};
 
-  /// Per host, when the next request of a gentle source may start.
-  final _next = <String, DateTime>{};
+  /// Per host, the requests a gentle source may still make at once, and when that was counted.
+  final _tokens = <String, double>{};
+  final _filled = <String, DateTime>{};
 
-  /// Spaces a gentle source's requests: each starts at least a second after the one before, the
-  /// player's and the sync measurer's together (0.3 s still let the measurer read 21 pieces in
-  /// 17 s, and ACDN refused again). Playing needs a piece every 4-6 s. Not one at a time: the
-  /// player keeps a connection open while it starts the next one, and waiting stalled the start.
+  /// A gentle source's requests, whatever the player does: five at once, then one every 3 s (a
+  /// piece of ACDN is 4 s of film, so playing never waits). The player itself read 23-28 pieces a
+  /// minute when it jumped or ignored its limits, and ACDN refused the app for a while each time.
   Future<void> _pace(String host) async {
-    final now = DateTime.now();
-    final at = _next[host] == null || _next[host]!.isBefore(now) ? now : _next[host]!;
-    _next[host] = at.add(const Duration(seconds: 1));
-    if (at.isAfter(now)) await Future<void>.delayed(at.difference(now));
+    while (true) {
+      final now = DateTime.now();
+      final last = _filled[host] ?? now;
+      final t = min(5.0, (_tokens[host] ?? 5.0) + now.difference(last).inMilliseconds / 3000);
+      _filled[host] = now;
+      if (t >= 1) {
+        _tokens[host] = t - 1;
+        return;
+      }
+      _tokens[host] = t;
+      await Future<void>.delayed(Duration(milliseconds: ((1 - t) * 3000).ceil()));
+    }
   }
 
   /// Headers per source, by a short key in the address (an address may not carry them itself).
@@ -59,14 +70,25 @@ class MediaProxy {
   /// The address the player opens instead of [url], or [url] when the server isn't up.
   /// [gentle]: a source that punishes many requests at once (ACDN refuses the address and browser
   /// name for a while): requests spaced out, nothing fetched ahead.
-  Future<String> wrap(String url, Map<String, String> headers, {bool gentle = false}) async {
+  ///
+  /// [start]: the playlists say to begin there (#EXT-X-START), so the player starts at that piece
+  /// instead of reading the first ones and jumping (its jump in ACDN's pieces broke the picture and
+  /// it never got there).
+  Future<String> wrap(String url, Map<String, String> headers, {bool gentle = false, Duration? start}) async {
     try {
       await ensure();
     } catch (e) {
       Diag.log('proxy', 'start-failed', {'error': '$e'});
       return url;
     }
-    final key = _keyOf(headers);
+    var key = _keyOf(headers);
+    if (start != null && start > Duration.zero) {
+      // A key of its own: the same source opened later from elsewhere must not start here.
+      final k = '$key.${start.inSeconds}';
+      _headers[k] = _headers[key]!;
+      _starts[k] = start;
+      key = k;
+    }
     if (gentle) _gentle.add(key);
     // A DASH manifest by a path that keeps the source's own: its pieces' links are relative to it
     // or templates ("…/seg-$Number$.m4s") that only work as paths.
@@ -270,6 +292,10 @@ class MediaProxy {
     }
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
+    final start = _starts[key];
+    if (start != null && text.contains('#EXTINF') && !text.contains('#EXT-X-START')) {
+      text = text.replaceFirst('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=${start.inMilliseconds / 1000},PRECISE=YES');
+    }
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
       Diag.log('proxy', 'endlist-added', {'host': base.host, 'file': base.pathSegments.lastOrNull});

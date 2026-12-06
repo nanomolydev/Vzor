@@ -778,7 +778,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,rw_timeout=20000000');
       // CCDN's playlists list copies on a second server; ffmpeg's HLS reuses one connection and
       // fails on the other host ("Cannot reuse HTTP connection for different host").
-      await p.setProperty('demuxer-lavf-o', 'http_persistent=0');
+      // prefer_x_start: a playlist's #EXT-X-START is where to begin (ACDN mid-episode, see MediaProxy.wrap).
+      await p.setProperty('demuxer-lavf-o', 'http_persistent=0,prefer_x_start=1');
       await p.setProperty('demuxer-max-bytes', '${96 << 20}');
       await p.setProperty('cache', 'yes');
       await p.setProperty('cache-secs', '120');
@@ -1040,13 +1041,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A source that is plainly dead fails sooner through the player's error.
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     var headers = acdnHeaders ?? Net.headers(o.provider);
+    var startInList = false;
     // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
     // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
     // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
     if (!o.offline &&
         !o.progressive &&
         (o.provider == Provider.collaps || o.provider == Provider.veon || o.provider == Provider.alloha)) {
-      url = await MediaProxy.shared.wrap(url, headers, gentle: o.provider == Provider.alloha);
+      // ACDN begins where the playlist says, not by the player's jump (see MediaProxy.wrap).
+      if (o.provider == Provider.alloha) {
+        url = await MediaProxy.shared.wrap(url, headers, gentle: true, start: at);
+        startInList = at != null && at > Duration.zero;
+      } else {
+        url = await MediaProxy.shared.wrap(url, headers);
+      }
       // The first requests of this start go to the log with their timings (where the start's time goes).
       MediaProxy.shared.trace(o.label);
       headers = const {};
@@ -1072,7 +1080,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } catch (_) {}
       }
     }
-    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
+    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: startInList ? null : at));
     } finally {
       if (current == o) _opening = false;
     }

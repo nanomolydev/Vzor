@@ -37,13 +37,14 @@ class MediaProxy {
   /// Per host, when the next request of a gentle source may start.
   final _next = <String, DateTime>{};
 
-  /// Spaces a gentle source's requests: each starts at least 0.3 s after the one before. Not one
-  /// at a time: the player keeps a connection open while it starts the next one, and waiting for
-  /// it to end stalled the start.
+  /// Spaces a gentle source's requests: each starts at least a second after the one before, the
+  /// player's and the sync measurer's together (0.3 s still let the measurer read 21 pieces in
+  /// 17 s, and ACDN refused again). Playing needs a piece every 4-6 s. Not one at a time: the
+  /// player keeps a connection open while it starts the next one, and waiting stalled the start.
   Future<void> _pace(String host) async {
     final now = DateTime.now();
     final at = _next[host] == null || _next[host]!.isBefore(now) ? now : _next[host]!;
-    _next[host] = at.add(const Duration(milliseconds: 300));
+    _next[host] = at.add(const Duration(seconds: 1));
     if (at.isAfter(now)) await Future<void>.delayed(at.difference(now));
   }
 

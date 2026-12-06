@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:collection';
 import 'dart:io';
 
@@ -206,12 +207,35 @@ class SiteClient {
   Future<PageData> page(String url, {Duration maxAge = const Duration(minutes: 15), bool quiet = false}) async {
     final hit = _cache[url];
     if (hit != null && DateTime.now().difference(hit.$1) < maxAge) return hit.$2;
+    // While a sorted section loads, its cookie would sort this page too.
+    while (_sorting != null) {
+      await _sorting;
+    }
+    _running++;
+    try {
+      return await _load(url, url, quiet: quiet);
+    } finally {
+      if (--_running == 0) {
+        for (final c in _drained) {
+          c.complete();
+        }
+        _drained.clear();
+      }
+    }
+  }
+
+  /// Page loads running now, and a sorted load waiting for them to end.
+  int _running = 0;
+  final _drained = <Completer<void>>[];
+  Future<void>? _sorting;
+
+  Future<PageData> _load(String url, String key, {bool quiet = false}) async {
     final started = DateTime.now();
     try {
       final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _viaLinux(url, quiet: quiet);
       final data = SiteParser.parse(text, url);
       Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, 'ms': Diag.ms(started)});
-      _cache[url] = (DateTime.now(), data);
+      _cache[key] = (DateTime.now(), data);
       return data;
     } catch (e) {
       Diag.log('site', 'page-failed', {'path': Uri.parse(url).path, 'error': '$e', 'ms': Diag.ms(started)});
@@ -221,7 +245,47 @@ class SiteClient {
 
   Future<PageData> home() => page('$base/');
 
-  Future<PageData> category(String path, int n) => page('$base$path${n > 1 ? 'page/$n/' : ''}');
+  /// A section's page [n] in [sort] order. The rating orders leave out titles fewer than a
+  /// thousand rated on KinoPoisk ([SectionPages] reads on when that leaves little).
+  Future<PageData> category(String path, int n, {SiteSort sort = SiteSort.date}) async {
+    final url = '$base$path${n > 1 ? 'page/$n/' : ''}';
+    if (sort == SiteSort.date || !hasWebView) return page(url);
+    final r = await _sorted(url, sort);
+    if (!sort.byRating) return r;
+    return PageData(cards: [for (final c in r.cards) if (c.kpVotes >= 1000) c], carousel: const [], next: r.next);
+  }
+
+  /// The site sorts by an "efs" cookie (its sort menu sets it), and on every page while it's set:
+  /// so it's set only for this load, with no other page loading meanwhile.
+  Future<PageData> _sorted(String url, SiteSort sort) async {
+    final key = '$url#${sort.id}';
+    final hit = _cache[key];
+    if (hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 15)) return hit.$2;
+    while (_sorting != null) {
+      await _sorting;
+    }
+    final mine = Completer<void>();
+    _sorting = mine.future;
+    final cookies = CookieManager.instance();
+    try {
+      while (_running > 0) {
+        final c = Completer<void>();
+        _drained.add(c);
+        await c.future;
+      }
+      final value = base64.encode(utf8.encode(jsonEncode({'page': 'cat1', 'sort': sort.id, 'filter': {}})));
+      await cookies.setCookie(url: WebUri('$base/'), name: 'efs', value: value, path: '/');
+      final data = await _load(url, key);
+      Diag.log('site', 'sorted', {'path': Uri.parse(url).path, 'sort': sort.id});
+      return data;
+    } finally {
+      try {
+        await cookies.deleteCookie(url: WebUri('$base/'), name: 'efs', path: '/');
+      } catch (_) {}
+      _sorting = null;
+      mine.complete();
+    }
+  }
 
   Future<PageData> search(String query, int n) => page(
       '$base/index.php?do=search&subaction=search&search_start=$n&full_search=0&result_from=${(n - 1) * 10 + 1}&story=${Uri.encodeQueryComponent(query)}');
@@ -280,5 +344,29 @@ class _Loader {
   Future<String> html() async {
     final r = await _web!.evaluateJavascript(source: 'document.documentElement.outerHTML');
     return r is String ? r : '';
+  }
+}
+
+/// A section's pages for a grid, in one order: reads the site's pages on until there are a few
+/// titles to show (the rating orders drop the barely rated ones).
+class SectionPages {
+  SectionPages(this.path, this.sort);
+  final String path;
+  final SiteSort sort;
+  int _site = 1;
+  bool _more = true;
+
+  Future<PageData> load(int n) async {
+    if (n == 1) {
+      _site = 1;
+      _more = true;
+    }
+    final out = <MediaItem>[];
+    for (var i = 0; i < 4 && _more && out.length < 6; i++) {
+      final r = await SiteClient.shared.category(path, _site++, sort: sort);
+      _more = r.next;
+      out.addAll(r.cards);
+    }
+    return PageData(cards: out, carousel: const [], next: _more);
   }
 }

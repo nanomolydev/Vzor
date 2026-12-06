@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/search.dart';
-import '../core/site.dart';
 import 'widgets.dart';
 
 class CatalogList extends StatelessWidget {
@@ -30,10 +29,7 @@ class CatalogList extends StatelessWidget {
                     backgroundColor: AppColors.card,
                     side: BorderSide.none,
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => Scaffold(
-                        appBar: AppBar(title: Text(c.name)),
-                        body: PagedGrid(load: (n) => SiteClient.shared.category(c.path, n)),
-                      ),
+                      builder: (_) => SectionScreen(title: c.name, path: c.path),
                     )),
                   ),
               ]),

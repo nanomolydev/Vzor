@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vzor/core/models.dart';
+import 'package:vzor/core/parser.dart';
 import 'package:vzor/core/search.dart';
 
 void main() {
@@ -25,5 +26,12 @@ void main() {
     expect(SmartSearch.synonymVariants('Другая жизнь'), contains('иная жизнь'));
     expect(SmartSearch.synonymVariants('страшная тайна'), containsAll(['ужасная тайна', 'страшная секрет']));
     expect(SmartSearch.synonymVariants('матрица'), isEmpty);
+  });
+
+  test('kinopoisk votes on list cards', () {
+    const page = '<div id="dle-content"><article class="short"><h2><a href="/1-x.html">Наруто <span>(2002)</span></a></h2>'
+        '<div class="st-line"><span>КиноПоиск:</span> 7.8 (144177)</div></article></div>';
+    final c = SiteParser.parse(page, 'https://kinogo-films.vip/anime/').cards.single;
+    expect((c.kp, c.kpVotes), ('7.8', 144177));
   });
 }

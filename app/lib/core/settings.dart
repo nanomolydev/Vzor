@@ -16,6 +16,9 @@ class Settings extends ChangeNotifier {
   Provider? provider;
   bool autoNext = true;
 
+  /// The order sections open in.
+  SiteSort sectionSort = SiteSort.date;
+
   /// Jump over the opening titles a player marks (ACDN's "skip intro" marks).
   bool skipInserts = false;
 
@@ -42,6 +45,7 @@ class Settings extends ChangeNotifier {
     _p = await SharedPreferences.getInstance();
     provider = Provider.values.where((v) => v.name == _p!.getString('settings.provider')).firstOrNull;
     autoNext = _p!.getBool('settings.autoNext') ?? true;
+    sectionSort = SiteSort.values.where((v) => v.name == _p!.getString('settings.sectionSort')).firstOrNull ?? SiteSort.date;
     skipInserts = _p!.getBool('settings.skipInserts') ?? false;
     nick = _p!.getString('settings.nick') ?? '';
     mic = _p!.getString('settings.mic') ?? '';
@@ -128,6 +132,12 @@ class Settings extends ChangeNotifier {
   void setSkipInserts(bool v) {
     skipInserts = v;
     _p?.setBool('settings.skipInserts', v);
+    notifyListeners();
+  }
+
+  void setSectionSort(SiteSort v) {
+    sectionSort = v;
+    _p?.setString('settings.sectionSort', v.name);
     notifyListeners();
   }
 

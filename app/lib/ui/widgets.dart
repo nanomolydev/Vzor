@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/posters.dart';
+import '../core/settings.dart';
 import '../core/site.dart';
 import 'detail.dart';
 
@@ -386,5 +387,53 @@ class Orientation2 {
       false => [DeviceOrientation.portraitUp],
       null => [DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
     });
+  }
+}
+
+/// A section of the site (films, anime, a genre…) with its order picked in the corner.
+class SectionScreen extends StatefulWidget {
+  const SectionScreen({super.key, required this.title, required this.path});
+  final String title;
+  final String path;
+
+  @override
+  State<SectionScreen> createState() => _SectionScreenState();
+}
+
+class _SectionScreenState extends State<SectionScreen> {
+  SiteSort sort = Settings.shared.sectionSort;
+  late SectionPages pages = SectionPages(widget.path, sort);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          if (SiteClient.hasWebView)
+            PopupMenuButton<SiteSort>(
+              tooltip: 'Сортировка',
+              initialValue: sort,
+              onSelected: (v) => setState(() {
+                sort = v;
+                pages = SectionPages(widget.path, v);
+                Settings.shared.setSectionSort(v);
+              }),
+              itemBuilder: (_) => [
+                for (final v in SiteSort.values) CheckedPopupMenuItem(value: v, checked: v == sort, child: Text(v.title)),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(CupertinoIcons.sort_down, size: 20),
+                  const SizedBox(width: 4),
+                  Text(sort.title, style: const TextStyle(fontSize: 13)),
+                ]),
+              ),
+            ),
+        ],
+      ),
+      body: PagedGrid(key: ValueKey(sort), load: pages.load),
+    );
   }
 }

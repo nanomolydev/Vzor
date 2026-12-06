@@ -98,7 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openCategory(String title, String path) {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => Scaffold(appBar: AppBar(title: Text(title)), body: PagedGrid(load: (n) => SiteClient.shared.category(path, n))),
+      builder: (_) => SectionScreen(title: title, path: path),
     ));
   }
 

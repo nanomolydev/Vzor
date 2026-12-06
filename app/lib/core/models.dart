@@ -8,6 +8,7 @@ class MediaItem {
     this.info = '',
     this.genre = '',
     this.kp = '',
+    this.kpVotes = 0,
     this.summary = '',
   });
 
@@ -19,6 +20,9 @@ class MediaItem {
   final String info;
   final String genre;
   final String kp;
+
+  /// How many rated it on KinoPoisk (from list pages; not saved).
+  final int kpVotes;
   final String summary;
 
   bool get isSeries => year.contains('сезон') || info.contains('сезон') || info.contains('сери');
@@ -218,6 +222,22 @@ class SiteError implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// The orders the site's sections offer. The rating ones skip titles with few votes: on top by
+/// KinoPoisk rating alone sit things a hundred people rated.
+enum SiteSort {
+  date('date', 'Новые'),
+  trending('popular_3', 'Популярные сейчас'),
+  famous('vote_kp', 'Самые известные'),
+  kp('rate_kp', 'Рейтинг КиноПоиска'),
+  imdb('rate_imdb', 'Рейтинг IMDb');
+
+  const SiteSort(this.id, this.title);
+  final String id;
+  final String title;
+
+  bool get byRating => this == kp || this == imdb;
 }
 
 class SiteCategory {

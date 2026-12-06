@@ -99,6 +99,7 @@ class SiteParser {
         info: info,
         genre: field(a, 'Жанр'),
         kp: rating(field(a, 'КиноПоиск')),
+        kpVotes: int.tryParse(RegExp(r'\((\d+)\)').firstMatch(field(a, 'КиноПоиск'))?.group(1) ?? '') ?? 0,
         summary: txt(a.querySelector('.st-line.line-clamp')),
       ));
     }

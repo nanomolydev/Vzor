@@ -15,11 +15,11 @@
       "versions": [
         {
           "version": "2.9.15",
-          "buildVersion": "4",
+          "buildVersion": "5",
           "date": "2026-12-06",
-          "localizedDescription": "Тестовая сборка 4: ACDN played gently (one request at a time, half a minute ahead, nothing fetched ahead) under one browser name; player names in the controls follow the option [skip ci]",
+          "localizedDescription": "Тестовая сборка 5: ACDN: starts mid-episode from the playlist (#EXT-X-START) instead of the player's jump; the proxy lets it at most 5 requests at once and one every 3 s after [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24441646,
+          "size": 24451034,
           "minOSVersion": "15.0"
         }
       ]

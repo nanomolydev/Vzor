@@ -58,6 +58,15 @@ class MediaItem {
   int get hashCode => url.hashCode;
 }
 
+/// Someone in a title's credits, and the site's page of everything with them.
+class Person {
+  const Person(this.name, this.path);
+  final String name;
+
+  /// Like "/xfsearch/director/%D1%85…/", for [SiteClient.category].
+  final String path;
+}
+
 class PlayerTab {
   PlayerTab({required this.name, required this.source, required this.url});
   final String name;
@@ -81,7 +90,12 @@ class MediaDetail {
     required this.players,
     required this.related,
     this.thumbPoster = '',
+    this.directors = const [],
+    this.cast = const [],
   });
+
+  /// The people with their pages on the site (everything they're in), as the page links them.
+  final List<Person> directors, cast;
 
   /// The list thumbnail of this title, which [poster] (the original) replaces (see Posters).
   final String thumbPoster;

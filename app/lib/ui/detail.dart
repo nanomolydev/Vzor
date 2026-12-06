@@ -222,10 +222,34 @@ class _DetailScreenState extends State<DetailScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           );
+    // Names with their own page open everything with that person.
+    Widget people(String k, String plain, List<Person> list) {
+      if (list.isEmpty) return line(k, plain);
+      final shown = list.take(12).toList();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 2, children: [
+          Text('$k: ', style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+          for (final (i, p) in shown.indexed)
+            InkWell(
+              borderRadius: BorderRadius.circular(4),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => SectionScreen(title: p.name, path: p.path),
+              )),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text('${p.name}${i < shown.length - 1 ? ', ' : ''}',
+                    style: const TextStyle(fontSize: 13, color: AppColors.accent)),
+              ),
+            ),
+        ]),
+      );
+    }
+
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       line('Страна', d.country),
-      line('Режиссёр', d.director),
-      line('В ролях', d.actors),
+      people('Режиссёр', d.director, d.directors),
+      people('В ролях', d.actors, d.cast),
     ]);
   }
 

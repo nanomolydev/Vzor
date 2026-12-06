@@ -60,6 +60,22 @@ class SiteParser {
       return '';
     }
 
+    List<Person> people(Element root, String label) {
+      for (final line in root.querySelectorAll('.st-line')) {
+        final s = line.querySelector('span');
+        if (s == null || !txt(s).startsWith(label)) continue;
+        return [
+          for (final a in line.querySelectorAll('a[href*="/xfsearch/"]'))
+            if (txt(a).isNotEmpty)
+              Person(txt(a), () {
+                final p = Uri.parse(abs(a.attributes['href'])).path;
+                return p.endsWith('/') ? p : '$p/';
+              }()),
+        ];
+      }
+      return const [];
+    }
+
     (String, String) split(Element a) {
       final sp = a.querySelector('span');
       final full = txt(a);
@@ -146,6 +162,8 @@ class SiteParser {
         genre: field(root, 'Жанр'),
         director: field(root, 'Режиссер'),
         actors: field(root, 'Актеры'),
+        directors: people(root, 'Режиссер'),
+        cast: people(root, 'Актеры'),
         quality: field(root, 'Качество'),
         imdb: rating(field(root, 'IMDb')),
         kp: rating(field(root, 'КиноПоиск')),

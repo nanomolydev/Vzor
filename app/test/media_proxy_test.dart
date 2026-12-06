@@ -31,6 +31,34 @@ void main() {
         ['https://a.cdn/x/init.mp4', 'https://a.cdn/x/seg-1.ts', 'https://a.cdn/x/seg-2.ts']);
   });
 
+  test('trimToStart: drops segments before start, keeps map, updates sequence', () {
+    const playlist = '#EXTM3U\n'
+        '#EXT-X-TARGETDURATION:4\n'
+        '#EXT-X-PLAYLIST-TYPE:VOD\n'
+        '#EXT-X-MEDIA-SEQUENCE:1\n'
+        '#EXT-X-MAP:URI="init.mp4"\n'
+        '#EXTINF:4.000,\nseg-1.m4s\n'
+        '#EXTINF:4.000,\nseg-2.m4s\n'
+        '#EXTINF:4.000,\nseg-3.m4s\n'
+        '#EXTINF:4.000,\nseg-4.m4s\n'
+        '#EXT-X-ENDLIST\n';
+    // Start at 8 s: segments 1 and 2 cover 0-8, so segment 3 is first needed.
+    final out = MediaProxy.trimToStart(playlist, const Duration(seconds: 8));
+    expect(out, isNot(contains('seg-1.m4s')));
+    expect(out, isNot(contains('seg-2.m4s')));
+    expect(out, contains('seg-3.m4s'));
+    expect(out, contains('seg-4.m4s'));
+    expect(out, contains('#EXT-X-MAP:URI="init.mp4"'));
+    expect(out, contains('#EXT-X-MEDIA-SEQUENCE:3'));
+    expect(out, contains('#EXT-X-ENDLIST'));
+    // Start before any segment: return all.
+    final all = MediaProxy.trimToStart(playlist, Duration.zero);
+    expect(all, equals(playlist));
+    // Start mid-first segment: keep all.
+    final first = MediaProxy.trimToStart(playlist, const Duration(seconds: 1));
+    expect(first, contains('seg-1.m4s'));
+  });
+
   test('rewriteDash: full links become paths through the app, templates and &amp; kept', () {
     const mpd = r'<MPD><BaseURL>https://c.cdn/v/</BaseURL>'
         r'<SegmentTemplate initialization="https://c.cdn/v/init-$RepresentationID$.mp4?t=1&amp;e=2" '

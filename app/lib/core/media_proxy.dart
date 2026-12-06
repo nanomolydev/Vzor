@@ -314,8 +314,11 @@ class MediaProxy {
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
     final start = _starts[key];
-    if (start != null && text.contains('#EXTINF') && !text.contains('#EXT-X-START')) {
-      text = text.replaceFirst('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=${start.inMilliseconds / 1000},PRECISE=YES');
+    // Drop segments before the start position so the player opens at the right segment immediately
+    // instead of loading from the beginning and then jumping. EXT-X-START caused mpv to load 2-3
+    // segments first, then seek: 12+ seconds of spinner and NAL-unit decode errors on the jump.
+    if (start != null && start > Duration.zero && text.contains('#EXTINF')) {
+      text = trimToStart(text, start);
     }
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
@@ -545,6 +548,76 @@ class MediaProxy {
     }
     Diag.log('proxy', 'gave-up', {'host': Uri.parse(url).host, 'error': '$last'});
     throw HttpException('$last');
+  }
+
+  /// Remove all segments whose cumulative end time falls at or before [start], rewriting
+  /// EXT-X-MEDIA-SEQUENCE accordingly.  The player then opens the right segment immediately
+  /// instead of seeking from the beginning.
+  @visibleForTesting
+  static String trimToStart(String text, Duration start) {
+    if (start == Duration.zero) return text;
+    final startSec = start.inMilliseconds / 1000.0;
+    final lines = const LineSplitter().convert(text);
+
+    final header = <String>[];
+    String? mapLine;
+    final segExtinf = <String>[];
+    final segUrl = <String>[];
+    var inHeader = true;
+    String? pendingExtinf;
+
+    for (final line in lines) {
+      if (line.startsWith('#EXT-X-MAP:')) {
+        if (inHeader) mapLine = line;
+        continue;
+      }
+      if (line.startsWith('#EXT-X-START:')) continue; // replaced by this trim
+      if (line.startsWith('#EXT-X-ENDLIST')) continue;
+      if (inHeader && !line.startsWith('#EXTINF')) {
+        header.add(line);
+        continue;
+      }
+      if (line.startsWith('#EXTINF')) {
+        inHeader = false;
+        pendingExtinf = line;
+        continue;
+      }
+      if (!line.startsWith('#') && line.isNotEmpty && pendingExtinf != null) {
+        segExtinf.add(pendingExtinf);
+        segUrl.add(line);
+        pendingExtinf = null;
+      }
+    }
+
+    var cumTime = 0.0;
+    var firstIdx = segExtinf.length > 0 ? segExtinf.length - 1 : 0;
+    for (var i = 0; i < segExtinf.length; i++) {
+      final dur = double.tryParse(
+              RegExp(r'#EXTINF:([\d.]+)').firstMatch(segExtinf[i])?.group(1) ?? '') ??
+          0.0;
+      if (cumTime + dur > startSec) {
+        firstIdx = i;
+        break;
+      }
+      cumTime += dur;
+    }
+
+    final out = StringBuffer();
+    for (final h in header) {
+      if (h.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+        final seq = int.tryParse(h.substring('#EXT-X-MEDIA-SEQUENCE:'.length)) ?? 1;
+        out.writeln('#EXT-X-MEDIA-SEQUENCE:${seq + firstIdx}');
+      } else {
+        out.writeln(h);
+      }
+    }
+    if (mapLine != null) out.writeln(mapLine);
+    for (var i = firstIdx; i < segExtinf.length; i++) {
+      out.writeln(segExtinf[i]);
+      out.writeln(segUrl[i]);
+    }
+    out.writeln('#EXT-X-ENDLIST');
+    return out.toString();
   }
 
   /// A playlist with every link made absolute and passed through [wrap]. CCDN's failover copies

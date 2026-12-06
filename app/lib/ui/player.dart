@@ -1029,17 +1029,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _skipped.clear();
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
-        // ACDN refuses this app's player for a while (it read too fast once) but not ACDN's own:
-        // the one asked for opens as on the site.
-        if (e == SiteError.refused && o.provider == Provider.alloha && preferred == Provider.alloha && WebPlayerScreen.supported &&
-            mounted && current == o) {
-          Diag.log('player', 'acdn-web', {'episode': ep.id});
-          _notice('ACDN не пускает плеер приложения, открываю его плеер, как на сайте');
-          await Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => WebPlayerScreen(
-                  tab: PlayerTab(name: 'ACDN', source: 'aloha', url: AllohaClient.playerUrl(o.source.embed, ep, o.source.dubs[o.dub])),
-                  framed: true)));
-        }
         if (mounted && current == o) {
           _notice(e == SiteError.refused || e == SiteError.blocked
               ? '${o.provider.title} отклонил запрос; возможно, мешает VPN. Включаю другой плеер'

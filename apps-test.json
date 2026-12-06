@@ -15,11 +15,11 @@
       "versions": [
         {
           "version": "2.9.15",
-          "buildVersion": "2",
+          "buildVersion": "3",
           "date": "2026-12-06",
-          "localizedDescription": "Тестовая сборка 2: apps-flutter.json: 2.9.15",
+          "localizedDescription": "Тестовая сборка 3: Switching players: the old file pauses and its time no longer counts as the new one started; HLS lists get their end mark; room sync measures through the proxy [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24433444,
+          "size": 24448853,
           "minOSVersion": "15.0"
         }
       ]

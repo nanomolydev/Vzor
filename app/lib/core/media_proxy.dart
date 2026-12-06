@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
@@ -46,8 +47,23 @@ class MediaProxy {
       return url;
     }
     final key = _keyOf(headers);
+    // A DASH manifest by a path that keeps the source's own: its pieces' links are relative to it
+    // or templates ("…/seg-$Number$.m4s") that only work as paths.
+    if (Uri.tryParse(url)?.path.endsWith('.mpd') ?? false) return _pathAddress(key, url);
     return _address(key, url);
   }
+
+  /// [url] by a path that keeps the source's path as it is: /b/key/origin/path?query.
+  String _pathAddress(String key, String url) {
+    final u = Uri.parse(url);
+    final origin = base64Url.encode(utf8.encode('${u.scheme}://${u.authority}'));
+    return 'http://127.0.0.1:${_server!.port}/b/$key/$origin${u.path}${u.hasQuery ? '?${u.query}' : ''}';
+  }
+
+  /// A DASH manifest with every full link in it made a path through here ([_pathAddress]).
+  @visibleForTesting
+  static String rewriteDash(String text, String Function(String) toPath) =>
+      text.replaceAllMapped(RegExp(r'''https?://[^\s"'<>]+'''), (m) => toPath(m.group(0)!.replaceAll('&amp;', '&')).replaceAll('&', '&amp;'));
 
   String _keyOf(Map<String, String> headers) {
     final key = (jsonEncode(headers).hashCode & 0x7fffffff).toRadixString(36);
@@ -77,12 +93,22 @@ class MediaProxy {
       try {
         url = utf8.decode(base64Url.decode(seg[2]));
       } catch (_) {}
+    } else if (seg.length >= 3 && seg[0] == 'b') {
+      // /b/key/origin/path?query: the path as the source has it (see [_pathAddress]).
+      headers = _headers[seg[1]];
+      try {
+        final origin = utf8.decode(base64Url.decode(seg[2]));
+        final raw = req.uri.path;
+        final prefix = '/b/${seg[1]}/${seg[2]}';
+        url = '$origin${raw.substring(prefix.length)}${req.uri.hasQuery ? '?${req.uri.query}' : ''}';
+      } catch (_) {}
     }
     if (url == null || headers == null) {
       res.statusCode = HttpStatus.notFound;
       return res.close();
     }
     HttpClientResponse? up;
+    var early = false;
     final traced = _traceLeft > 0;
     if (traced) _traceLeft--;
     final began = DateTime.now();
@@ -100,20 +126,56 @@ class MediaProxy {
         'head': headMs,
         'ms': Diag.ms(began),
         'bytes': bytes,
+        if (early) 'early': true,
         'error': ?error?.toString(),
       });
     }
     try {
-      up = await _fetch(url, headers, req.headers.value(HttpHeaders.rangeHeader), head: req.method == 'HEAD');
+      // Fetched ahead (see [_fetchAhead]): answered from memory.
+      final range = req.headers.value(HttpHeaders.rangeHeader);
+      final ahead = req.method == 'GET' && (range == null || range == 'bytes=0-') ? _ahead[url] : null;
+      final got = ahead == null ? null : await ahead.body;
+      if (got != null) {
+        early = true;
+        headMs = Diag.ms(began);
+        final isList = got.type.contains('mpegurl') || got.url.path.endsWith('.m3u8');
+        final body = isList ? _playlist(utf8.decode(got.bytes, allowMalformed: true), got.url, seg[1], headers) : got.bytes;
+        res.statusCode = 200;
+        res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : got.type);
+        res.headers.contentLength = body.length;
+        res.add(body);
+        bytes = body.length;
+        await res.close();
+        note();
+        return;
+      }
+      up = await _fetch(url, headers, range, head: req.method == 'HEAD');
       headMs = Diag.ms(began);
       final finalUrl = up.redirects.isEmpty ? Uri.parse(url) : up.redirects.last.location.isAbsolute
           ? up.redirects.last.location
           : Uri.parse(url).resolveUri(up.redirects.last.location);
       final type = up.headers.contentType?.mimeType ?? '';
       final isPlaylist = type.contains('mpegurl') || finalUrl.path.endsWith('.m3u8');
-      if (isPlaylist && up.statusCode == 200) {
+      // CCDN's 1080p is DASH: its manifest names the pieces by full links, which the player
+      // would open by itself without the source's headers (410 Gone). Through here instead.
+      final isDash = type.contains('dash+xml') || finalUrl.path.endsWith('.mpd');
+      if (isDash && (up.statusCode == 200 || up.statusCode == 206)) {
         final text = await utf8.decodeStream(up);
-        final body = utf8.encode(rewrite(text, finalUrl, (u) => _address(seg[1], u)));
+        if (traced) Diag.log('proxy', 'mpd', {'head': text.length > 700 ? text.substring(0, 700) : text});
+        final body = utf8.encode(rewriteDash(text, (u) => _pathAddress(seg[1], u)));
+        res.statusCode = 200;
+        res.headers.contentType = ContentType('application', 'dash+xml');
+        res.headers.contentLength = body.length;
+        res.add(body);
+        bytes = body.length;
+        await res.close();
+        note();
+        return;
+      }
+      // ACDN answers a playlist asked "from byte 0" with 206: the whole of it all the same.
+      if (isPlaylist && (up.statusCode == 200 || up.statusCode == 206)) {
+        final text = await utf8.decodeStream(up);
+        final body = _playlist(text, finalUrl, seg[1], headers);
         res.statusCode = 200;
         res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
         res.headers.contentLength = body.length;
@@ -156,6 +218,106 @@ class MediaProxy {
         }
       } catch (_) {}
     }
+  }
+
+  /// A playlist for the player, its links through here, and what the player will ask for next
+  /// fetched ahead.
+  Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers) {
+    _fetchAhead(ahead(text, base), headers);
+    return utf8.encode(rewrite(text, base, (u) => _address(key, u)));
+  }
+
+  /// Answers fetched ahead, by link, kept a minute.
+  final _ahead = <String, ({DateTime at, Future<_Whole?> body})>{};
+
+  /// To start, the player reads every list a playlist names (each dub of CCDN is a list of its
+  /// own, seven in a series) and then the first two pieces of each, one request after another:
+  /// over 200 ms per request through a VPN, eight seconds before the picture. Asked for here all
+  /// at once, they are in memory when the player gets to them.
+  void _fetchAhead(List<String> urls, Map<String, String> headers) {
+    final now = DateTime.now();
+    _ahead.removeWhere((_, v) => now.difference(v.at) > const Duration(minutes: 1));
+    final todo = [for (final u in urls) if (!_ahead.containsKey(u)) u];
+    if (todo.isEmpty) return;
+    // Not all at once: a few connections, as a browser opens.
+    final queue = List.of(todo);
+    final slots = <Completer<void>>[];
+    Future<_Whole?> next(String u) async {
+      while (slots.length >= 6) {
+        await slots.first.future;
+      }
+      final slot = Completer<void>();
+      slots.add(slot);
+      try {
+        return await _whole(u, headers);
+      } finally {
+        slots.remove(slot);
+        slot.complete();
+      }
+    }
+    for (final u in queue) {
+      _ahead[u] = (at: now, body: next(u));
+    }
+  }
+
+  /// One whole answer in memory; null when it fails (the player then asks the source itself).
+  Future<_Whole?> _whole(String url, Map<String, String> headers) async {
+    try {
+      final r = await _fetch(url, headers, null);
+      if (r.statusCode != 200) {
+        await r.drain<void>();
+        return null;
+      }
+      final finalUrl = r.redirects.isEmpty
+          ? Uri.parse(url)
+          : r.redirects.last.location.isAbsolute
+              ? r.redirects.last.location
+              : Uri.parse(url).resolveUri(r.redirects.last.location);
+      final b = BytesBuilder(copy: false);
+      await for (final c in r.timeout(_stall)) {
+        b.add(c);
+      }
+      if (r.contentLength >= 0 && b.length < r.contentLength) return null;
+      // A list: its own pieces next, without waiting for the player to ask for the list.
+      final type = r.headers.contentType?.mimeType ?? '';
+      if (type.contains('mpegurl') || finalUrl.path.endsWith('.m3u8')) {
+        _fetchAhead(ahead(utf8.decode(b.toBytes(), allowMalformed: true), finalUrl), headers);
+      }
+      return _Whole(finalUrl, r.headers.contentType?.toString() ?? 'application/octet-stream', b.takeBytes());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// What the player reads next after [text]: from a master list every list it names; from a
+  /// media list its header piece and first two pieces.
+  @visibleForTesting
+  static List<String> ahead(String text, Uri base) {
+    final lines = const LineSplitter().convert(text).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final master = lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'));
+    final out = <String>[];
+    var pieces = 0;
+    var skipNext = false;
+    for (final l in lines) {
+      // CCDN's failover copies: the player doesn't read them (see [rewrite]).
+      if (l.startsWith('#EXT-X-STREAM-INF') && (l.contains('GROUP-ID="failover') || l.contains('AUDIO="failover'))) {
+        skipNext = true;
+        continue;
+      }
+      if (skipNext && !l.startsWith('#')) {
+        skipNext = false;
+        continue;
+      }
+      if (l.startsWith('#')) {
+        final uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
+        final wanted = master ? l.startsWith('#EXT-X-MEDIA') : l.startsWith('#EXT-X-MAP');
+        if (uri != null && wanted && !l.contains('failover')) out.add(base.resolve(uri).toString());
+      } else if (master || pieces < 2) {
+        out.add(base.resolve(l).toString());
+        if (!master) pieces++;
+      }
+    }
+    return out;
   }
 
   /// How long the source may send nothing in the middle of a file before the connection counts as
@@ -272,4 +434,11 @@ class _PlayerGone implements Exception {
   final Object cause;
   @override
   String toString() => 'player gone: $cause';
+}
+
+class _Whole {
+  _Whole(this.url, this.type, this.bytes);
+  final Uri url;
+  final String type;
+  final Uint8List bytes;
 }

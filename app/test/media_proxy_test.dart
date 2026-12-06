@@ -17,4 +17,27 @@ void main() {
     final media = MediaProxy.rewrite('#EXTM3U\n#EXTINF:10,\nseg-1-v1.ts?a=1\n', Uri.parse('https://a.cdn/x/index-v1.m3u8?t=1'), (u) => 'P[$u]');
     expect(media, contains('P[https://a.cdn/x/seg-1-v1.ts?a=1]'));
   });
+
+  test('ahead: the lists a master names, then the first two pieces of a list', () {
+    const master = '#EXTM3U\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="a1",URI="index-a1.m3u8"\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="failover",NAME="a1",URI="https://b.cdn/index-a1.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="audio0"\nindex-v1.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="failover"\nhttps://b.cdn/index-v1.m3u8\n';
+    expect(MediaProxy.ahead(master, Uri.parse('https://a.cdn/x/master.m3u8')),
+        ['https://a.cdn/x/index-a1.m3u8', 'https://a.cdn/x/index-v1.m3u8']);
+    const media = '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4,\nseg-1.ts\n#EXTINF:4,\nseg-2.ts\n#EXTINF:4,\nseg-3.ts\n';
+    expect(MediaProxy.ahead(media, Uri.parse('https://a.cdn/x/index-v1.m3u8')),
+        ['https://a.cdn/x/init.mp4', 'https://a.cdn/x/seg-1.ts', 'https://a.cdn/x/seg-2.ts']);
+  });
+
+  test('rewriteDash: full links become paths through the app, templates and &amp; kept', () {
+    const mpd = r'<MPD><BaseURL>https://c.cdn/v/</BaseURL>'
+        r'<SegmentTemplate initialization="https://c.cdn/v/init-$RepresentationID$.mp4?t=1&amp;e=2" '
+        r'media="seg-$Number$.m4s"/></MPD>';
+    final out = MediaProxy.rewriteDash(mpd, (u) => 'P[$u]');
+    expect(out, r'<MPD><BaseURL>P[https://c.cdn/v/]</BaseURL>'
+        r'<SegmentTemplate initialization="P[https://c.cdn/v/init-$RepresentationID$.mp4?t=1&amp;e=2]" '
+        r'media="seg-$Number$.m4s"/></MPD>');
+  });
 }

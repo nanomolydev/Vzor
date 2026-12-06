@@ -85,6 +85,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Bumped when the option changes: the player's controls take the top bar once and keep it, so
   /// the names in it listen to this instead of waiting for a rebuild (they showed the old player).
   final _shown = ValueNotifier<int>(0);
+
+  /// The last place the playing file reported. The player's own state said 0 at times when a
+  /// switch asked for it (and the new player started from the beginning), so switches take this.
+  Duration _placeNow = Duration.zero;
+
+  /// Where the video is now, for a switch.
+  Duration get _here {
+    final p = player.state.position;
+    if (p != _placeNow) Diag.log('player', 'here', {'state': p.inSeconds, 'last': _placeNow.inSeconds});
+    return p > Duration.zero ? p : _placeNow;
+  }
   bool buffering = false;
   Timer? startTimer;
 
@@ -555,7 +566,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final fresh = _optionsFor(episode);
     final i = fresh.indexWhere((x) => x.progressive);
     if (i < 0) return;
-    final at = player.state.position;
+    final at = _here;
     options = fresh;
     optionIndex = i;
     Diag.log('player', 'progressive', {'at': at.inSeconds});
@@ -565,7 +576,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _toLocal() {
     _swapWhenPaused = false;
-    final at = player.state.position;
+    final at = _here;
     final fresh = _optionsFor(episode);
     if (fresh.isEmpty || !fresh.first.offline) return;
     options = fresh;
@@ -680,6 +691,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     subs.add(player.stream.position.listen((p) {
       if (_opening) return;
+      if (p > Duration.zero) _placeNow = p;
       _watchSeek(p);
       _skipInsert(p);
       if (!started && p > Duration.zero) {
@@ -816,7 +828,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Diag.log('player', 'pieces-missing', {'option': o.label});
     // The next option of another player: the same player's other qualities come from the same server.
     final next = options.indexWhere((x) => x.provider != o.provider && !x.offline && !x.source.failed, optionIndex + 1);
-    final at = player.state.position;
+    final at = _here;
     if (next < 0) {
       _notice('${o.provider.title} не отдаёт части серии (так бывает через VPN), а другого плеера нет');
       return;
@@ -832,7 +844,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_recoverTimer?.isActive ?? false) return;
     _recoverTimer = Timer(const Duration(seconds: 2), () {
       if (!mounted) return;
-      final at = player.state.position;
+      final at = _here;
       if (_recoveries < 3) {
         _recoveries++;
         Diag.log('player', 'recover', {'n': _recoveries, 'at': at.inSeconds});
@@ -955,6 +967,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _openOption({Duration? at, bool quiet = false}) async {
     final o = current;
+    _placeNow = at ?? Duration.zero;
     started = false;
     _opening = true;
     _shown.value++;
@@ -1053,7 +1066,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _fallback(String why) {
     if (started || !mounted) return;
     Diag.log('player', 'fallback', {'from': current?.label, 'why': why});
-    final at = player.state.position > Duration.zero ? player.state.position : null;
+    final at = _here > Duration.zero ? _here : null;
     if (optionIndex + 1 < options.length) {
       final from = current;
       if (at != null) _markSwitch(from, at);
@@ -1094,11 +1107,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _choose(_Option o) {
-    _markSwitch(current, player.state.position);
+    _markSwitch(current, _here);
     preferred = o.provider;
     if (o.height != null) preferredHeight = o.height;
     _remember(o.provider, null);
-    final at = player.state.position;
+    final at = _here;
     optionIndex = options.indexOf(o);
     _openOption(at: at > Duration.zero ? at : null);
   }
@@ -1110,19 +1123,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _acdn(int dub) {
-    _markSwitch(current, player.state.position);
+    _markSwitch(current, _here);
     preferredAcdnDub = dub;
     final ds = current?.source.dubs ?? const <Dub>[];
     _remember(Provider.alloha, dub < ds.length ? ds[dub].name : null);
     preferred = Provider.alloha;
-    final at = player.state.position;
+    final at = _here;
     options = _optionsFor(episode);
     optionIndex = options.indexWhere((o) => o.provider == Provider.alloha && !o.source.failed).clamp(0, options.length - 1);
     _openOption(at: at > Duration.zero ? at : null);
   }
 
   void _kinoton({int? dub, int? height}) {
-    _markSwitch(current, player.state.position);
+    _markSwitch(current, _here);
     if (dub != null) {
       preferredDub = dub;
       final ds = current?.provider == Provider.kinoton ? current!.source.dubs : const <Dub>[];
@@ -1130,7 +1143,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (height != null) preferredHeight = height;
     preferred = Provider.kinoton;
-    final at = player.state.position;
+    final at = _here;
     options = _optionsFor(episode);
     optionIndex = options.indexWhere((o) => o.provider == Provider.kinoton).clamp(0, options.length - 1);
     _openOption(at: at > Duration.zero ? at : null);

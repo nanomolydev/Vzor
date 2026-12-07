@@ -39,14 +39,15 @@ class Aligner {
   /// The loudness line of [b] wide around [at], to look for the known piece in.
   static Future<List<double>> search(AlignSource b, double at) => _loudness(b, searchFrom(at), 2 * _aHalf + 2 * _search);
 
-  /// Seconds to add to a position in [a] to get the same scene in [b] (null when unsure).
-  static Future<double?> offset(AlignSource a, AlignSource b, double at) async {
+  /// Seconds to add to a position in [a] to get the same scene in [b], and how sure (see [measure]).
+  static Future<Shift?> offset(AlignSource a, AlignSource b, double at) async {
     final res = await Future.wait([known(a, at), search(b, at)]);
-    return match(res[0], res[1], at);
+    return measure(res[0], res[1], at);
   }
 
-  /// The same from two loudness lines made by [known] and [search] around the same [at].
-  static double? match(List<double> la, List<double> lb, double at) {
+  /// The same from two loudness lines made by [known] and [search] around the same [at]; null when
+  /// a line is too short to compare.
+  static Shift? measure(List<double> la, List<double> lb, double at) {
     final aFrom = knownFrom(at), bFrom = searchFrom(at);
     if (la.length < 150 || lb.length < la.length) {
       Diag.log('align', 'short', {'a': la.length, 'b': lb.length});
@@ -60,10 +61,7 @@ class Aligner {
       'r': (m.r * 100).round() / 100,
       'next': (m.next * 100).round() / 100,
     });
-    // A clear peak only: speech and music give r above 0.8; a second place close behind means a
-    // repeating sound (music loop, silence) where any answer would be a guess.
-    if (m.r < 0.7 || m.r - m.next < 0.12) return null;
-    return off;
+    return Shift(off, m.r, m.next);
   }
 
   /// Loudness every 0.1 s from [from] for [secs] seconds of the stream. A hidden player writes the
@@ -130,4 +128,18 @@ class Aligner {
 
   /// What went wrong in the last probe (said to friends who asked for a sound line).
   static String? lastError;
+}
+
+class Shift {
+  const Shift(this.seconds, this.r, this.next);
+  final double seconds, r, next;
+
+  /// A clear peak: speech and music give r above 0.8; a second place close behind means a
+  /// repeating sound (music loop, silence) where any answer would be a guess.
+  bool get clear => r >= 0.7 && r - next >= 0.12;
+
+  /// Not clear alone but worth keeping: friends on two players often hear two dubs, only the music
+  /// and noises are the same (r 0.6-0.7 there). Two of these at different moments that agree are
+  /// taken (see the player).
+  bool get likely => r >= 0.6 && r - next >= 0.1;
 }

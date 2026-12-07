@@ -78,12 +78,16 @@ jobs:
         id: pack
         run: |
           ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          # Each test build a build number of its own, above the release's of the same version
+          # ("27" → "27.9"): with a plain run number (8 < 27) LiveContainer took it for an older
+          # app and didn't install it over the release.
+          build="$(grep -m1 '^version:' pubspec.yaml | sed 's/.*+//').${{ github.run_number }}"
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           APP=../app-cache/Runner.app
-          # Each test build a build number of its own, so the phone sees it as an update.
           rm -rf ../Payload && mkdir -p ../Payload ../out
           ditto "$APP" ../Payload/Vzor.app
-          plutil -replace CFBundleVersion -string "${{ github.run_number }}" ../Payload/Vzor.app/Info.plist
+          plutil -replace CFBundleVersion -string "$build" ../Payload/Vzor.app/Info.plist
           (cd .. && zip -qry out/Vzor-ios-test.ipa Payload)
           lipo -archs ../Payload/Vzor.app/Frameworks/App.framework/App
           ls -l ../out
@@ -95,7 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VER: ${{ steps.pack.outputs.ver }}
-          BUILD: ${{ github.run_number }}
+          BUILD: ${{ steps.pack.outputs.build }}
         run: |
           export MSG="$(git log -1 --format=%s | cut -c1-200)"
           msg="$MSG"

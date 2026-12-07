@@ -209,6 +209,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// When a pair last couldn't be measured: not again for a minute (each try opens hidden players,
   /// and a room state comes every few seconds).
   final _measureFailed = <String, DateTime>{};
+
+  /// A pair's last shift that was likely but not clear (see [Shift.likely]).
+  final _unsure = <String, double>{};
   String _offKey(Provider a, Provider b) => '${episode.id}|${a.name}|${b.name}';
 
   double _shiftFrom(String? fromName, [double? at]) {
@@ -341,7 +344,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return null;
     if (!_measuring.add(k)) return null;
     final ep = episode.id;
-    double? off;
+    Shift? got;
     try {
       final b = await _sourceOf(to);
       AlignSource? a;
@@ -355,9 +358,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // the moment (mostly already kept by the proxy), the long search in the other player.
         final back = a == null ? null : await Aligner.offset(b, a, at);
         if (a == null) Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
-        off = back == null ? null : -back;
+        got = back == null ? null : Shift(-back.seconds, back.r, back.next);
       } else if (a != null) {
-        off = await Aligner.offset(a, b, at);
+        got = await Aligner.offset(a, b, at);
       } else {
         // The other player doesn't open here: its line comes from a friend who plays it.
         final res = await Future.wait([_askFriend(from, at), Aligner.search(b, at)]);
@@ -365,7 +368,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (la == null || la.isEmpty) {
           Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
         } else {
-          off = Aligner.match(la, res[1]!, at);
+          got = Aligner.measure(la, res[1]!, at);
         }
       }
     } catch (e) {
@@ -373,7 +376,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } finally {
       _measuring.remove(k);
     }
-    if (_playingProv != to) off = null; // the player changed while measuring
+    if (_playingProv != to) got = null; // the player changed while measuring
+    double? off;
+    if (got != null && got.clear) {
+      off = got.seconds;
+    } else if (got != null && got.likely) {
+      // Unsure alone: taken when an earlier unsure one at another moment says nearly the same.
+      final before = _unsure[k];
+      if (before != null && (before - got.seconds).abs() <= 3) {
+        off = (before + got.seconds) / 2;
+        Diag.log('align', 'agreed', {'a': before, 'b': got.seconds});
+      } else {
+        _unsure[k] = got.seconds;
+      }
+    }
     if (off == null) {
       _measureFailed[k] = DateTime.now();
       return null;

@@ -15,11 +15,11 @@
       "versions": [
         {
           "version": "2.9.15",
-          "buildVersion": "6",
-          "date": "2026-12-06",
-          "localizedDescription": "Тестовая сборка 6: ACDN asked for and refused to the app's player: its own player opens, framed as on the site [skip ci]",
+          "buildVersion": "8",
+          "date": "2026-12-07",
+          "localizedDescription": "Тестовая сборка 8: Line up a room across ACDN by sound; undo playlist trimming",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24459552,
+          "size": 24451918,
           "minOSVersion": "15.0"
         }
       ]

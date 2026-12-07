@@ -15,11 +15,11 @@
       "versions": [
         {
           "version": "2.9.15",
-          "buildVersion": "8",
+          "buildVersion": "27.9",
           "date": "2026-12-07",
-          "localizedDescription": "Тестовая сборка 8: Line up a room across ACDN by sound; undo playlist trimming",
+          "localizedDescription": "Тестовая сборка 27.9: Rooms: take two agreeing unsure sound shifts; test builds install over the release",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24451918,
+          "size": 24453940,
           "minOSVersion": "15.0"
         }
       ]

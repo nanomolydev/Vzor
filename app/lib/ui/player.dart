@@ -24,7 +24,6 @@ import '../core/aligner.dart';
 import '../core/alloha.dart';
 import '../core/feedback.dart';
 import '../core/progressive.dart';
-import 'web_player.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
@@ -243,7 +242,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return refuse('другая серия: ${episode.id}');
       }
       if (p['prov'] != _playingProv?.name) return refuse('играет ${_playingProv?.name}');
-      if (_playingProv == Provider.alloha) return refuse('ACDN не замеряется: он блокирует за быстрое чтение');
       final src = _playing;
       if (src == null || !started) return refuse('видео ещё не идёт');
       if (_fpBusy) return refuse('занят прошлым замером');
@@ -316,15 +314,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final id = player.state.track.audio.id;
       return AlignSource(_playing!.url, _playing!.headers, audio: id == 'auto' || id == 'no' ? null : id);
     }
+    // ACDN only by the links the visible player had: the proxy still keeps their pieces, so the
+    // measuring reads nothing new from ACDN. Without them a friend who plays it sends the line.
+    if (p == Provider.alloha) return _acdnSeen?.$1 == episode.id ? _acdnSeen!.$2 : null;
     final o = options.where((x) => x.provider == p && !x.offline && !x.progressive && !x.source.failed).firstOrNull;
-    if (o == null) return null;
-    if (!o.lazy) return _proxied(p, o.url, Net.headers(p));
-    if (p != Provider.alloha) return null;
-    final links = await AllohaClient.resolve(o.source.embed, episode, o.source.dubs[o.dub]);
-    final hs = links.keys.toList()..sort();
-    final (url, h) = await AllohaClient.working(links[hs.first]!, o.source.embed);
-    return _proxied(p, url, h);
+    if (o == null || o.lazy) return null;
+    return _proxied(p, o.url, Net.headers(p));
   }
+
+  /// The last ACDN link played in this episode.
+  (String, AlignSource)? _acdnSeen;
 
   /// The hidden player that measures goes through the app like the visible one: its own HTTPS
   /// breaks on CCDN's and ACDN's servers, and CCDN's DASH wants the headers on every piece.
@@ -340,12 +339,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_offsets.containsKey(k)) return _offsets[k];
     final failed = _measureFailed[k];
     if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return null;
-    // ACDN is never read to measure: the measuring reads minutes of it as fast as it comes, and
-    // ACDN refuses the app for that (it did, every time).
-    if (from == Provider.alloha || to == Provider.alloha) {
-      Diag.log('align', 'skip-acdn', {'from': from.name, 'to': to.name});
-      return null;
-    }
     if (!_measuring.add(k)) return null;
     final ep = episode.id;
     double? off;
@@ -357,6 +350,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (_) {}
       if (b == null) {
         Diag.log('align', 'no-source', {'to': to.name});
+      } else if (to == Provider.alloha) {
+        // ACDN refuses the app for reading minutes of it fast: from it only the short piece around
+        // the moment (mostly already kept by the proxy), the long search in the other player.
+        final back = a == null ? null : await Aligner.offset(b, a, at);
+        if (a == null) Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+        off = back == null ? null : -back;
       } else if (a != null) {
         off = await Aligner.offset(a, b, at);
       } else {
@@ -1072,6 +1071,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A downloaded file has its player's timeline and is the easiest thing to measure.
     _playing = o.offline ? AlignSource(url, const {}) : AlignSource(url, headers);
     _playingProv = o.offline ? _dl?.provider : o.provider;
+    if (_playingProv == Provider.alloha && !o.offline) _acdnSeen = (episode.id, _playing!);
     _inPlayer = o;
     try {
       // ACDN: no more ahead than a browser's player keeps; it refuses the app for reading faster

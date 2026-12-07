@@ -158,6 +158,22 @@ class MediaProxy {
     HttpClientResponse? up;
     var early = false;
     final gentle = _gentle.contains(seg[1]);
+    final whole = req.method == 'GET' && (req.headers.value(HttpHeaders.rangeHeader) ?? 'bytes=0-') == 'bytes=0-';
+    // Already read for the visible player: the hidden one that measures the sound reads it from
+    // here, so lining up a room costs ACDN no requests.
+    final kept = gentle && whole ? _kept[url] : null;
+    if (kept != null) {
+      try {
+        final isList = kept.type.contains('mpegurl');
+        final body = isList ? _playlist(utf8.decode(kept.bytes, allowMalformed: true), kept.url, seg[1], headers, gentle: true) : kept.bytes;
+        res.statusCode = 200;
+        res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : kept.type);
+        res.headers.contentLength = body.length;
+        res.add(body);
+        await res.close();
+      } catch (_) {}
+      return;
+    }
     if (gentle) await _pace(Uri.tryParse(url)?.host ?? '');
     final traced = _traceLeft > 0;
     if (traced) _traceLeft--;
@@ -204,6 +220,7 @@ class MediaProxy {
       if (gentle && req.method != 'HEAD' && url.contains('.m3u8') && acdnPlaylistFetch != null) {
         final wvText = await acdnPlaylistFetch!(url).catchError((_) => null as String?);
         if (wvText != null) {
+          _keep(url, _Whole(Uri.parse(url), 'application/vnd.apple.mpegurl', utf8.encode(wvText)));
           final body = _playlist(wvText, Uri.parse(url), seg[1], headers, gentle: true);
           res.statusCode = 200;
           res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
@@ -241,6 +258,7 @@ class MediaProxy {
       // ACDN answers a playlist asked "from byte 0" with 206: the whole of it all the same.
       if (isPlaylist && (up.statusCode == 200 || up.statusCode == 206)) {
         final text = await utf8.decodeStream(up);
+        if (gentle && whole) _keep(url, _Whole(finalUrl, 'application/vnd.apple.mpegurl', utf8.encode(text)));
         final body = _playlist(text, finalUrl, seg[1], headers, gentle: gentle);
         res.statusCode = 200;
         res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
@@ -273,7 +291,11 @@ class MediaProxy {
         _inspected++;
         Diag.log('proxy', 'boxes', {'file': file, 'boxes': describeBoxes(head)});
       } : null;
-      bytes = await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader), peek: peek);
+      final keep = gentle && whole && _complete(up) ? BytesBuilder(copy: false) : null;
+      bytes = await _pipe(up, res, url, headers, req.headers.value(HttpHeaders.rangeHeader), peek: peek, keep: keep);
+      if (keep != null && keep.length == bytes) {
+        _keep(url, _Whole(finalUrl, up.headers.contentType?.toString() ?? 'application/octet-stream', keep.takeBytes()));
+      }
       await res.close();
       note();
     } catch (e) {
@@ -314,11 +336,8 @@ class MediaProxy {
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
     final start = _starts[key];
-    // Drop segments before the start position so the player opens at the right segment immediately
-    // instead of loading from the beginning and then jumping. EXT-X-START caused mpv to load 2-3
-    // segments first, then seek: 12+ seconds of spinner and NAL-unit decode errors on the jump.
-    if (start != null && start > Duration.zero && text.contains('#EXTINF')) {
-      text = trimToStart(text, start);
+    if (start != null && text.contains('#EXTINF') && !text.contains('#EXT-X-START')) {
+      text = text.replaceFirst('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=${start.inMilliseconds / 1000},PRECISE=YES');
     }
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
@@ -368,6 +387,32 @@ class MediaProxy {
 
   /// Lists already described in the log.
   final _described = <String>{};
+
+  /// Gentle sources' answers as the visible player got them, newest last: about two minutes of
+  /// ACDN around where it plays (see the use in [_handle]).
+  final _kept = <String, _Whole>{};
+  int _keptBytes = 0;
+  static const _keptMax = 64 << 20;
+
+  void _keep(String url, _Whole w) {
+    if (w.bytes.length > 12 << 20) return;
+    final old = _kept.remove(url);
+    if (old != null) _keptBytes -= old.bytes.length;
+    _kept[url] = w;
+    _keptBytes += w.bytes.length;
+    while (_keptBytes > _keptMax && _kept.isNotEmpty) {
+      final first = _kept.keys.first;
+      _keptBytes -= _kept.remove(first)!.bytes.length;
+    }
+  }
+
+  /// A whole file in the answer: 200, or 206 from its first byte to its last.
+  static bool _complete(HttpClientResponse r) {
+    if (r.statusCode == 200) return r.contentLength > 0;
+    if (r.statusCode != 206) return false;
+    final m = RegExp(r'bytes 0-(\d+)/(\d+)').firstMatch(r.headers.value(HttpHeaders.contentRangeHeader) ?? '');
+    return m != null && int.parse(m.group(1)!) + 1 == int.parse(m.group(2)!);
+  }
 
   /// Answers fetched ahead, by link, kept a minute.
   final _ahead = <String, ({DateTime at, Future<_Whole?> body})>{};
@@ -470,7 +515,7 @@ class MediaProxy {
   /// rest is asked for from the same byte on and goes on in the same answer: the player sees no break
   /// (its own reconnect lands at the wrong place and gives broken pictures).
   Future<int> _pipe(HttpClientResponse up, HttpResponse res, String url, Map<String, String> headers, String? range,
-      {void Function(List<int> head)? peek}) async {
+      {void Function(List<int> head)? peek, BytesBuilder? keep}) async {
     final head = <int>[];
     final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range ?? '');
     final start = m == null ? 0 : int.parse(m.group(1)!);
@@ -488,6 +533,7 @@ class MediaProxy {
           }
           sent += chunk.length;
           unflushed += chunk.length;
+          keep?.add(chunk);
           if (peek != null && head.length < 4096) {
             head.addAll(chunk.take(4096 - head.length));
             if (head.length >= 4096) {
@@ -548,76 +594,6 @@ class MediaProxy {
     }
     Diag.log('proxy', 'gave-up', {'host': Uri.parse(url).host, 'error': '$last'});
     throw HttpException('$last');
-  }
-
-  /// Remove all segments whose cumulative end time falls at or before [start], rewriting
-  /// EXT-X-MEDIA-SEQUENCE accordingly.  The player then opens the right segment immediately
-  /// instead of seeking from the beginning.
-  @visibleForTesting
-  static String trimToStart(String text, Duration start) {
-    if (start == Duration.zero) return text;
-    final startSec = start.inMilliseconds / 1000.0;
-    final lines = const LineSplitter().convert(text);
-
-    final header = <String>[];
-    String? mapLine;
-    final segExtinf = <String>[];
-    final segUrl = <String>[];
-    var inHeader = true;
-    String? pendingExtinf;
-
-    for (final line in lines) {
-      if (line.startsWith('#EXT-X-MAP:')) {
-        if (inHeader) mapLine = line;
-        continue;
-      }
-      if (line.startsWith('#EXT-X-START:')) continue; // replaced by this trim
-      if (line.startsWith('#EXT-X-ENDLIST')) continue;
-      if (inHeader && !line.startsWith('#EXTINF')) {
-        header.add(line);
-        continue;
-      }
-      if (line.startsWith('#EXTINF')) {
-        inHeader = false;
-        pendingExtinf = line;
-        continue;
-      }
-      if (!line.startsWith('#') && line.isNotEmpty && pendingExtinf != null) {
-        segExtinf.add(pendingExtinf);
-        segUrl.add(line);
-        pendingExtinf = null;
-      }
-    }
-
-    var cumTime = 0.0;
-    var firstIdx = segExtinf.length > 0 ? segExtinf.length - 1 : 0;
-    for (var i = 0; i < segExtinf.length; i++) {
-      final dur = double.tryParse(
-              RegExp(r'#EXTINF:([\d.]+)').firstMatch(segExtinf[i])?.group(1) ?? '') ??
-          0.0;
-      if (cumTime + dur > startSec) {
-        firstIdx = i;
-        break;
-      }
-      cumTime += dur;
-    }
-
-    final out = StringBuffer();
-    for (final h in header) {
-      if (h.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
-        final seq = int.tryParse(h.substring('#EXT-X-MEDIA-SEQUENCE:'.length)) ?? 1;
-        out.writeln('#EXT-X-MEDIA-SEQUENCE:${seq + firstIdx}');
-      } else {
-        out.writeln(h);
-      }
-    }
-    if (mapLine != null) out.writeln(mapLine);
-    for (var i = firstIdx; i < segExtinf.length; i++) {
-      out.writeln(segExtinf[i]);
-      out.writeln(segUrl[i]);
-    }
-    out.writeln('#EXT-X-ENDLIST');
-    return out.toString();
   }
 
   /// A playlist with every link made absolute and passed through [wrap]. CCDN's failover copies

@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.15",
-          "date": "2026-12-06",
-          "localizedDescription": "Linux: the site works again (vzor-web gets through the \"not a robot\" check); 2.9.12",
+          "version": "2.9.16",
+          "date": "2026-12-09",
+          "localizedDescription": "Совместный просмотр выравнивается, даже когда звук двух плееров совпадает лишь примерно; 2.9.16",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 25164487,
+          "size": 24457461,
           "minOSVersion": "15.0"
         }
       ]

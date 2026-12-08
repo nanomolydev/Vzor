@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.15",
-          "buildVersion": "27.9.1",
+          "version": "2.9.16",
+          "buildVersion": "27.9.2",
           "date": "2026-12-09",
-          "localizedDescription": "Тестовая сборка 27.9.1: iPhone test build from this Mac in under a minute: Dart only into the last test app [skip ci]",
+          "localizedDescription": "Тестовая сборка 27.9.2: beta branch for trying fixes, tools/release.sh to release what works [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24457480,
+          "size": 24457474,
           "minOSVersion": "15.0"
         }
       ]

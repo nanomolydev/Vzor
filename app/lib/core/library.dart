@@ -18,7 +18,19 @@ class DiskStore {
 
   static Future<void> init() async {
     final base = await getApplicationSupportDirectory();
-    _dir = Directory('${base.path}/KinoGo')..createSync(recursive: true);
+    final dir = Directory('${base.path}/Vzor');
+    // Up to 2.9.16 the data (library, history, downloads) was in "KinoGo", the app's old name:
+    // moved over once, in one step, so nothing is lost or left behind.
+    final old = Directory('${base.path}/KinoGo');
+    if (!dir.existsSync() && old.existsSync()) {
+      try {
+        old.renameSync(dir.path);
+      } catch (_) {
+        _dir = old;
+        return;
+      }
+    }
+    _dir = dir..createSync(recursive: true);
   }
 
   static Directory get dir => _dir!;

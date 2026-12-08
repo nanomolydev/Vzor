@@ -79,29 +79,37 @@ if [ -n "${IPA_OUT:-}" ]; then
   exit 0
 fi
 
-# A build number above the last test build's ("27.9" → "27.9.1" → "27.9.2"; the next one from
-# GitHub, 27.10, is above them all), so LiveContainer installs it over the one there.
+# Beta builds carry the next release's version and a counter: with pubspec at 2.9.16+28 they are
+# 2.9.17 (29.1), 29.2, ... and tools/release.sh then releases 2.9.17 (29). The counter starts over
+# after each release, and LiveContainer always sees a higher build than the one installed.
 # apps-test.json as it is on main (this branch may be behind it).
 gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .content | base64 -d > "$OUT/apps-test.json"
 SHA=$(gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .sha)
 last=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['apps'][0]['versions'][0]['buildVersion'])" "$OUT/apps-test.json")
-build=$(python3 - "$last" <<'PY'
+cur=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
+read -r ver build < <(python3 - "$cur" "$last" <<'PY'
 import sys
-p = sys.argv[1].split('.')
-print('.'.join(p[:2] + [str(int(p[2]) + 1)]) if len(p) > 2 else sys.argv[1] + '.1')
+cur, last = sys.argv[1], sys.argv[2]
+v, b = cur.split('+')
+a = v.split('.')
+nb = int(b) + 1
+p = last.split('.')
+n = int(p[1]) + 1 if len(p) == 2 and p[0] == str(nb) else 1
+print('.'.join(a[:2] + [str(int(a[2]) + 1)]), f'{nb}.{n}')
 PY
 )
 (cd "$OUT" && unzip -q "$D/base.ipa")
 APP="$OUT/Payload/Vzor.app"
 rm -rf "$APP/Frameworks/App.framework"
 ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
+plutil -replace CFBundleShortVersionString -string "$ver" "$APP/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$APP/Info.plist"
 (cd "$OUT" && zip -qry Vzor-beta-ios.ipa Payload)
-echo "Packed $build: $(( $(date +%s) - T0 )) s"
+echo "Packed $ver ($build): $(( $(date +%s) - T0 )) s"
 
 msg="$(git log -1 --format=%s | cut -c1-200)"
 gh release upload beta -R "$REPO" "$OUT/Vzor-beta-ios.ipa" --clobber
-gh release edit beta -R "$REPO" --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: iPhone $build (собрана на Mac), $msg" >/dev/null
+gh release edit beta -R "$REPO" --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: iPhone $ver ($build), собрана на Mac, $msg" >/dev/null
 SIZE=$(stat -f%z "$OUT/Vzor-beta-ios.ipa") VER="$ver" BUILD="$build" MSG="$msg" F="$OUT/apps-test.json" python3 - <<'PY'
 import json, os, datetime
 p = os.environ['F']
@@ -111,13 +119,13 @@ v.update({
     'version': os.environ['VER'],
     'buildVersion': os.environ['BUILD'],
     'date': datetime.date.today().isoformat(),
-    'localizedDescription': 'Тестовая сборка ' + os.environ['BUILD'] + ': ' + os.environ['MSG'],
+    'localizedDescription': 'Бета ' + os.environ['VER'] + ' (' + os.environ['BUILD'] + '): ' + os.environ['MSG'],
     'size': int(os.environ['SIZE']),
 })
 src['apps'][0]['versions'] = [v]
 json.dump(src, open(p, 'w'), ensure_ascii=False, indent=2)
 open(p, 'a').write('\n')
 PY
-gh api -X PUT "repos/$REPO/contents/apps-test.json" -f message="apps-test.json: test build $build (Mac) [skip ci]" \
+gh api -X PUT "repos/$REPO/contents/apps-test.json" -f message="apps-test.json: beta $ver ($build) [skip ci]" \
   -f content="$(base64 -i "$OUT/apps-test.json")" -f sha="$SHA" -f branch=main -q .commit.sha >/dev/null
-echo "Done: test build $build in $(( $(date +%s) - T0 )) s"
+echo "Done: beta $ver ($build) in $(( $(date +%s) - T0 )) s"

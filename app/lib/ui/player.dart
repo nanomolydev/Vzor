@@ -788,6 +788,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       s.cancel();
     }
     MediaProxy.shared.acdnPlaylistFetch = null;
+    MediaProxy.shared.acdnFetch = null;
     unawaited(AllohaClient.closeWebView());
     player.dispose();
     super.dispose();
@@ -1164,11 +1165,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // network path as the ACDN iframe (avoids 403 when Dart's HttpClient differs).
         MediaProxy.shared.acdnPlaylistFetch = AllohaClient.fetchPlaylistViaWebView;
         MediaProxy.shared.gentleExtra = () => AllohaClient.live;
+        MediaProxy.shared.acdnFetch = AllohaClient.fetchViaPlayer;
         AllohaClient.position = () => player.state.position;
         AllohaClient.startReports();
       } else {
         // Switching away from ACDN: release the WebView.
         MediaProxy.shared.acdnPlaylistFetch = null;
+        MediaProxy.shared.acdnFetch = null;
         unawaited(AllohaClient.closeWebView());
         url = await MediaProxy.shared.wrap(url, headers);
       }

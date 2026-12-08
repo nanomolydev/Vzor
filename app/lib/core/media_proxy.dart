@@ -68,6 +68,10 @@ class MediaProxy {
   /// Headers per source, by a short key in the address (an address may not carry them itself).
   final _headers = <String, Map<String, String>>{};
 
+  /// When set, gentle (ACDN) requests are made by its own player in the hidden WebView: ACDN
+  /// serves a program for some 20 s and then refuses it, a browser it serves.
+  Future<({int status, String type, Uint8List bytes})?> Function(String url)? acdnFetch;
+
   /// Headers added to gentle (ACDN) requests as they are at the moment: its player's keys.
   Map<String, String> Function()? gentleExtra;
 
@@ -184,6 +188,7 @@ class MediaProxy {
     if (traced) _traceLeft--;
     final began = DateTime.now();
     var headMs = -1, bytes = 0;
+    int? viaPlayer;
     void note([Object? error]) {
       if (!traced) return;
       final u = Uri.tryParse(url!);
@@ -193,7 +198,8 @@ class MediaProxy {
         'host': u?.host,
         'file': name.length > 40 ? '…${name.substring(name.length - 40)}' : name,
         'range': req.headers.value(HttpHeaders.rangeHeader),
-        'status': up?.statusCode,
+        'status': up?.statusCode ?? viaPlayer,
+        if (viaPlayer != null) 'via': 'player',
         'head': headMs,
         'ms': Diag.ms(began),
         'bytes': bytes,
@@ -219,6 +225,29 @@ class MediaProxy {
         await res.close();
         note();
         return;
+      }
+      final viaFetch = acdnFetch;
+      if (gentle && whole && viaFetch != null) {
+        final r = await viaFetch(url);
+        if (r != null) {
+          headMs = Diag.ms(began);
+          viaPlayer = r.status;
+          if (r.status == 200 || r.status == 206) {
+            final isList = r.type.contains('mpegurl') || Uri.parse(url).path.endsWith('.m3u8');
+            _keep(url, _Whole(Uri.parse(url), isList ? 'application/vnd.apple.mpegurl' : r.type, r.bytes));
+            final body = isList ? _playlist(utf8.decode(r.bytes, allowMalformed: true), Uri.parse(url), seg[1], headers, gentle: true) : r.bytes;
+            res.statusCode = 200;
+            res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : (r.type.isEmpty ? 'application/octet-stream' : r.type));
+            res.headers.contentLength = body.length;
+            res.add(body);
+            bytes = body.length;
+          } else {
+            res.statusCode = r.status;
+          }
+          await res.close();
+          note();
+          return;
+        }
       }
       // For gentle (ACDN) playlist requests, try the WebView path first: it uses the same
       // network route and credentials as the ACDN iframe, where Dart's HttpClient may get 403.

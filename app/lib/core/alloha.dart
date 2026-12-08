@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -234,6 +235,32 @@ class AllohaClient {
     }
   }
 
+  static final _fetches = <int, Completer<({int status, String type, Uint8List bytes})>>{};
+  static var _fetchId = 0;
+
+  /// [url] fetched by ACDN's own player in the hidden WebView: ACDN answers a program (the app's
+  /// HTTP, curl) for some 20 s and then refuses it, a browser it serves. Null when the WebView is
+  /// gone or did not answer.
+  static Future<({int status, String type, Uint8List bytes})?> fetchViaPlayer(String url) async {
+    final c = _liveController;
+    if (c == null) return null;
+    final id = ++_fetchId;
+    final w = Completer<({int status, String type, Uint8List bytes})>();
+    _fetches[id] = w;
+    try {
+      await c.evaluateJavascript(
+        source: "(function(){var f=document.querySelector('iframe');"
+            "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorFetch:{id:$id,url:${jsonEncode(url)}}},'*');})()",
+      );
+      final r = await w.future.timeout(const Duration(seconds: 30));
+      return r.status == 0 ? null : r;
+    } catch (_) {
+      return null;
+    } finally {
+      _fetches.remove(id);
+    }
+  }
+
   /// The headers ACDN's own player puts into its stream requests (see the hook in [_fromPlayer]).
   static final live = <String, String>{};
 
@@ -260,7 +287,7 @@ class AllohaClient {
               "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorWs:{type:'$type',t:$t}},'*');})()",
         )
         .catchError((_) => null);
-    Diag.log('alloha', 'report', {'type': type, 't': t, 'key': live.containsKey('Accepts-Controls')});
+    Diag.log('alloha', 'report', {'type': type, 'sec': t, 'key': live.containsKey('Accepts-Controls')});
   }
 
   /// Disposes the live WebView (called when ACDN is no longer playing or the player closes).
@@ -317,7 +344,15 @@ class AllohaClient {
   // with a key (edge_hash) the player puts into every stream request (Accepts-Controls, with a
   // fixed Authorizations). The app's player sends its own place through this socket (see
   // AllohaClient.report) and the same headers (see AllohaClient.live).
-  function hdr(n, v) { try { window.flutter_inappwebview.callHandler('vzorAcdnHdr', String(n), String(v)); } catch (e) {} }
+  window.__vzorH = window.__vzorH || {};
+  function hdr(n, v) {
+    var l = String(n).toLowerCase();
+    // The socket's key goes to the stream pieces; a request's own one only until it is known.
+    if (l === 'authorizations') window.__vzorH.au = String(v);
+    else if (window.__vzorEdge) window.__vzorH.ac = window.__vzorEdge;
+    else window.__vzorH.ac = String(v);
+    try { window.flutter_inappwebview.callHandler('vzorAcdnHdr', String(n), String(v)); } catch (e) {}
+  }
   var setH = XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.setRequestHeader = function (n, v) {
     var l = String(n).toLowerCase();
@@ -336,7 +371,7 @@ class AllohaClient {
           return sendW.apply(ws, arguments);
         };
         ws.addEventListener('message', function (e) {
-          try { var o = JSON.parse(e.data); if (o && o.edge_hash) hdr('Accepts-Controls', o.edge_hash); } catch (er) {}
+          try { var o = JSON.parse(e.data); if (o && o.edge_hash) { window.__vzorEdge = o.edge_hash; hdr('Accepts-Controls', o.edge_hash); } } catch (er) {}
         });
       }
       return ws;
@@ -345,6 +380,26 @@ class AllohaClient {
     Wrapped.CONNECTING = 0; Wrapped.OPEN = 1; Wrapped.CLOSING = 2; Wrapped.CLOSED = 3;
     window.WebSocket = Wrapped;
   }
+  // ACDN gives a stream piece only to a browser: the app's player gets them through this one
+  // (see AllohaClient.fetchViaPlayer), with the headers ACDN's own player uses.
+  window.addEventListener('message', function (e) {
+    var q = e.data && e.data.vzorFetch;
+    if (!q) return;
+    var h = {};
+    if (window.__vzorH.ac) h['Accepts-Controls'] = window.__vzorH.ac;
+    if (window.__vzorH.au) h['Authorizations'] = window.__vzorH.au;
+    function back(status, type, b64) {
+      try { window.flutter_inappwebview.callHandler('vzorAcdnBody', q.id, status, type, b64); } catch (er) {}
+    }
+    fetch(q.url, {headers: h, credentials: 'omit'}).then(function (r) {
+      var type = r.headers.get('content-type') || '';
+      return r.arrayBuffer().then(function (buf) {
+        var u = new Uint8Array(buf), parts = [];
+        for (var i = 0; i < u.length; i += 0x8000) parts.push(String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)));
+        back(r.status, type, btoa(parts.join('')));
+      });
+    }).catch(function () { back(0, '', ''); });
+  });
   window.addEventListener('message', function (e) {
     var m = e.data && e.data.vzorWs;
     var ws = window.__vzorWs;
@@ -381,6 +436,23 @@ class AllohaClient {
         ),
         onWebViewCreated: (c) {
           capturedController = c;
+          c.addJavaScriptHandler(
+            handlerName: 'vzorAcdnBody',
+            callback: (args) {
+              if (args.length >= 4 && args[0] is num) {
+                final w = _fetches.remove((args[0] as num).toInt());
+                if (w != null && !w.isCompleted) {
+                  final b64 = args[3] is String ? args[3] as String : '';
+                  w.complete((
+                    status: (args[1] as num?)?.toInt() ?? 0,
+                    type: args[2] is String ? args[2] as String : '',
+                    bytes: b64.isEmpty ? Uint8List(0) : base64.decode(b64),
+                  ));
+                }
+              }
+              return null;
+            },
+          );
           c.addJavaScriptHandler(
             handlerName: 'vzorAcdnHdr',
             callback: (args) {

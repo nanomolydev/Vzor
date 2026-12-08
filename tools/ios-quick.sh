@@ -1,7 +1,7 @@
 #!/bin/bash
 # Quick iPhone test build on this Mac, no Xcode (Command Line Tools, ~/flutter and Theos's iPhone
 # SDK are enough): only the Dart code is compiled (about 20 s) and put into the last iPhone test
-# app, which then goes to the "ios-test" pre-release and apps-test.json, as ios-test.yml does.
+# app, which then goes to the "beta" pre-release and apps-test.json, as ios-test.yml does.
 #
 # The last app must have the same native parts (plugins, app/ios, Flutter) as this checkout. After
 # a full build on GitHub (gh workflow run ios-test.yml) run "tools/ios-quick.sh --base": it takes
@@ -34,7 +34,7 @@ fi
 
 if [ "${1:-}" = "--base" ]; then
   rm -f "$D/base.ipa"
-  gh release download ios-test -R "$REPO" -p Vzor-ios-test.ipa -O "$D/base.ipa"
+  gh release download beta -R "$REPO" -p Vzor-beta-ios.ipa -O "$D/base.ipa"
   native > "$D/base.native"
   echo "base: $(ls -l "$D/base.ipa" | awk '{print $5}') bytes, native parts: $(cat "$D/base.native")"
   exit 0
@@ -96,13 +96,13 @@ APP="$OUT/Payload/Vzor.app"
 rm -rf "$APP/Frameworks/App.framework"
 ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
 plutil -replace CFBundleVersion -string "$build" "$APP/Info.plist"
-(cd "$OUT" && zip -qry Vzor-ios-test.ipa Payload)
+(cd "$OUT" && zip -qry Vzor-beta-ios.ipa Payload)
 echo "Packed $build: $(( $(date +%s) - T0 )) s"
 
 msg="$(git log -1 --format=%s | cut -c1-200)"
-gh release upload ios-test -R "$REPO" "$OUT/Vzor-ios-test.ipa" --clobber
-gh release edit ios-test -R "$REPO" --prerelease --title "Vzor $ver test $build" --notes "Тестовая сборка $build (собрана на Mac): $msg" >/dev/null
-SIZE=$(stat -f%z "$OUT/Vzor-ios-test.ipa") VER="$ver" BUILD="$build" MSG="$msg" F="$OUT/apps-test.json" python3 - <<'PY'
+gh release upload beta -R "$REPO" "$OUT/Vzor-beta-ios.ipa" --clobber
+gh release edit beta -R "$REPO" --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: iPhone $build (собрана на Mac), $msg" >/dev/null
+SIZE=$(stat -f%z "$OUT/Vzor-beta-ios.ipa") VER="$ver" BUILD="$build" MSG="$msg" F="$OUT/apps-test.json" python3 - <<'PY'
 import json, os, datetime
 p = os.environ['F']
 src = json.load(open(p))

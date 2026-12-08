@@ -1,5 +1,5 @@
 {
-  "name": "Vzor (тестовые сборки)",
+  "name": "Vzor (бета)",
   "identifier": "com.kinogo.source.flutter.test",
   "sourceURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-test.json",
   "apps": [
@@ -7,7 +7,7 @@
       "name": "Vzor",
       "bundleIdentifier": "com.kinogo.kinogo",
       "developerName": "Vzor",
-      "subtitle": "Тестовые сборки: самые свежие правки",
+      "subtitle": "Бета: самые свежие правки",
       "localizedDescription": "Vzor — неофициальный клиент сайта kinogo-films.vip: каталог, поиск, плеер mpv с выбором озвучки и качества, «Моё» и история с синхронизацией, загрузки и передача видео между своими устройствами. Видео не хранится и не раздаётся приложением: всё загружается с сайта и его плееров.",
       "iconURL": "https://raw.githubusercontent.com/nanomolydev/vzor/main/brand/vzor-icon.png",
       "tintColor": "ff732e",
@@ -18,7 +18,7 @@
           "buildVersion": "27.9.2",
           "date": "2026-12-09",
           "localizedDescription": "Тестовая сборка 27.9.2: beta branch for trying fixes, tools/release.sh to release what works [skip ci]",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
           "size": 24457474,
           "minOSVersion": "15.0"
         }

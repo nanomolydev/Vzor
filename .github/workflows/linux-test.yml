@@ -2,7 +2,7 @@
 # releases have them. When the native parts (plugins, linux/, Flutter, the packing script) are the
 # same as last time, only the Dart code is compiled and put into the last packed app (about
 # 3 minutes instead of 10 for a full build).
-# Both files go to the "linux-test" pre-release.
+# Both files go to the "beta" pre-release.
 # Run: gh workflow run linux-test.yml [-f ref=branch]
 name: Linux test build
 
@@ -77,7 +77,9 @@ jobs:
           ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
           build="$ver.${{ github.run_number }}"
           msg="$(git log -1 --format=%s | cut -c1-200)"
-          gh release view linux-test >/dev/null 2>&1 || \
-            gh release create linux-test --prerelease --title "Vzor test (Linux)" --notes "Быстрые тестовые сборки для Linux"
-          gh release upload linux-test out/Vzor-linux-x86_64.AppImage out/Vzor-linux-x64.tar.gz --clobber
-          gh release edit linux-test --prerelease --title "Vzor test $build (Linux)" --notes "Тестовая сборка $build: $msg"
+          cp out/Vzor-linux-x86_64.AppImage out/Vzor-beta-linux-x86_64.AppImage
+          cp out/Vzor-linux-x64.tar.gz out/Vzor-beta-linux-x64.tar.gz
+          gh release view beta >/dev/null 2>&1 || \
+            gh release create beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки"
+          gh release upload beta out/Vzor-beta-linux-x86_64.AppImage out/Vzor-beta-linux-x64.tar.gz --clobber
+          gh release edit beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: Linux $build, $msg"

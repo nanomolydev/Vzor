@@ -1,7 +1,7 @@
 # A quick iPhone build to try changes on Emil's phone: plain Flutter (no Shorebird), unsigned, arm64.
 # When the native parts (plugins, ios/, Flutter) are the same as last time, only the Dart code is
 # compiled and put into the last app (about 3 minutes instead of 8-11 for a full build).
-# The IPA goes to the "ios-test" pre-release, and apps-test.json (a LiveContainer / SideStore
+# The IPA goes to the "beta" pre-release, and apps-test.json (a LiveContainer / SideStore
 # source) points to it.
 # Run: gh workflow run ios-test.yml [-f ref=branch]
 name: iPhone test build
@@ -88,7 +88,7 @@ jobs:
           rm -rf ../Payload && mkdir -p ../Payload ../out
           ditto "$APP" ../Payload/Vzor.app
           plutil -replace CFBundleVersion -string "$build" ../Payload/Vzor.app/Info.plist
-          (cd .. && zip -qry out/Vzor-ios-test.ipa Payload)
+          (cd .. && zip -qry out/Vzor-beta-ios.ipa Payload)
           lipo -archs ../Payload/Vzor.app/Frameworks/App.framework/App
           ls -l ../out
       - if: steps.lastapp.outputs.cache-hit != 'true'
@@ -103,27 +103,27 @@ jobs:
         run: |
           export MSG="$(git log -1 --format=%s | cut -c1-200)"
           msg="$MSG"
-          gh release view ios-test >/dev/null 2>&1 || \
-            gh release create ios-test --prerelease --title "Vzor test (iPhone)" --notes "Быстрые тестовые сборки для iPhone"
-          gh release upload ios-test out/Vzor-ios-test.ipa --clobber
-          gh release edit ios-test --prerelease --title "Vzor $VER test $BUILD" --notes "Тестовая сборка $BUILD: $msg"
+          gh release view beta >/dev/null 2>&1 || \
+            gh release create beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки"
+          gh release upload beta out/Vzor-beta-ios.ipa --clobber
+          gh release edit beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: iPhone $BUILD, $msg"
           # The source lives on main, whatever was built.
           git fetch -q --depth=1 origin main && git checkout -q -f -B main FETCH_HEAD
           python3 - <<'PY'
           import json, os, datetime
-          size = os.path.getsize('out/Vzor-ios-test.ipa')
+          size = os.path.getsize('out/Vzor-beta-ios.ipa')
           src = json.load(open('apps-flutter.json'))
-          src['name'] = 'Vzor (тестовые сборки)'
+          src['name'] = 'Vzor (бета)'
           src['identifier'] = 'com.kinogo.source.flutter.test'
           src['sourceURL'] = 'https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-test.json'
           app = src['apps'][0]
-          app['subtitle'] = 'Тестовые сборки: самые свежие правки'
+          app['subtitle'] = 'Бета: самые свежие правки'
           app['versions'] = [{
               'version': os.environ['VER'],
               'buildVersion': os.environ['BUILD'],
               'date': datetime.date.today().isoformat(),
               'localizedDescription': 'Тестовая сборка ' + os.environ['BUILD'] + ': ' + os.environ['MSG'],
-              'downloadURL': 'https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa',
+              'downloadURL': 'https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa',
               'size': size,
               'minOSVersion': '15.0',
           }]

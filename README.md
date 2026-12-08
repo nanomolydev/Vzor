@@ -67,8 +67,6 @@ app/                 приложение на Flutter
 brand/               знак и логотипы (SVG)
 docs/                сайт (GitHub Pages)
 apps-flutter.json    источник LiveContainer для Vzor
-KinoGo/, project.yml первая версия для iOS на Swift (больше не развивается)
-apps.json            источник LiveContainer для старой версии
 ```
 
 ### Сборка

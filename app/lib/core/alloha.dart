@@ -253,6 +253,26 @@ class AllohaClient {
   /// HTTP, curl) for some 20 s and then refuses it, a browser it serves. Null when the WebView is
   /// gone or did not answer.
   static Future<({int status, String type, Uint8List bytes})?> fetchViaPlayer(String url) async {
+    // Now and then one request hangs for some 12 s while the next ones take 1-2 s: when the first
+    // has not answered in 4 s the same piece is asked for again, the first answer is taken.
+    final done = Completer<({int status, String type, Uint8List bytes})?>();
+    var asked = 1, failed = 0;
+    void got(({int status, String type, Uint8List bytes})? r) {
+      if (done.isCompleted) return;
+      if (r != null) return done.complete(r);
+      if (++failed == asked) done.complete(null);
+    }
+    final timer = Timer(const Duration(seconds: 4), () {
+      if (done.isCompleted) return;
+      Diag.log('alloha', 'slow', {'file': Uri.parse(url).pathSegments.lastOrNull});
+      asked++;
+      _fetchOnce(url).then(got);
+    });
+    _fetchOnce(url).then(got);
+    return done.future.whenComplete(timer.cancel);
+  }
+
+  static Future<({int status, String type, Uint8List bytes})?> _fetchOnce(String url) async {
     final c = _liveController;
     if (c == null) return null;
     final id = ++_fetchId;

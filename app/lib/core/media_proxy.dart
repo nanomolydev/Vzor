@@ -78,7 +78,7 @@ class MediaProxy {
   /// Through ACDN's player one piece takes about as long as it plays (the bytes cross the web
   /// view's bridge): the next [_viaAheadCount] pieces are asked for at once, so the player is
   /// never waiting for one.
-  static const _viaAheadCount = 3;
+  static const _viaAheadCount = 5;
 
   void _readAhead(String url, Future<({int status, String type, Uint8List bytes})?> Function(String) fetch) {
     final m = RegExp(r'/seg-(\d+)-([^/?]*)').firstMatch(url);
@@ -255,8 +255,8 @@ class MediaProxy {
         if (r != null) {
           headMs = Diag.ms(began);
           viaPlayer = r.status;
-          // A refusal goes to the log whatever the trace says.
-          if (r.status != 200 && r.status != 206) traced = true;
+          // ACDN's requests all go to the log (where a stop or a jump goes wrong).
+          traced = true;
           if (r.status == 200 || r.status == 206) {
             final isList = r.type.contains('mpegurl') || Uri.parse(url).path.endsWith('.m3u8');
             _keep(url, _Whole(Uri.parse(url), isList ? 'application/vnd.apple.mpegurl' : r.type, r.bytes));

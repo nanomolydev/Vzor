@@ -15,11 +15,11 @@
       "versions": [
         {
           "version": "2.9.15",
-          "buildVersion": "27.9",
-          "date": "2026-12-07",
-          "localizedDescription": "Тестовая сборка 27.9: Rooms: take two agreeing unsure sound shifts; test builds install over the release",
+          "buildVersion": "27.9.1",
+          "date": "2026-12-09",
+          "localizedDescription": "Тестовая сборка 27.9.1: iPhone test build from this Mac in under a minute: Dart only into the last test app [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/ios-test/Vzor-ios-test.ipa",
-          "size": 24453940,
+          "size": 24457480,
           "minOSVersion": "15.0"
         }
       ]

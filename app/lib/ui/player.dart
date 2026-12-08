@@ -106,6 +106,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// How smoothly the picture goes: dropped frames are counted and written to the log every 15 s.
   Timer? _framesTimer;
+  Timer? _acdnTimer;
   int _drops = 0, _decoderDrops = 0;
   bool _lightDecoding = false;
   final subs = <StreamSubscription>[];
@@ -673,8 +674,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final loaded = player.state.buffer;
     if (p >= _lastPos && p <= loaded) return;
     _acdnReopened = DateTime.now();
-    Diag.log('player', 'acdn-jump', {'to': p.inSeconds, 'from': _lastPos.inSeconds, 'loaded': loaded.inSeconds});
-    unawaited(_openOption(at: p, quiet: true));
+    final from = _lastPos;
+    // A position read while the stream starts again can be 0 for a moment: only a place the
+    // player still holds a second later is a jump.
+    Timer(const Duration(milliseconds: 800), () {
+      final now = player.state.position;
+      if (!mounted || _opening || (now - p).inSeconds.abs() > 3) {
+        Diag.log('player', 'acdn-jump-skip', {'to': p.inSeconds, 'from': from.inSeconds, 'now': now.inSeconds});
+        return;
+      }
+      Diag.log('player', 'acdn-jump', {'to': p.inSeconds, 'from': from.inSeconds, 'loaded': loaded.inSeconds});
+      unawaited(_openOption(at: p, quiet: true));
+    });
+  }
+
+  /// ACDN: where the player is and what it holds, every 3 s, to see where it stands still.
+  Future<void> _acdnState() async {
+    if (!mounted || !started || current?.provider != Provider.alloha) return;
+    final keys = ['time-pos', 'demuxer-cache-time', 'demuxer-cache-duration', 'paused-for-cache',
+      'cache-buffering-state', 'core-idle', 'pause', 'eof-reached', 'seeking', 'audio-pts', 'avsync',
+      'demuxer-start-time', 'duration'];
+    final m = <String, Object?>{'buffer': player.state.buffer.inSeconds};
+    for (final k in keys) {
+      m[k] = await _prop(k);
+    }
+    Diag.log('player', 'acdn-state', m);
   }
 
   /// Seeks show up as a jump in position much bigger than the time that passed.
@@ -772,6 +796,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
     _framesTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkFrames());
+    _acdnTimer = Timer.periodic(const Duration(seconds: 3), (_) => _acdnState());
     _initParty();
     final p = widget.party;
     _openEpisode(at: p == null ? null : Duration(milliseconds: (p.pos * 1000).round()));
@@ -784,6 +809,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     startTimer?.cancel();
     saveTimer?.cancel();
     _framesTimer?.cancel();
+    _acdnTimer?.cancel();
     _recoverTimer?.cancel();
     _tickTimer?.cancel();
     _rateTimer?.cancel();

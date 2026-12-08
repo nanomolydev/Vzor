@@ -662,10 +662,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  DateTime _acdnReopened = DateTime(2000);
+
+  /// ACDN: the player does not jump inside its stream, it reads on piece by piece towards the
+  /// place (a jump to minute 25 kept asking for the pieces of minute 4). A jump past what is
+  /// loaded opens the stream again from that place, as a start mid-episode does.
+  void _acdnJump(Duration p, int jump) {
+    if (current?.provider != Provider.alloha || !started || _opening || jump < 20000) return;
+    if (DateTime.now().difference(_acdnReopened) < const Duration(seconds: 5)) return;
+    final loaded = player.state.buffer;
+    if (p >= _lastPos && p <= loaded) return;
+    _acdnReopened = DateTime.now();
+    Diag.log('player', 'acdn-jump', {'to': p.inSeconds, 'from': _lastPos.inSeconds, 'loaded': loaded.inSeconds});
+    unawaited(_openOption(at: p, quiet: true));
+  }
+
   /// Seeks show up as a jump in position much bigger than the time that passed.
   void _watchSeek(Duration p) {
     final now = DateTime.now();
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
+    _acdnJump(p, jump);
     _lastPos = p;
     _lastPosAt = now;
     final room = _roomPos();

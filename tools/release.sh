@@ -63,7 +63,7 @@ pkgbuild --quiet --component "$NEW" --install-location /Applications \
 echo "Built: $(( $(date +%s) - T0 )) s"
 
 # This Mac gets the release app.
-osascript -e 'quit app "Vzor"' 2>/dev/null || true
+osascript -e 'with timeout of 5 seconds' -e 'tell application "Vzor" to quit' -e 'end timeout' 2>/dev/null || true
 sleep 2; pkill -x Vzor 2>/dev/null || true; sleep 1
 rm -rf /tmp/Vzor-old.app
 mv /Applications/Vzor.app /tmp/Vzor-old.app

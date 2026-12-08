@@ -49,10 +49,11 @@ codesign --force --sign - "$NEW/Contents/Frameworks/App.framework" 2>/dev/null
 codesign --force --sign - --entitlements "$OUT/entitlements.plist" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
 
-osascript -e 'quit app "Vzor"' 2>/dev/null || true
-sleep 2
+# A busy app (playing) may not answer "quit": macOS waits 2 min for it by default.
+osascript -e 'with timeout of 5 seconds' -e 'tell application "Vzor" to quit' -e 'end timeout' 2>/dev/null || true
+for _ in 1 2 3 4 5 6; do pgrep -x Vzor >/dev/null || break; sleep 0.5; done
 pkill -x Vzor 2>/dev/null || true
-sleep 1
+sleep 0.5
 rm -rf /tmp/Vzor-old.app
 mv "$APP" /tmp/Vzor-old.app
 ditto "$NEW" "$APP"

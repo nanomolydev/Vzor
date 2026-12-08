@@ -395,8 +395,11 @@ class MediaProxy {
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
     final start = _starts[key];
+    // Not PRECISE: ffmpeg then starts with the piece holding that second, as with the first piece
+    // of an episode. PRECISE makes it seek inside ACDN's stream, which breaks the picture
+    // ("Invalid NAL unit size") and stops it; at most one piece (4 s) earlier is fine.
     if (start != null && text.contains('#EXTINF') && !text.contains('#EXT-X-START')) {
-      text = text.replaceFirst('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=${start.inMilliseconds / 1000},PRECISE=YES');
+      text = text.replaceFirst('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=${start.inMilliseconds / 1000},PRECISE=NO');
     }
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';

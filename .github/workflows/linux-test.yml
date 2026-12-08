@@ -1,0 +1,83 @@
+# A quick Linux build to try changes: plain Flutter (no Shorebird), the AppImage and the archive as
+# releases have them. When the native parts (plugins, linux/, Flutter, the packing script) are the
+# same as last time, only the Dart code is compiled and put into the last packed app (about
+# 3 minutes instead of 10 for a full build).
+# Both files go to the "linux-test" pre-release.
+# Run: gh workflow run linux-test.yml [-f ref=branch]
+name: Linux test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-test
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      # The packed app (AppDir: the program, its libraries, mpv) from the last full build with the
+      # same native parts: then only the Dart code is compiled and put into it.
+      - name: Last app with the same native parts
+        id: lastapp
+        uses: actions/cache/restore@v4
+        with:
+          path: app/AppDir
+          key: linux-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock', 'app/pubspec.yaml', 'app/linux/**', 'app/packages/**', '.github/linux-package.sh') }}
+      - name: Full build
+        if: steps.lastapp.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev libmpv-dev mpv patchelf libwebkit2gtk-4.1-dev
+          flutter config --no-analytics >/dev/null
+          bash ../.github/retry.sh flutter build linux --release
+          mkdir -p ../out && bash ../.github/linux-package.sh ../out
+      - name: Dart only, into the last app
+        if: steps.lastapp.outputs.cache-hit == 'true'
+        run: |
+          sudo apt-get install -yq patchelf >/dev/null
+          flutter config --no-analytics >/dev/null
+          flutter pub get
+          # What CMake's flutter_assemble step (tool_backend) runs for a release build.
+          flutter assemble --no-version-check --output=build -dTargetPlatform=linux-x64 \
+            -dBuildMode=release -dTargetFile=lib/main.dart -dTreeShakeIcons=true \
+            -dTrackWidgetCreation=false -dDartObfuscation=false release_bundle_linux-x64_assets
+          test -f build/lib/libapp.so && test -d build/flutter_assets
+          cp build/lib/libapp.so AppDir/usr/bin/lib/libapp.so
+          rm -rf AppDir/usr/bin/data/flutter_assets
+          cp -a build/flutter_assets AppDir/usr/bin/data/flutter_assets
+          mkdir -p ../out && REPACK=1 bash ../.github/linux-package.sh ../out
+      - if: steps.lastapp.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: app/AppDir, key: '${{ steps.lastapp.outputs.cache-primary-key }}' }
+      - name: Publish
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l out
+          ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
+          build="$ver.${{ github.run_number }}"
+          msg="$(git log -1 --format=%s | cut -c1-200)"
+          gh release view linux-test >/dev/null 2>&1 || \
+            gh release create linux-test --prerelease --title "Vzor test (Linux)" --notes "Быстрые тестовые сборки для Linux"
+          gh release upload linux-test out/Vzor-linux-x86_64.AppImage out/Vzor-linux-x64.tar.gz --clobber
+          gh release edit linux-test --prerelease --title "Vzor test $build (Linux)" --notes "Тестовая сборка $build: $msg"

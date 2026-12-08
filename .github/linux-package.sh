@@ -6,15 +6,20 @@
 # GTK, graphics and sound stay in use (they must match the system). libva goes in too: not every
 # system has its Wayland part. vzor-web, the browser for the site, never gets copies of libraries:
 # WebKitGTK must come from the system.
+#
+# REPACK=1: AppDir is left from an earlier run with the same native parts (linux-test.yml puts the
+# new Dart code into it), so only the AppImage and the archive are made again.
 set -euo pipefail
 out=$(realpath "$1")
 export APPIMAGE_EXTRACT_AND_RUN=1
+repack=${REPACK:-0}
 
 base=https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous
 [ -x /tmp/linuxdeploy ] || curl -fsSL -o /tmp/linuxdeploy "$base/linuxdeploy-x86_64.AppImage"
 [ -x /tmp/appimagetool ] || curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x /tmp/linuxdeploy /tmp/appimagetool
 
+if [ "$repack" != 1 ]; then
 rm -rf AppDir && mkdir -p AppDir/usr/bin
 cp -a build/linux/x64/release/bundle/. AppDir/usr/bin/
 # vzor-web goes in after linuxdeploy, which would otherwise copy WebKit and its libraries inside.
@@ -36,6 +41,7 @@ cp ../brand/vzor-icon-256.png AppDir/.DirIcon
 rm -f AppDir/AppRun
 printf '#!/bin/sh\nhere="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$here/usr/bin/lib:$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$here/usr/bin/vzor" "$@"\n' > AppDir/AppRun
 chmod +x AppDir/AppRun
+fi
 ARCH=x86_64 /tmp/appimagetool AppDir "$out/Vzor-linux-x86_64.AppImage"
 
 # The archive: the same libraries next to the program (built on Ubuntu 22.04 it wants

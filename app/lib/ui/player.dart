@@ -1127,6 +1127,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final cap = preferredHeight ?? 1080;
         final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
         final h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
+        AllohaClient.height = '$h';
         (url, acdnHeaders) = await AllohaClient.working(links[h]!, o.source.embed);
         if (!mounted || ep != episode || current != o) return;
         _acdnHeights = hs;

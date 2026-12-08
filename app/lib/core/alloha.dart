@@ -107,6 +107,7 @@ class AllohaClient {
       }
     }
     skipRanges = _ranges('${data['skipTime'] ?? ''}');
+    track = pick['audioId'] == null ? null : '${pick['audioId']}';
     if (out.isEmpty) throw SiteError.noStream;
     final asked = Uri.parse(url).queryParameters;
     Diag.log('alloha', 'resolved', {
@@ -139,13 +140,23 @@ class AllohaClient {
   /// so it succeeds where Dart's HttpClient may get 403.  Falls back to Dart HTTP (works fine
   /// without a VPN, or on Mac Simulator where there is no WebView).
   static Future<(String, Map<String, String>)> working(List<String> mirrors, String embed) async {
-    // One on-demand WebView fetch, not a mass-prefetch: ACDN blocks IPs that read too fast.
+    // ACDN serves its links while its player says it is being watched: the session starts first
+    // (its key comes back over the socket), then its player checks the copies one by one.
     if (_liveController != null && mirrors.isNotEmpty) {
-      final text = await fetchPlaylistViaWebView(mirrors.first);
-      if (text != null) {
-        Diag.log('alloha', 'mirror-wv', {'host': Uri.parse(mirrors.first).host});
-        return (mirrors.first, headers(embed));
+      _report('playback_start');
+      for (var i = 0; i < 20 && !_edge; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
       }
+      final tried = <String>[];
+      for (final m in mirrors) {
+        final r = await fetchViaPlayer(m);
+        tried.add('${r?.status ?? 'x'}');
+        if (r != null && r.status == 200 && utf8.decode(r.bytes, allowMalformed: true).contains('#EXTM3U')) {
+          Diag.log('alloha', 'mirror-wv', {'tried': tried, 'host': Uri.parse(m).host, 'key': _edge});
+          return (m, headers(embed));
+        }
+      }
+      Diag.log('alloha', 'mirror-wv-failed', {'tried': tried, 'key': _edge});
     }
     // Fallback: Dart HTTP (works when there is no session/fingerprint restriction, e.g. no VPN).
     final tried = <String>[];
@@ -264,6 +275,12 @@ class AllohaClient {
   /// The headers ACDN's own player puts into its stream requests (see the hook in [_fromPlayer]).
   static final live = <String, String>{};
 
+  /// The socket's key came (the session is on).
+  static var _edge = false;
+
+  /// The picked dub's audio track and the played height, for the reports to ACDN.
+  static String? track, height;
+
   /// Where the app's player is, for the reports to ACDN.
   static Duration Function()? position;
   static Timer? _beat;
@@ -281,10 +298,11 @@ class AllohaClient {
     final c = _liveController;
     if (c == null) return;
     final t = position?.call().inSeconds ?? 0;
+    final m = jsonEncode({'type': type, 't': t, 'res': ?height, 'track': ?track});
     c
         .evaluateJavascript(
           source: "(function(){var f=document.querySelector('iframe');"
-              "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorWs:{type:'$type',t:$t}},'*');})()",
+              "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorWs:$m},'*');})()",
         )
         .catchError((_) => null);
     Diag.log('alloha', 'report', {'type': type, 'sec': t, 'key': live.containsKey('Accepts-Controls')});
@@ -296,6 +314,7 @@ class AllohaClient {
     _beat = null;
     position = null;
     live.clear();
+    _edge = false;
     final v = _liveView;
     _liveView = null;
     _liveController = null;
@@ -334,6 +353,7 @@ class AllohaClient {
     if (x.__vzorUrl && x.__vzorUrl.indexOf('/bnsi/') >= 0) {
       x.addEventListener('load', function () {
         if (x.status !== 200) return;
+        try { window.__vzorBnsi = JSON.parse(x.responseText); } catch (e) {}
         send(x.responseText);
       });
     }
@@ -366,12 +386,25 @@ class AllohaClient {
       if (String(u).indexOf('/ws/') >= 0) {
         window.__vzorWs = ws;
         var sendW = ws.send;
+        function say(what, d) { try { window.flutter_inappwebview.callHandler('vzorAcdnWs', what, String(d).slice(0, 300)); } catch (e) {} }
         ws.send = function (d) {
           try { var o = JSON.parse(d); if (o && o.type) window.__vzorWsLast = o; } catch (e) {}
+          say('sent', d);
           return sendW.apply(ws, arguments);
         };
+        ws.addEventListener('open', function () { say('open', ''); });
+        ws.addEventListener('close', function (e) { say('close', e.code + ' ' + e.reason); });
+        ws.addEventListener('error', function () { say('error', ''); });
         ws.addEventListener('message', function (e) {
-          try { var o = JSON.parse(e.data); if (o && o.edge_hash) { window.__vzorEdge = o.edge_hash; hdr('Accepts-Controls', o.edge_hash); } } catch (er) {}
+          say('got', e.data);
+          try {
+            var o = JSON.parse(e.data);
+            if (o && o.edge_hash) {
+              window.__vzorEdge = o.edge_hash;
+              window.__vzorH.ac = o.edge_hash;
+              try { window.flutter_inappwebview.callHandler('vzorAcdnHdr', 'Accepts-Controls', o.edge_hash, 'edge'); } catch (er2) {}
+            }
+          } catch (er) {}
         });
       }
       return ws;
@@ -400,19 +433,34 @@ class AllohaClient {
       });
     }).catch(function () { back(0, '', ''); });
   });
+  // In a Mac or iPhone web view ACDN's player plays HLS by itself and opens no socket: then the
+  // socket is opened here, with the address and key its links answer carries (pnr, pnk).
+  function frame(m, type) {
+    var b = window.__vzorWsLast || {};
+    return JSON.stringify({type: type || m.type, current_time: m.t, resolution: m.res || b.resolution || '1080',
+      track_id: m.track || b.track_id || '1', speed: 1, subtitle: b.subtitle === undefined ? -1 : b.subtitle, ts: Date.now()});
+  }
   window.addEventListener('message', function (e) {
     var m = e.data && e.data.vzorWs;
+    if (!m) return;
     var ws = window.__vzorWs;
-    if (!m || !ws || ws.readyState !== 1) return;
-    var b = window.__vzorWsLast || {resolution: '1080', track_id: '1', speed: 1, subtitle: -1};
-    ws.send(JSON.stringify({type: m.type, current_time: m.t, resolution: b.resolution, track_id: b.track_id,
-      speed: 1, subtitle: b.subtitle === undefined ? -1 : b.subtitle, ts: Date.now()}));
+    if (ws && ws.readyState === 1) { ws.send(frame(m)); return; }
+    if (ws && ws.readyState === 0) { ws.addEventListener('open', function () { ws.send(frame(m)); }); return; }
+    var b = window.__vzorBnsi;
+    if (!b || !b.pnr || !b.pnk) return;
+    ws = new window.WebSocket(b.pnr + (b.pnr.indexOf('?') >= 0 ? '&' : '?') + 'sid=' + encodeURIComponent(b.pnk));
+    ws.addEventListener('open', function () {
+      ws.send(frame(m, 'playback_start'));
+      if (m.type !== 'playback_start') ws.send(frame(m));
+    });
   });
   if (window.fetch) {
     var f = window.fetch;
     window.fetch = function (i) {
       var u = String((i && i.url) || i), p = f.apply(this, arguments);
-      if (u.indexOf('/bnsi/') >= 0) p.then(function (r) { if (r.ok) r.clone().text().then(send); });
+      if (u.indexOf('/bnsi/') >= 0) p.then(function (r) {
+        if (r.ok) r.clone().text().then(function (t) { try { window.__vzorBnsi = JSON.parse(t); } catch (e) {} send(t); });
+      });
       return p;
     };
   }
@@ -437,6 +485,13 @@ class AllohaClient {
         onWebViewCreated: (c) {
           capturedController = c;
           c.addJavaScriptHandler(
+            handlerName: 'vzorAcdnWs',
+            callback: (args) {
+              Diag.log('alloha', 'ws', {'what': args.firstOrNull, 'data': args.length > 1 ? args[1] : null});
+              return null;
+            },
+          );
+          c.addJavaScriptHandler(
             handlerName: 'vzorAcdnBody',
             callback: (args) {
               if (args.length >= 4 && args[0] is num) {
@@ -458,6 +513,7 @@ class AllohaClient {
             callback: (args) {
               if (args.length >= 2 && args[0] is String && args[1] is String) {
                 final name = (args[0] as String).toLowerCase() == 'authorizations' ? 'Authorizations' : 'Accepts-Controls';
+                if (args.length > 2 && args[2] == 'edge') _edge = true;
                 if (live[name] != args[1]) {
                   live[name] = args[1] as String;
                   Diag.log('alloha', 'key', {'name': name});

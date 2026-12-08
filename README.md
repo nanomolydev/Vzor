@@ -39,7 +39,7 @@
 
 | Платформа | Файл | Как поставить |
 |---|---|---|
-| iPhone, iPad | `Vzor-ios-unsigned.ipa` | Через [LiveContainer](https://github.com/khanhduytran0/LiveContainer): Sources → «+» → `https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json` |
+| iPhone, iPad | `Vzor-ios-unsigned.ipa` | Через [LiveContainer](https://github.com/khanhduytran0/LiveContainer): Sources → «+» → `https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json`. Со своим сертификатом: открыть этот же файл в ESign, Feather, Scarlet или Sideloadly, они подпишут его сами |
 | Android | `Vzor-android-arm64.apk` | Открыть файл на телефоне и разрешить установку. Для старых 32-битных телефонов есть `armv7` |
 | Mac | `Vzor-macos.dmg` или `Vzor-macos.pkg` | DMG: перетащить в «Программы». PKG: установщик сам положит Vzor в «Программы». Сборка без подписи, поэтому первый запуск (и открытие PKG) через правый клик → «Открыть» |
 | Windows | `Vzor-windows.zip` | Распаковать и запустить `vzor.exe` |

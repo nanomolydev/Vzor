@@ -24,6 +24,14 @@ if ! git diff --quiet HEAD -- app/macos app/pubspec.lock; then
 fi
 
 T0=$(date +%s)
+step() { echo "  $1: $(( $(date +%s) - T0 ))s"; }
+# The app is closed first: it is started again anyway, and on this Mac's 4 GB the Dart compiler
+# next to a playing Vzor goes to swap (2.5 min instead of half a minute).
+# A busy app (playing) may not answer "quit": macOS waits 2 min for it by default.
+osascript -e 'with timeout of 5 seconds' -e 'tell application "Vzor" to quit' -e 'end timeout' 2>/dev/null || true
+for _ in 1 2 3 4 5 6; do pgrep -x Vzor >/dev/null || break; sleep 0.5; done
+pkill -x Vzor 2>/dev/null || true
+step closed
 OUT=$(mktemp -d /tmp/vzdart.XXXXXX)
 cd app
 "$FLUTTER" pub get >/dev/null
@@ -36,7 +44,6 @@ git checkout -- pubspec.lock macos/Flutter/GeneratedPluginRegistrant.swift linux
   release_macos_bundle_flutter_assets 2>&1 | grep -v -e inappwebview -e '^$' -e 'tree-shaken' || true
 [ -f "$OUT/App.framework/Versions/A/App" ] || { echo "Dart build failed" >&2; exit 1; }
 cd ..
-step() { echo "  $1: $(( $(date +%s) - T0 ))s"; }
 step dart
 
 NEW="$OUT/Vzor.app"
@@ -52,12 +59,6 @@ codesign --force --sign - --entitlements "$OUT/entitlements.plist" "$NEW" 2>/dev
 codesign --verify --deep --strict "$NEW"
 step signed
 
-# A busy app (playing) may not answer "quit": macOS waits 2 min for it by default.
-osascript -e 'with timeout of 5 seconds' -e 'tell application "Vzor" to quit' -e 'end timeout' 2>/dev/null || true
-for _ in 1 2 3 4 5 6; do pgrep -x Vzor >/dev/null || break; sleep 0.5; done
-pkill -x Vzor 2>/dev/null || true
-sleep 0.5
-step closed
 rm -rf /tmp/Vzor-old.app
 mv "$APP" /tmp/Vzor-old.app
 ditto "$NEW" "$APP"

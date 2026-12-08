@@ -1,0 +1,106 @@
+#!/bin/bash
+# Release what was tried on the beta branch: tools/release.sh [version]  (e.g. 2.9.17; default: the
+# last number + 1, build number + 1).
+#
+# The way of working: fixes go to the "beta" branch, each one tried with tools/mac-quick.sh (this Mac,
+# ~30 s) and tools/ios-quick.sh (iPhone test source in LiveContainer, ~1 min), linux-test.yml for
+# Linux. When it all works:
+#   1. the version goes up on beta, and main takes beta as it is (fast-forward);
+#   2. iPhone and Mac are built here (Dart only, about a minute) and go to the flutter-latest release
+#      at once: Vzor-ios-unsigned.ipa with apps-flutter.json (LiveContainer), Vzor-macos.dmg / .pkg
+#      with latest.json (the app's own update check); this Mac gets the new app too;
+#   3. "Build Vzor" is started on GitHub for all systems (~10 min): Android, Windows, Linux, and
+#      the Shorebird releases of iPhone and Mac, which then replace the ones built here.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export HOME=/Users/emil
+unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY all_proxy ALL_PROXY
+REPO=nanomolydev/Vzor
+T0=$(date +%s)
+
+[ "$(git rev-parse --abbrev-ref HEAD)" = beta ] || { echo "Run it on the beta branch." >&2; exit 1; }
+git diff --quiet && git diff --cached --quiet || { echo "Uncommitted changes: commit them on beta first." >&2; exit 1; }
+git fetch -q origin main beta
+git merge-base --is-ancestor origin/main HEAD || { echo "main has commits beta lacks: git merge origin/main into beta first." >&2; exit 1; }
+
+cur=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
+curver=${cur%+*}; curbuild=${cur#*+}
+ver=${1:-$(echo "$curver" | awk -F. '{print $1"."$2"."$3+1}')}
+build=$((curbuild + 1))
+echo "Release $ver ($build), was $cur"
+
+sed -i '' "s/^version: .*/version: $ver+$build/" app/pubspec.yaml
+notes=$(git log -1 --format=%s origin/main..HEAD 2>/dev/null | head -1)
+git add app/pubspec.yaml
+git commit -q -m "$ver [skip ci]
+
+Released from beta.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git push -q origin beta 2>&1 | grep -v -e moved -e Vzor.git || true
+git push -q origin HEAD:main 2>&1 | grep -v -e moved -e Vzor.git || true
+
+OUT=$(mktemp -d /tmp/vzrel.XXXXXX)
+trap 'rm -rf "$OUT"' EXIT
+
+# iPhone: the Dart code into the last test app (same native parts), with the release version.
+IPA_OUT="$OUT/Vzor-ios-unsigned.ipa" IPA_VERSION="$ver" IPA_BUILD="$build" tools/ios-quick.sh
+
+# Mac: the Dart code into the installed app, then that app with the release version.
+tools/mac-quick.sh >/dev/null 2>&1 || { echo "Mac build failed (tools/mac-quick.sh)" >&2; exit 1; }
+mkdir -p "$OUT/dmg"
+NEW="$OUT/dmg/Vzor.app"
+ditto /Applications/Vzor.app "$NEW"
+codesign -d --entitlements - --xml "$NEW" > "$OUT/ent.plist" 2>/dev/null
+plutil -replace CFBundleShortVersionString -string "$ver" "$NEW/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$build" "$NEW/Contents/Info.plist"
+codesign --force --sign - --entitlements "$OUT/ent.plist" "$NEW" 2>/dev/null
+codesign --verify --deep --strict "$NEW"
+ln -s /Applications "$OUT/dmg/Applications"
+hdiutil create -quiet -volname Vzor -srcfolder "$OUT/dmg" -ov -format UDZO "$OUT/Vzor-macos.dmg"
+pkgbuild --quiet --component "$NEW" --install-location /Applications \
+  --identifier "$(defaults read "$NEW/Contents/Info" CFBundleIdentifier)" --version "$ver+$build" "$OUT/Vzor-macos.pkg"
+echo "Built: $(( $(date +%s) - T0 )) s"
+
+# This Mac gets the release app.
+osascript -e 'quit app "Vzor"' 2>/dev/null || true
+sleep 2; pkill -x Vzor 2>/dev/null || true; sleep 1
+rm -rf /tmp/Vzor-old.app
+mv /Applications/Vzor.app /tmp/Vzor-old.app
+ditto "$NEW" /Applications/Vzor.app
+open -a /Applications/Vzor.app
+
+gh release upload flutter-latest -R "$REPO" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg" --clobber
+gh release download flutter-latest -R "$REPO" -p latest.json -O "$OUT/old.json" --clobber 2>/dev/null || echo '{}' > "$OUT/old.json"
+VER="$ver" NOTES="$notes" O="$OUT" python3 - <<'PY'
+import json, os
+o = os.environ['O']
+old = json.load(open(o + '/old.json'))
+plats = dict(old.get('platforms') or {})
+plats['ios'] = plats['macos'] = os.environ['VER']
+json.dump({'version': old.get('version', os.environ['VER']), 'notes': os.environ['NOTES'], 'platforms': plats},
+          open(o + '/latest.json', 'w'), ensure_ascii=False)
+PY
+gh release upload flutter-latest -R "$REPO" "$OUT/latest.json" --clobber
+gh release edit flutter-latest -R "$REPO" --title "Vzor $ver" >/dev/null
+
+# The LiveContainer source, on main through the API (this checkout stays on beta).
+gh api "repos/$REPO/contents/apps-flutter.json?ref=main" -q .content | base64 -d > "$OUT/apps-flutter.json"
+SHA=$(gh api "repos/$REPO/contents/apps-flutter.json?ref=main" -q .sha)
+VER="$ver" NOTES="$notes" SIZE=$(stat -f%z "$OUT/Vzor-ios-unsigned.ipa") F="$OUT/apps-flutter.json" python3 - <<'PY'
+import json, os, datetime
+p = os.environ['F']
+src = json.load(open(p))
+v = src['apps'][0]['versions'][0]
+v.update(version=os.environ['VER'], size=int(os.environ['SIZE']), date=datetime.date.today().isoformat(),
+         localizedDescription=os.environ['NOTES'] or v['localizedDescription'])
+json.dump(src, open(p, 'w'), ensure_ascii=False, indent=2)
+open(p, 'a').write('\n')
+PY
+gh api -X PUT "repos/$REPO/contents/apps-flutter.json" -f message="apps-flutter.json: $ver [skip ci]" \
+  -f content="$(base64 -i "$OUT/apps-flutter.json")" -f sha="$SHA" -f branch=main -q .commit.sha >/dev/null
+git pull -q --rebase origin main 2>/dev/null || true   # beta takes the source update too
+echo "iPhone and Mac $ver are out: $(( $(date +%s) - T0 )) s"
+
+gh workflow run flutter.yml -R "$REPO" --ref main
+echo "Build Vzor started for all systems (~10 min)."

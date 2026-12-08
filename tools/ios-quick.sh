@@ -7,6 +7,12 @@
 # a full build on GitHub (gh workflow run ios-test.yml) run "tools/ios-quick.sh --base": it takes
 # that app as the base and notes its native parts.
 #
+# Works from any branch (beta): apps-test.json is changed on main through GitHub's API, so the
+# branch's commits stay where they are.
+#
+# IPA_OUT=file IPA_VERSION=2.9.16 IPA_BUILD=28: only builds the app with that version into the file
+# (tools/release.sh uses it), nothing is published.
+#
 # The iPhone SDK: Theos's iPhoneOS16.5.sdk (github.com/theos/sdks) in ~/Library/Developer/vzor-ios,
 # with an xcrun there that hands it out for "--sdk iphoneos" (Flutter's objective_c package asks
 # xcrun for it when it builds its small native part).
@@ -60,9 +66,25 @@ ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
 cd ..
 echo "Dart: $(( $(date +%s) - T0 )) s"
 
+if [ -n "${IPA_OUT:-}" ]; then
+  (cd "$OUT" && unzip -q "$D/base.ipa")
+  APP="$OUT/Payload/Vzor.app"
+  rm -rf "$APP/Frameworks/App.framework"
+  ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
+  plutil -replace CFBundleShortVersionString -string "$IPA_VERSION" "$APP/Info.plist"
+  plutil -replace CFBundleVersion -string "$IPA_BUILD" "$APP/Info.plist"
+  rm -f "$IPA_OUT"
+  (cd "$OUT" && zip -qry "$IPA_OUT" Payload)
+  echo "iPhone $IPA_VERSION ($IPA_BUILD): $IPA_OUT, $(( $(date +%s) - T0 )) s"
+  exit 0
+fi
+
 # A build number above the last test build's ("27.9" → "27.9.1" → "27.9.2"; the next one from
 # GitHub, 27.10, is above them all), so LiveContainer installs it over the one there.
-last=$(python3 -c "import json;print(json.load(open('apps-test.json'))['apps'][0]['versions'][0]['buildVersion'])")
+# apps-test.json as it is on main (this branch may be behind it).
+gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .content | base64 -d > "$OUT/apps-test.json"
+SHA=$(gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .sha)
+last=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['apps'][0]['versions'][0]['buildVersion'])" "$OUT/apps-test.json")
 build=$(python3 - "$last" <<'PY'
 import sys
 p = sys.argv[1].split('.')
@@ -80,9 +102,10 @@ echo "Packed $build: $(( $(date +%s) - T0 )) s"
 msg="$(git log -1 --format=%s | cut -c1-200)"
 gh release upload ios-test -R "$REPO" "$OUT/Vzor-ios-test.ipa" --clobber
 gh release edit ios-test -R "$REPO" --prerelease --title "Vzor $ver test $build" --notes "Тестовая сборка $build (собрана на Mac): $msg" >/dev/null
-SIZE=$(stat -f%z "$OUT/Vzor-ios-test.ipa") VER="$ver" BUILD="$build" MSG="$msg" python3 - <<'PY'
+SIZE=$(stat -f%z "$OUT/Vzor-ios-test.ipa") VER="$ver" BUILD="$build" MSG="$msg" F="$OUT/apps-test.json" python3 - <<'PY'
 import json, os, datetime
-src = json.load(open('apps-test.json'))
+p = os.environ['F']
+src = json.load(open(p))
 v = src['apps'][0]['versions'][0]
 v.update({
     'version': os.environ['VER'],
@@ -92,10 +115,9 @@ v.update({
     'size': int(os.environ['SIZE']),
 })
 src['apps'][0]['versions'] = [v]
-json.dump(src, open('apps-test.json', 'w'), ensure_ascii=False, indent=2)
-open('apps-test.json', 'a').write('\n')
+json.dump(src, open(p, 'w'), ensure_ascii=False, indent=2)
+open(p, 'a').write('\n')
 PY
-git add apps-test.json
-git commit -q -m "apps-test.json: test build $build (Mac) [skip ci]"
-git pull -q --rebase origin main && git push -q origin HEAD:main 2>&1 | grep -v -e moved -e Vzor.git || true
+gh api -X PUT "repos/$REPO/contents/apps-test.json" -f message="apps-test.json: test build $build (Mac) [skip ci]" \
+  -f content="$(base64 -i "$OUT/apps-test.json")" -f sha="$SHA" -f branch=main -q .commit.sha >/dev/null
 echo "Done: test build $build in $(( $(date +%s) - T0 )) s"

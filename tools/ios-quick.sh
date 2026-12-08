@@ -79,9 +79,9 @@ if [ -n "${IPA_OUT:-}" ]; then
   exit 0
 fi
 
-# Beta builds carry the next release's version and a counter: with pubspec at 2.9.16+28 they are
-# 2.9.17 (29.1), 29.2, ... and tools/release.sh then releases 2.9.17 (29). The counter starts over
-# after each release, and LiveContainer always sees a higher build than the one installed.
+# Beta builds count from the last release: with pubspec at 2.9.16+28 they are 2.9.16-beta.1
+# (build 28.1), 2.9.16-beta.2 (28.2), ... tools/release.sh then releases 2.9.17 (29), and the
+# count starts over from it. LiveContainer always sees a higher build than the one installed.
 # apps-test.json as it is on main (this branch may be behind it).
 gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .content | base64 -d > "$OUT/apps-test.json"
 SHA=$(gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .sha)
@@ -91,11 +91,9 @@ read -r ver build < <(python3 - "$cur" "$last" <<'PY'
 import sys
 cur, last = sys.argv[1], sys.argv[2]
 v, b = cur.split('+')
-a = v.split('.')
-nb = int(b) + 1
 p = last.split('.')
-n = int(p[1]) + 1 if len(p) == 2 and p[0] == str(nb) else 1
-print('.'.join(a[:2] + [str(int(a[2]) + 1)]), f'{nb}.{n}')
+n = int(p[1]) + 1 if len(p) == 2 and p[0] == b else 1
+print(f'{v}-beta.{n}', f'{b}.{n}')
 PY
 )
 (cd "$OUT" && unzip -q "$D/base.ipa")

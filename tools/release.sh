@@ -9,8 +9,8 @@
 #   2. iPhone and Mac are built here (Dart only, about a minute) and go to the flutter-latest release
 #      at once: Vzor-ios-unsigned.ipa with apps-flutter.json (LiveContainer), Vzor-macos.dmg / .pkg
 #      with latest.json (the app's own update check); this Mac gets the new app too;
-#   3. "Build Vzor" is started on GitHub for all systems (~10 min): Android, Windows, Linux, and
-#      the Shorebird releases of iPhone and Mac, which then replace the ones built here.
+#   3. "Build Vzor" is started on GitHub for the other systems (~10 min): Android, Windows, Linux.
+#      iPhone and Mac are only built here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export HOME=/Users/emil
@@ -102,5 +102,5 @@ gh api -X PUT "repos/$REPO/contents/apps-flutter.json" -f message="apps-flutter.
 git pull -q --rebase origin main 2>/dev/null || true   # beta takes the source update too
 echo "iPhone and Mac $ver are out: $(( $(date +%s) - T0 )) s"
 
-gh workflow run flutter.yml -R "$REPO" --ref main
-echo "Build Vzor started for all systems (~10 min)."
+gh workflow run flutter.yml -R "$REPO" --ref main -f platforms="android windows linux"
+echo "Build Vzor started for Android, Windows, Linux (~10 min)."

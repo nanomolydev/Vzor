@@ -72,6 +72,26 @@ class MediaProxy {
   /// serves a program for some 20 s and then refuses it, a browser it serves.
   Future<({int status, String type, Uint8List bytes})?> Function(String url)? acdnFetch;
 
+  /// Pieces asked of ACDN's player ahead of the player (see [_readAhead]), by link.
+  final _viaAhead = <String, Future<({int status, String type, Uint8List bytes})?>>{};
+
+  /// Through ACDN's player one piece takes about as long as it plays (the bytes cross the web
+  /// view's bridge): the next [_viaAheadCount] pieces are asked for at once, so the player is
+  /// never waiting for one.
+  static const _viaAheadCount = 3;
+
+  void _readAhead(String url, Future<({int status, String type, Uint8List bytes})?> Function(String) fetch) {
+    final m = RegExp(r'/seg-(\d+)-([^/?]*)').firstMatch(url);
+    if (m == null) return;
+    final n = int.parse(m.group(1)!);
+    if (_viaAhead.length > 12) _viaAhead.clear();
+    for (var i = 1; i <= _viaAheadCount; i++) {
+      final next = url.replaceRange(m.start, m.end, '/seg-${n + i}-${m.group(2)}');
+      if (_viaAhead.containsKey(next) || _kept.containsKey(next)) continue;
+      _viaAhead[next] = fetch(next);
+    }
+  }
+
   /// Headers added to gentle (ACDN) requests as they are at the moment: its player's keys.
   Map<String, String> Function()? gentleExtra;
 
@@ -183,8 +203,10 @@ class MediaProxy {
       } catch (_) {}
       return;
     }
-    if (gentle) await _pace(Uri.tryParse(url)?.host ?? '');
-    final traced = _traceLeft > 0;
+    // Through ACDN's own player there is no pacing: it is the browser's session, the site's player
+    // itself reads several pieces at once.
+    if (gentle && acdnFetch == null) await _pace(Uri.tryParse(url)?.host ?? '');
+    var traced = _traceLeft > 0;
     if (traced) _traceLeft--;
     final began = DateTime.now();
     var headMs = -1, bytes = 0;
@@ -228,10 +250,13 @@ class MediaProxy {
       }
       final viaFetch = acdnFetch;
       if (gentle && whole && viaFetch != null) {
-        final r = await viaFetch(url);
+        final r = await (_viaAhead.remove(url) ?? viaFetch(url));
+        _readAhead(url, viaFetch);
         if (r != null) {
           headMs = Diag.ms(began);
           viaPlayer = r.status;
+          // A refusal goes to the log whatever the trace says.
+          if (r.status != 200 && r.status != 206) traced = true;
           if (r.status == 200 || r.status == 206) {
             final isList = r.type.contains('mpegurl') || Uri.parse(url).path.endsWith('.m3u8');
             _keep(url, _Whole(Uri.parse(url), isList ? 'application/vnd.apple.mpegurl' : r.type, r.bytes));

@@ -103,6 +103,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// link, and an error the previous link reports meanwhile is not about it.
   _Option? _inPlayer;
   Timer? saveTimer;
+
+  /// How smoothly the picture goes: dropped frames are counted and written to the log every 15 s.
+  Timer? _framesTimer;
+  int _drops = 0, _decoderDrops = 0;
+  bool _lightDecoding = false;
   final subs = <StreamSubscription>[];
   Provider? preferred = Settings.shared.provider;
 
@@ -728,6 +733,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         startTimer?.cancel();
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label, 'pos': p.inSeconds});
+        _drops = 0;
+        _decoderDrops = 0;
+        Timer(const Duration(seconds: 2), _logVideo);
         _shown.value++;
         final mine = _myProv;
         if (mine != null && !widget.media.url.startsWith('file:')) Settings.shared.setLastPlayed(widget.media.url, mine);
@@ -747,6 +755,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted) setState(() {});
     }));
     saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
+    _framesTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkFrames());
     _initParty();
     final p = widget.party;
     _openEpisode(at: p == null ? null : Duration(milliseconds: (p.pos * 1000).round()));
@@ -758,6 +767,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _shown.dispose();
     startTimer?.cancel();
     saveTimer?.cancel();
+    _framesTimer?.cancel();
     _recoverTimer?.cancel();
     _tickTimer?.cancel();
     _rateTimer?.cancel();
@@ -801,8 +811,88 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await p.setProperty('demuxer-max-bytes', '${96 << 20}');
       await p.setProperty('cache', 'yes');
       await p.setProperty('cache-secs', '120');
+      if (Platform.isLinux) {
+        // Linux computers are often weak laptops on built-in graphics, and the picture goes to the
+        // screen through Flutter. mpv's default sharp scaling (lanczos, linear light, dither) cost
+        // enough there to drop frames; the simple scaling looks almost the same.
+        for (final (k, v) in const [
+          ('scale', 'bilinear'),
+          ('dscale', 'bilinear'),
+          ('cscale', 'bilinear'),
+          ('dither', 'no'),
+          ('correct-downscaling', 'no'),
+          ('linear-downscaling', 'no'),
+          ('sigmoid-upscaling', 'no'),
+          ('deband', 'no'),
+          ('hdr-compute-peak', 'no'),
+          // When the picture is drawn without the graphics card, the fastest software scaling.
+          ('sws-scaler', 'fast-bilinear'),
+        ]) {
+          await p.setProperty(k, v);
+        }
+      }
     } catch (e) {
       Diag.log('player', 'mpv-options-failed', {'error': '$e'});
+    }
+  }
+
+  Future<String?> _prop(String name) async {
+    final p = player.platform;
+    if (p is! NativePlayer) return null;
+    try {
+      final v = await p.getProperty(name);
+      return v.isEmpty ? null : v;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// What the picture is: codec, size, and whether the graphics card decodes it (for lag reports).
+  Future<void> _logVideo() async {
+    if (!mounted) return;
+    Diag.log('player', 'video', {
+      'codec': await _prop('video-format'),
+      'w': await _prop('width'),
+      'h': await _prop('height'),
+      'fps': await _prop('container-fps'),
+      'hwdec': await _prop('hwdec-current'),
+      'vo': await _prop('current-vo'),
+      'light': _lightDecoding,
+    });
+  }
+
+  /// Frames dropped in the last 15 s. When the decoder can't keep up on Linux, it is made lighter:
+  /// no loop filter (a little blockier in dark scenes, much less work) and fast decoding.
+  Future<void> _checkFrames() async {
+    if (!mounted || !started || !player.state.playing) return;
+    final drops = int.tryParse(await _prop('frame-drop-count') ?? '') ?? 0;
+    final decoder = int.tryParse(await _prop('decoder-frame-drop-count') ?? '') ?? 0;
+    // A new file starts its counts over.
+    final dv = drops >= _drops ? drops - _drops : drops;
+    final dd = decoder >= _decoderDrops ? decoder - _decoderDrops : decoder;
+    _drops = drops;
+    _decoderDrops = decoder;
+    if (dv + dd == 0) return;
+    Diag.log('player', 'frames', {
+      'label': current?.label,
+      'dropped': dv,
+      'decoder': dd,
+      'delayed': await _prop('vo-delayed-frame-count'),
+      'fps': await _prop('estimated-display-fps'),
+      'hwdec': await _prop('hwdec-current'),
+      'cache': await _prop('demuxer-cache-duration'),
+    });
+    final p = player.platform;
+    if (Platform.isLinux && !_lightDecoding && dd + dv > 30 && p is NativePlayer) {
+      _lightDecoding = true;
+      try {
+        await p.setProperty('vd-lavc-skiploopfilter', 'all');
+        await p.setProperty('vd-lavc-fast', 'yes');
+        await p.setProperty('framedrop', 'decoder+vo');
+        // The decoder takes its options when it starts: start it again (a short blink).
+        await p.command(['video-reload']);
+      } catch (_) {}
+      Diag.log('player', 'light-decoding', {'dropped': dv, 'decoder': dd});
     }
   }
 

@@ -1163,6 +1163,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // Route ACDN playlist (.m3u8) requests through the live WebView so they use the same
         // network path as the ACDN iframe (avoids 403 when Dart's HttpClient differs).
         MediaProxy.shared.acdnPlaylistFetch = AllohaClient.fetchPlaylistViaWebView;
+        MediaProxy.shared.gentleExtra = () => AllohaClient.live;
+        AllohaClient.position = () => player.state.position;
+        AllohaClient.startReports();
       } else {
         // Switching away from ACDN: release the WebView.
         MediaProxy.shared.acdnPlaylistFetch = null;

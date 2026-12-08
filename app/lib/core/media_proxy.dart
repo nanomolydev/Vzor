@@ -68,6 +68,9 @@ class MediaProxy {
   /// Headers per source, by a short key in the address (an address may not carry them itself).
   final _headers = <String, Map<String, String>>{};
 
+  /// Headers added to gentle (ACDN) requests as they are at the moment: its player's keys.
+  Map<String, String> Function()? gentleExtra;
+
   Future<void> ensure() async {
     _server ??= await _start();
   }
@@ -158,6 +161,8 @@ class MediaProxy {
     HttpClientResponse? up;
     var early = false;
     final gentle = _gentle.contains(seg[1]);
+    final extra = gentle ? gentleExtra?.call() : null;
+    if (extra != null && extra.isNotEmpty) headers = {...headers, ...extra};
     final whole = req.method == 'GET' && (req.headers.value(HttpHeaders.rangeHeader) ?? 'bytes=0-') == 'bytes=0-';
     // Already read for the visible player: the hidden one that measures the sound reads it from
     // here, so lining up a room costs ACDN no requests.

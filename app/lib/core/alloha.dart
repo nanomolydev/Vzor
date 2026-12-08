@@ -234,8 +234,41 @@ class AllohaClient {
     }
   }
 
+  /// The headers ACDN's own player puts into its stream requests (see the hook in [_fromPlayer]).
+  static final live = <String, String>{};
+
+  /// Where the app's player is, for the reports to ACDN.
+  static Duration Function()? position;
+  static Timer? _beat;
+
+  /// Tells ACDN, through its player's socket, that the video is being watched and where: as its
+  /// own player does ("resumed" now, then "playing" every 30 s). Without it ACDN refuses the
+  /// stream after a few pieces.
+  static void startReports() {
+    _beat?.cancel();
+    _report('resumed');
+    _beat = Timer.periodic(const Duration(seconds: 30), (_) => _report('playing'));
+  }
+
+  static void _report(String type) {
+    final c = _liveController;
+    if (c == null) return;
+    final t = position?.call().inSeconds ?? 0;
+    c
+        .evaluateJavascript(
+          source: "(function(){var f=document.querySelector('iframe');"
+              "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorWs:{type:'$type',t:$t}},'*');})()",
+        )
+        .catchError((_) => null);
+    Diag.log('alloha', 'report', {'type': type, 't': t, 'key': live.containsKey('Accepts-Controls')});
+  }
+
   /// Disposes the live WebView (called when ACDN is no longer playing or the player closes).
   static Future<void> closeWebView() async {
+    _beat?.cancel();
+    _beat = null;
+    position = null;
+    live.clear();
     final v = _liveView;
     _liveView = null;
     _liveController = null;
@@ -279,6 +312,47 @@ class AllohaClient {
     }
     return sendX.apply(this, arguments);
   };
+  // ACDN gives its links only while its player tells the server it is watching: over a WebSocket
+  // ("playback_start", "resumed", then "playing" with the second every 30 s). The server answers
+  // with a key (edge_hash) the player puts into every stream request (Accepts-Controls, with a
+  // fixed Authorizations). The app's player sends its own place through this socket (see
+  // AllohaClient.report) and the same headers (see AllohaClient.live).
+  function hdr(n, v) { try { window.flutter_inappwebview.callHandler('vzorAcdnHdr', String(n), String(v)); } catch (e) {} }
+  var setH = XMLHttpRequest.prototype.setRequestHeader;
+  XMLHttpRequest.prototype.setRequestHeader = function (n, v) {
+    var l = String(n).toLowerCase();
+    if (l === 'authorizations' || l === 'accepts-controls') hdr(n, v);
+    return setH.apply(this, arguments);
+  };
+  var WS = window.WebSocket;
+  if (WS) {
+    var Wrapped = function (u, p) {
+      var ws = p === undefined ? new WS(u) : new WS(u, p);
+      if (String(u).indexOf('/ws/') >= 0) {
+        window.__vzorWs = ws;
+        var sendW = ws.send;
+        ws.send = function (d) {
+          try { var o = JSON.parse(d); if (o && o.type) window.__vzorWsLast = o; } catch (e) {}
+          return sendW.apply(ws, arguments);
+        };
+        ws.addEventListener('message', function (e) {
+          try { var o = JSON.parse(e.data); if (o && o.edge_hash) hdr('Accepts-Controls', o.edge_hash); } catch (er) {}
+        });
+      }
+      return ws;
+    };
+    Wrapped.prototype = WS.prototype;
+    Wrapped.CONNECTING = 0; Wrapped.OPEN = 1; Wrapped.CLOSING = 2; Wrapped.CLOSED = 3;
+    window.WebSocket = Wrapped;
+  }
+  window.addEventListener('message', function (e) {
+    var m = e.data && e.data.vzorWs;
+    var ws = window.__vzorWs;
+    if (!m || !ws || ws.readyState !== 1) return;
+    var b = window.__vzorWsLast || {resolution: '1080', track_id: '1', speed: 1, subtitle: -1};
+    ws.send(JSON.stringify({type: m.type, current_time: m.t, resolution: b.resolution, track_id: b.track_id,
+      speed: 1, subtitle: b.subtitle === undefined ? -1 : b.subtitle, ts: Date.now()}));
+  });
   if (window.fetch) {
     var f = window.fetch;
     window.fetch = function (i) {
@@ -307,6 +381,19 @@ class AllohaClient {
         ),
         onWebViewCreated: (c) {
           capturedController = c;
+          c.addJavaScriptHandler(
+            handlerName: 'vzorAcdnHdr',
+            callback: (args) {
+              if (args.length >= 2 && args[0] is String && args[1] is String) {
+                final name = (args[0] as String).toLowerCase() == 'authorizations' ? 'Authorizations' : 'Accepts-Controls';
+                if (live[name] != args[1]) {
+                  live[name] = args[1] as String;
+                  Diag.log('alloha', 'key', {'name': name});
+                }
+              }
+              return null;
+            },
+          );
           c.addJavaScriptHandler(
             handlerName: 'vzorAcdn',
             callback: (args) {

@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.5",
-          "buildVersion": "28.5",
+          "version": "2.9.16-beta.6",
+          "buildVersion": "28.6",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.5 (28.5): Room sync: shift and speed instead of one number, measured again along the episode [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.6 (28.6): Room sync: one side measures and sends the fit; unsure tries again in 20 s; auto report when stuck [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24480291,
+          "size": 24482165,
           "minOSVersion": "15.0"
         }
       ]

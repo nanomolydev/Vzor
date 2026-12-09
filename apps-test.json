@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.21",
-          "buildVersion": "28.21",
+          "version": "2.9.16-beta.22",
+          "buildVersion": "28.22",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.21 (28.21): Room: betas send their log by themselves; the self-check leaves a Vzor in use alone [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.22 (28.22): ACDN no longer closes the player when it refuses a piece [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24514828,
+          "size": 24515719,
           "minOSVersion": "15.0"
         }
       ]

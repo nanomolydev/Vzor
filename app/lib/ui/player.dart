@@ -690,7 +690,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _acdnReopened = DateTime.now();
     final at = Duration(milliseconds: (to * 1000).round());
     Diag.log('player', 'acdn-jump', {'to': at.inSeconds});
-    unawaited(_openOption(at: at, quiet: true));
+    unawaited(_openOption(at: at, quiet: true, jump: true));
   }
 
   /// ACDN: where the player is and what it holds (every 3 s), to see where it stands still.
@@ -715,7 +715,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         now.difference(_acdnReopened) > const Duration(seconds: 3)) {
       _acdnReopened = now;
       Diag.log('player', 'acdn-back', {'to': p.inSeconds, 'from': _acdnFrom.inSeconds});
-      unawaited(_openOption(at: p, quiet: true));
+      unawaited(_openOption(at: p, quiet: true, jump: true));
     }
     _lastPos = p;
     _lastPosAt = now;
@@ -1138,7 +1138,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at ?? (resume == null ? null : Duration(milliseconds: (resume * 1000).round())));
   }
 
-  Future<void> _openOption({Duration? at, bool quiet = false}) async {
+  Future<void> _openOption({Duration? at, bool quiet = false, bool jump = false}) async {
     final o = current;
     _placeNow = at ?? Duration.zero;
     started = false;
@@ -1159,7 +1159,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     setState(() {
       error = null;
-      status = quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
+      status = jump ? 'Перематываю на ${_clock(at!.inMilliseconds / 1000)}…' : quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label, 'at': at?.inSeconds});
     _acdnFrom = o.provider == Provider.alloha && !o.offline ? (at ?? Duration.zero) : Duration.zero;

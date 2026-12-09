@@ -665,6 +665,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   DateTime _acdnReopened = DateTime(2000);
 
+  /// Where the ACDN stream now open starts (its list leaves out the pieces before).
+  Duration _acdnFrom = Duration.zero;
   int _acdnSeeking = 0;
   int _acdnTicks = 0;
 
@@ -706,6 +708,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _watchSeek(Duration p) {
     final now = DateTime.now();
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
+    // ACDN: a jump back before where the open stream starts has no pieces there (the player
+    // lands back on the start): it opens again from that place.
+    if (current?.provider == Provider.alloha && started && !_opening && jump > 2000 &&
+        p < _acdnFrom - const Duration(seconds: 2) &&
+        now.difference(_acdnReopened) > const Duration(seconds: 3)) {
+      _acdnReopened = now;
+      Diag.log('player', 'acdn-back', {'to': p.inSeconds, 'from': _acdnFrom.inSeconds});
+      unawaited(_openOption(at: p, quiet: true));
+    }
     _lastPos = p;
     _lastPosAt = now;
     final room = _roomPos();
@@ -740,7 +751,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Rotation and the system bars are set by PlayerHost: full screen or the small window.
     _configureMpv();
     subs.add(player.stream.log.listen((l) {
-      if (l.text.contains('failed too many times, skipping')) _onPieceSkipped();
+      // ACDN opened mid-episode: its list's first entry stands in for the pieces before the start
+      // and is answered "not found" on purpose (MediaProxy.skipTo).
+      final gap = current?.provider == Provider.alloha && _acdnFrom > Duration.zero && l.text.contains('Segment 1 of');
+      if (l.text.contains('failed too many times, skipping') && !gap) _onPieceSkipped();
       if (_mpvLogLeft <= 0) return;
       _mpvLogLeft--;
       Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
@@ -1148,6 +1162,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       status = quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label, 'at': at?.inSeconds});
+    _acdnFrom = o.provider == Provider.alloha && !o.offline ? (at ?? Duration.zero) : Duration.zero;
     var url = o.url;
     Map<String, String>? acdnHeaders;
     if (o.lazy) {

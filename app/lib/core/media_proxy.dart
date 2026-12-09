@@ -194,6 +194,9 @@ class MediaProxy {
     final whole = req.method == 'GET' && (req.headers.value(HttpHeaders.rangeHeader) ?? 'bytes=0-') == 'bytes=0-';
     // Already read for the visible player: the hidden one that measures the sound reads it from
     // here, so lining up a room costs ACDN no requests.
+    // A new list (the stream opened again elsewhere): pieces fetched ahead for the old place
+    // would only hold the bridge up.
+    if (gentle && url.contains('.m3u8')) _viaAhead.clear();
     final kept = gentle && whole ? _kept[url] : null;
     if (kept != null) {
       try {

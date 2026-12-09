@@ -80,7 +80,8 @@ class PartyMember {
   String version = '';
   final String id;
   String name;
-  final int joined;
+  /// When they came into the room, by their clock (from "here"); the earliest leads.
+  int joined;
   DateTime seen = DateTime.now();
 
   /// Opening the video or buffering: the room waits for them.
@@ -164,6 +165,7 @@ class WatchParty extends ChangeNotifier {
   void setLoading(bool v) {
     if (v == _loading || !active) return;
     _loading = v;
+    Diag.log('party', 'loading', {'v': v});
     _broadcast('load', {'loading': v});
   }
 
@@ -328,7 +330,7 @@ class WatchParty extends ChangeNotifier {
   }
 
   void _broadcast(String event, Map<String, dynamic> payload) =>
-      _socket?.broadcast(event, {...payload, 'from': me, 'name': myName});
+      _socket?.broadcast(event, {'joined': _joinedAt, ...payload, 'from': me, 'name': myName});
 
   void _handle(String event, Map p) {
     final from = p['from'];
@@ -355,6 +357,14 @@ class WatchParty extends ChangeNotifier {
     } else {
       known.seen = DateTime.now();
       known.name = name;
+      // First heard of by another message ("tick", "fit"), which doesn't say when they came: taken
+      // for now, the newcomer counted itself the elder and both led, each following the other's
+      // clock (1-2 s apart, never still). Their own word puts it right.
+      final j = (p['joined'] as num?)?.toInt();
+      if (j != null && j != known.joined) {
+        Diag.log('party', 'joined-fixed', {'id': from.length > 8 ? from.substring(0, 8) : from, 'was': known.joined, 'now': j});
+        known.joined = j;
+      }
     }
     final m = members[from]!;
     if (p['ver'] is String && m.version != p['ver']) {

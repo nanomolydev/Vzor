@@ -77,6 +77,17 @@ class PlayerScreen extends StatefulWidget {
       final i = t.widget.episodes.indexWhere((e) => e.id == ep);
       if (i >= 0) t._go(i, at: Duration(milliseconds: (at * 1000).round()));
     };
+    AutoTest.check = () async {
+      final t = _test;
+      if (t == null || !t.mounted || t._playing == null || t._playingProv != Provider.kinoton) return;
+      final low = t._kinotonLow();
+      if (low == null) return;
+      final at = t.player.state.position.inMilliseconds / 1000;
+      final shown = t._playing!;
+      Diag.log('autotest', 'check-start', {'at': at, 'low': Uri.parse(low.url).pathSegments.last, 'shown': Uri.parse(shown.url).pathSegments.last});
+      final f = await Aligner.offset(shown, low, at);
+      Diag.log('autotest', 'check', {'fit': f?.toString(), 'shift': f == null ? null : f.map(at) - at, 'speed': f?.speed, 'r': f?.r});
+    };
     AutoTest.where = () {
       final t = _test;
       if (t == null || !t.mounted) return null;
@@ -136,6 +147,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return p > Duration.zero ? p : _placeNow;
   }
   bool buffering = false;
+  Timer? _loadedTimer;
   Timer? startTimer;
 
   /// The option whose link is in the player now. An ACDN option takes a few seconds to get its
@@ -204,6 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted || !party.active) return;
     final waiting = party.waitingFor.isNotEmpty;
     if (waiting && started && player.state.playing) {
+      Diag.log('party', 'hold', {'for': [for (final m in party.waitingFor) m.id.length > 8 ? m.id.substring(0, 8) : m.id]});
       _held = true;
       player.pause();
     } else if (!waiting && _held) {
@@ -343,7 +356,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final fit = _fitAt(k, pos);
     // Not measured near here yet: the last measure (or 0) for now, measure in the background.
     final near = _checked.contains(k) && (_fits[k]?.any((f) => (pos - f.x - Aligner.half).abs() < _remeasureEvery) ?? false);
-    if (started && !near) _measure(from, me, pos);
+    // A kept measure does for the first 40 s after a start or a jump: checking it at once read
+    // KINOGO beside a film just loading there, on 1 MB/s it stood 20-30 s (9.12).
+    final settling = fit != null && fit.r >= 0 && DateTime.now().difference(_steadySince) < const Duration(seconds: 40);
+    if (started && !near && !settling) _measure(from, me, pos);
     // A guess from another episode is not said: a friend would take it for a measure and stop
     // measuring.
     if (fit != null && fit.r >= 0) _resendFit(from, me, fit);
@@ -397,19 +413,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// whose pieces the proxy holds already (played lately, a jump or not). ACDN gives the app only
   /// pieces near where its player is: a line from elsewhere got no sound at all. Asking for a
   /// minute played on without a jump never came while the room jumped about.
-  double? _acdnPlayedMoment() {
+  /// The moment and the half of the piece around it: the whole minute, or before it is there
+  /// 40 s (see [Aligner.shortHalf]; later measures, once the minute is played, take it whole).
+  /// [near]: the moment a friend asked about; the minute is looked for no earlier than 90 s
+  /// before it (after a jump the old minute came back, 250 s from where the friend had read its
+  /// own player ahead, and that reading went for nothing).
+  (double, double)? _acdnPlayedMoment({double? near}) {
     if (!started) return null;
     final pos = player.state.position.inMilliseconds / 1000;
-    return MediaProxy.shared.keptMoment(pos, Aligner.half, Aligner.firstAt);
+    final from = (near ?? 0) - 90 > Aligner.firstAt ? near! - 90 : Aligner.firstAt;
+    final m = MediaProxy.shared.keptMoment(pos, Aligner.half, from);
+    if (m != null) return (m, Aligner.half);
+    final s = MediaProxy.shared.keptMoment(pos, Aligner.shortHalf, from);
+    return s == null ? null : (s, Aligner.shortHalf);
   }
 
   /// Waits (up to [limit]) for [_acdnPlayedMoment].
-  Future<double?> _acdnMoment({Duration limit = const Duration(seconds: 90)}) async {
+  Future<(double, double)?> _acdnMoment({double? near, Duration limit = const Duration(seconds: 90)}) async {
     final end = DateTime.now().add(limit);
     final ep = episode;
     // Another episode now: its pieces are no minute of the one asked about.
     while (mounted && episode == ep) {
-      final m = _acdnPlayedMoment();
+      final m = _acdnPlayedMoment(near: near);
       if (m != null) return m;
       if (DateTime.now().isAfter(end)) return null;
       await Future<void>.delayed(const Duration(seconds: 2));
@@ -449,20 +474,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
             AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id);
         // ACDN: not the asked moment but the minute just played (see _acdnPlayedMoment); the
         // answer says where it begins and the asker looks for it there.
-        var moment = at;
+        var moment = at, half = Aligner.half;
         if (_playingProv == Provider.alloha && !wide) {
-          final m = await _acdnMoment();
+          final m = await _acdnMoment(near: at);
           if (p['ep'] != episode.id) return refuse('другая серия: ${episode.id}');
           if (m == null) return refuse('ACDN ещё не проиграл минуту подряд');
-          moment = m;
+          (moment, half) = m;
         }
-        final line = await (wide ? Aligner.search(me, moment) : Aligner.known(me, moment))
+        final line = await (wide ? Aligner.search(me, moment) : Aligner.known(me, moment, half: half))
             .timeout(const Duration(seconds: 70), onTimeout: () => const <double>[]);
         Diag.log('align', 'fp-sent', {'n': line.length, 'at': moment.round(), 'asked': at.round(), 'wide': wide});
         if (!party.active) return;
         if (line.length >= 150) {
           // Where the line begins, by this app's own lengths (the asker's version may differ).
-          final from = wide ? Aligner.searchFrom(moment) : Aligner.knownFrom(moment);
+          final from = wide ? Aligner.searchFrom(moment) : Aligner.knownFrom(moment, half);
           party.send('fp', {...base, 'lineFrom': from, 'v': [for (final x in line) (x * 10).round()]});
         } else {
           refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
@@ -627,8 +652,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (m == null) {
             Diag.log('align', 'acdn-wait', {'from': _playedFrom?.round()});
           } else {
-            final other = near?.inverse.map(m) ?? m;
-            fit = await Aligner.offset(b, a, m, bAt: other, speeds: back);
+            final other = near?.inverse.map(m.$1) ?? m.$1;
+            fit = await Aligner.offset(b, a, m.$1, bAt: other, speeds: back, half: m.$2);
           }
         } else {
           // The other player doesn't open here: the friend who plays it measures (it asks for the
@@ -654,7 +679,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (la == null || la.$1.isEmpty) {
             Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
           } else {
-            final aAt = la.$2 == null ? at : la.$2! + Aligner.half;
+            // The middle of the friend's line: 60 s, or 40 for a first measure with ACDN.
+            final aAt = la.$2 == null ? at : la.$2! + la.$1.length * 0.05;
             final aGuess = _fitAt(k, aAt)?.map(aAt) ?? aAt;
             final wide = await pre;
             final cut = wide == null ? null : Aligner.cut(wide, aGuess);
@@ -902,6 +928,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final roomAt = s.pos + (s.playing ? party.ageOf(s) : 0);
     final target = roomAt + _shiftFrom(s.prov, roomAt);
     final diff = target - here;
+    // The room's player may run at another speed (KINOGO 24 frames a second, ACDN and CCDN 25:
+    // 4% apart): played at 1.0 here, the gap grew 0.12 s every tick and was caught up in jerks,
+    // 1-2 s apart on screen. Played at the measured speed it stays.
+    final fitSpeed = _speedFrom(s.prov, roomAt);
+    if (fitSpeed != _baseRate) {
+      _baseRate = fitSpeed;
+      if (!(_rateTimer?.isActive ?? false)) player.setRate(_baseRate);
+    }
+    if (diff.abs() > 0.3 && DateTime.now().difference(_followSaid) > const Duration(seconds: 5)) {
+      _followSaid = DateTime.now();
+      Diag.log('party', 'follow', {'diff': (diff * 100).round() / 100, 'rate': _baseRate, 'explicit': explicit, 'age': party.ageOf(s)});
+    }
     final hold = s.playing && party.waitingFor.isNotEmpty;
     if (hold) _held = true;
     if (!s.playing) _held = false;
@@ -914,16 +952,75 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!explicit && !_canMap(s.prov)) return;
     if (!s.playing) {
       // Paused: the same frame as the one who paused.
-      if (diff.abs() > 0.04) player.seek(Duration(milliseconds: (target * 1000).round()));
-    } else if (diff.abs() > (explicit ? 0.35 : 1.5)) {
-      player.seek(Duration(milliseconds: (target * 1000).round()));
+      if (diff.abs() > 0.04) {
+        _hush(4000);
+        player.seek(Duration(milliseconds: (target * 1000).round()));
+      }
+    } else if (hold || _catchingUp) {
+      // The room waits for someone (maybe this one, loading after a jump): no jumps ahead now.
+      // Jumping again while the last one still loaded kept this one loading and the room waiting
+      // for it, the leader paused: ACDN stood a minute at 400 s (9.12).
+      if (explicit && !_catchingUp && diff.abs() > 0.35) {
+        _hush(4000);
+        player.seek(Duration(milliseconds: (target * 1000).round()));
+      }
+    } else if (diff.abs() > (explicit ? 0.35 : 1.0)) {
+      // A jump lands short by the time the stream takes to load there (2-3 s on KINOGO; the room
+      // went on meanwhile: 5.2, 3.3, 1.8 s behind after three jumps, 9.12): it aims that much ahead.
+      // Not said to the room as a jump of this one's own (the other then jumped after it, back and
+      // forth, 9.12).
+      _hush(4000);
+      player.seek(Duration(milliseconds: ((target + _seekLead * _baseRate) * 1000).round()));
+      _seekedAt = DateTime.now();
+      _seekWasLoading = false;
+      Diag.log('party', 'catch-up', {'diff': (diff * 100).round() / 100, 'lead': (_seekLead * 100).round() / 100});
     } else if (diff.abs() > 0.1) {
       // Small drift: catch up by playing a touch faster or slower instead of a jumpy seek.
-      final speed = (diff.abs() * 0.5).clamp(0.03, 0.12);
+      final speed = (diff.abs() * 0.5).clamp(0.03, 0.15);
       _rateTimer?.cancel();
-      player.setRate(1 + (diff > 0 ? speed : -speed));
-      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / speed * 1000).round().clamp(200, 8000)), () => player.setRate(1.0));
+      player.setRate(_baseRate * (1 + (diff > 0 ? speed : -speed)));
+      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / speed * 1000).round().clamp(200, 8000)), () => player.setRate(_baseRate));
     }
+  }
+
+  /// The speed this player keeps while following the room (see [_applyRemote]).
+  double _baseRate = 1.0;
+  /// How far ahead of the room a jump to catch up aims (the load time there), and when the last was.
+  double _seekLead = 1.0;
+  /// Since when this player plays on without a jump (see [_shiftFrom]).
+  DateTime _steadySince = DateTime.now();
+  DateTime? _seekedAt;
+  bool _seekWasLoading = false;
+
+  /// A catch-up jump still loading (up to 10 s).
+  bool get _catchingUp => _seekedAt != null && DateTime.now().difference(_seekedAt!) < const Duration(seconds: 10);
+
+  /// After a catch-up jump: how long it loaded, for the next one's lead.
+  void _seekLoaded(bool buffering) {
+    final at = _seekedAt;
+    if (at == null) return;
+    if (buffering) {
+      _seekWasLoading = true;
+      return;
+    }
+    final took = DateTime.now().difference(at).inMilliseconds / 1000;
+    if (took > 10) {
+      _seekedAt = null;
+      return;
+    }
+    if (!_seekWasLoading && took < 0.3) return; // the jump not begun yet
+    _seekedAt = null;
+    _seekLead = (_seekLead * 0.5 + took * 0.5).clamp(0.0, 3.0);
+    Diag.log('party', 'catch-up-loaded', {'took': took, 'lead': (_seekLead * 100).round() / 100});
+  }
+  DateTime _followSaid = DateTime(2000);
+
+  /// How fast the room's player [fromName]'s scenes go by here: the measured speed of the pair.
+  double _speedFrom(String? fromName, double at) {
+    final from = Provider.values.where((p) => p.name == fromName).firstOrNull, me = _myProv;
+    if (from == null || me == null || from == me) return 1.0;
+    final sp = _fitAt(_offKey(from, me), at)?.speed ?? 1.0;
+    return sp > 0.9 && sp < 1.1 ? sp : 1.0;
   }
 
   // ---- download the episode being watched, then play it from the device
@@ -1016,11 +1113,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     subs.add(player.stream.audioParams.listen((_) => Voice.shared.recoverSoon()));
     Voice.shared.addListener(_onVoice);
     _talkTimer = Timer.periodic(const Duration(milliseconds: 250), (_) => _talkCheck());
+    // Paused while loading (the room held this one for a friend loading too), the player never
+    // says the load ended: both copies waited for each other for good (400 s, 9.12). Enough held
+    // ahead is taken for loaded.
+    _loadedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!buffering || player.state.playing) return;
+      final ahead = player.state.buffer - player.state.position;
+      if (ahead < const Duration(seconds: 3)) return;
+      Diag.log('party', 'loaded-paused', {'ahead': ahead.inMilliseconds / 1000});
+      buffering = false;
+      _reportLoading();
+      _seekedAt = null; // the time held is no load time for the next jump's lead
+    });
     party.onRemote = _remote;
     party.onNotice = _notice;
     party.onAlign = _onAlign;
     party.addListener(_onParty);
-    subs.add(player.stream.buffering.listen((_) => _reportLoading()));
+    subs.add(player.stream.buffering.listen((b) {
+      // The flag first: read before the other listener set it, the end of a load was told to the
+      // room as still loading, and both copies waited for each other (a minute at 400 s, 9.12).
+      buffering = b;
+      _reportLoading();
+      _seekLoaded(b);
+    }));
     _reportLoading();
     subs.add(player.stream.playing.listen((playing) {
       if (!party.active || !started || _quiet || _held) return;
@@ -1032,6 +1147,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _tickTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (party.active && started && party.leader && !_quiet) party.tick(_snapshot());
+      // Leading or out of the room: no one to keep pace with.
+      if ((!party.active || party.leader) && _baseRate != 1.0) {
+        _baseRate = 1.0;
+        _rateTimer?.cancel();
+        player.setRate(1.0);
+      }
     });
     final s = party.state;
     if (party.active && widget.party == null && s != null && s.url != widget.media.url) {
@@ -1063,7 +1184,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _watchSeek(Duration p) {
     final now = DateTime.now();
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
-    if (jump > 2500 || _playedFrom == null) _playedFrom = p.inMilliseconds / 1000;
+    if (jump > 2500 || _playedFrom == null) {
+      _playedFrom = p.inMilliseconds / 1000;
+      _steadySince = now;
+    }
     _lastPos = p;
     _lastPosAt = now;
     final room = _roomPos();
@@ -1183,6 +1307,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _rateTimer?.cancel();
     _fade?.cancel();
     _talkTimer?.cancel();
+    _loadedTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
     StreamResolver.late.removeListener(_lateSources);
     VeonClient.probed.removeListener(_lateSources);

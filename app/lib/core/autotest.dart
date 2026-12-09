@@ -45,6 +45,9 @@ class AutoTest {
   static late Future<String?> Function() makeRoom;
   static late void Function(double secs) seek;
   static late void Function(String ep, double at) episode;
+  /// Measures the playing link against the one the hidden players read (KINOGO: its lowest
+  /// quality), to see that both have the same timeline.
+  static Future<void> Function()? check;
   static late Map<String, Object?>? Function() where;
 
   static Future<void> run() async {
@@ -107,6 +110,8 @@ class AutoTest {
           seek((s[2] as num).toDouble());
         case 'episode':
           episode('${s[2]}', s.length > 3 ? (s[3] as num).toDouble() : 0);
+        case 'check':
+          check?.call();
         case 'quit':
           return _quit('done');
       }

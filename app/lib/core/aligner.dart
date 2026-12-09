@@ -39,11 +39,15 @@ class Aligner {
   static const firstAt = 50.0;
   static const _search = 75.0; // the other one may be off by up to this much either way
 
-  static double knownFrom(double at) => max(0.0, at - _aHalf);
+  static double knownFrom(double at, [double half = _aHalf]) => max(0.0, at - half);
+
+  /// The shorter known piece a first measure with ACDN makes do with: its minute comes some 20 s
+  /// later than these 40 s, and until a first measure the room stays apart (8 s on 9.12).
+  static const shortHalf = 20.0;
   static double searchFrom(double at) => max(0.0, at - _aHalf - _search);
 
   /// The loudness line of 60 s of [a] around [at] (to compare here or to send to a friend).
-  static Future<List<double>> known(AlignSource a, double at) => _loudness(a, knownFrom(at), 2 * _aHalf);
+  static Future<List<double>> known(AlignSource a, double at, {double half = _aHalf}) => _loudness(a, knownFrom(at, half), 2 * half);
 
   /// The loudness line of [b] wide around [at], to look for the known piece in.
   /// Read by three hidden players at once, a third each: one reading 210 s of a DASH stream took
@@ -53,16 +57,18 @@ class Aligner {
   /// [search]'s line around [at] with [before] and [after] seconds more, and where it begins: read
   /// while a friend's line is still on its way (an ACDN friend first plays a minute on), and
   /// the friend's moment may be some way from the one asked. See [cut].
-  static Future<(double, List<double>)> searchAround(AlignSource b, double at, {double before = 40, double after = 80}) async {
+  static Future<(double, List<double>)> searchAround(AlignSource b, double at, {double before = 30, double after = 60}) async {
     final from = max(0.0, searchFrom(at) - before);
     return (from, await _loudnessSplit(b, from, searchFrom(at) - from + 2 * _aHalf + 2 * _search + after, 3));
   }
 
-  /// [search]'s line around [at] cut out of a [searchAround] one; null when it doesn't hold it all.
+  /// [search]'s line around [at] cut out of a [searchAround] one; null when it doesn't hold its
+  /// start or two thirds of it (a hidden player that came short leaves the end out).
   static List<double>? cut((double, List<double>) wide, double at) {
     final i = ((searchFrom(at) - wide.$1) / _bin).round();
     final n = ((2 * _aHalf + 2 * _search) / _bin).round();
-    return i < 0 || i + n > wide.$2.length ? null : wide.$2.sublist(i, i + n);
+    if (i < 0 || wide.$2.length - i < n * 2 ~/ 3) return null;
+    return wide.$2.sublist(i, min(i + n, wide.$2.length));
   }
 
   static Future<List<double>> _loudnessSplit(AlignSource s, double from, double secs, int parts) async {
@@ -87,9 +93,9 @@ class Aligner {
 
   /// Where the scene of [a] near [aAt] is in [b], looked for around [bAt] (default: the same
   /// moment; when an earlier measure says where it should be, there).
-  static Future<Fit?> offset(AlignSource a, AlignSource b, double aAt, {double? bAt, List<double>? speeds}) async {
-    final res = await Future.wait([known(a, aAt), search(b, bAt ?? aAt)]);
-    return measure(res[0], aAt, res[1], bAt ?? aAt, speeds: speeds);
+  static Future<Fit?> offset(AlignSource a, AlignSource b, double aAt, {double? bAt, List<double>? speeds, double half = _aHalf}) async {
+    final res = await Future.wait([known(a, aAt, half: half), search(b, bAt ?? aAt)]);
+    return measure(res[0], aAt, res[1], bAt ?? aAt, speeds: speeds, aFrom: knownFrom(aAt, half));
   }
 
   /// The same from two loudness lines: [la] made by [known] around [aAt], [lb] by [search] around

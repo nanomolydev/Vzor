@@ -1032,6 +1032,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _save(force: true);
+    // The player closes: queued ACDN downloads may start (a microtask: no notifying while the
+    // tree is being torn down).
+    if (DownloadCenter.acdnPlaying) scheduleMicrotask(DownloadCenter.shared.acdnFree);
     _shown.dispose();
     startTimer?.cancel();
     saveTimer?.cancel();
@@ -1436,10 +1439,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         MediaProxy.shared.acdnFetch = AllohaClient.fetchViaPlayer;
         AllohaClient.position = () => player.state.position;
         AllohaClient.startReports();
+        DownloadCenter.acdnPlaying = true;
         // Its pieces one by one (MediaProxy.edl): jumps then stay in the same file.
         url = await MediaProxy.shared.edl(url, Directory.systemTemp.path) ?? url;
       } else {
         // Switching away from ACDN: release the WebView.
+        if (DownloadCenter.acdnPlaying) DownloadCenter.shared.acdnFree();
         MediaProxy.shared.acdnPlaylistFetch = null;
         MediaProxy.shared.acdnFetch = null;
         unawaited(AllohaClient.closeWebView());

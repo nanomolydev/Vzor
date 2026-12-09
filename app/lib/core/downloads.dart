@@ -287,10 +287,22 @@ class DownloadCenter extends ChangeNotifier {
     }
   }
 
+  /// Set by the player while ACDN plays. An ACDN download then waits: it took the player's ACDN
+  /// session for its own link and read pieces fast, ACDN answered 403 and refused the app for a
+  /// while, the playing episode too.
+  static bool acdnPlaying = false;
+
+  /// The player stopped ACDN: queued ACDN downloads may start.
+  void acdnFree() {
+    acdnPlaying = false;
+    _pump();
+  }
+
   void _pump() {
     for (final i in items) {
       if (_running.length >= maxParallel) break;
       if (i.state != DownloadState.queued || _running.containsKey(i.id)) continue;
+      if (acdnPlaying && i.provider == Provider.alloha) continue;
       i.state = DownloadState.downloading;
       final job = _Job();
       _running[i.id] = job;

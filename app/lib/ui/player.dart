@@ -445,7 +445,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final wide = p['wide'] == true;
       try {
         final id = player.state.track.audio.id;
-        final me = AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id);
+        final me = (_playingProv == Provider.kinoton ? _kinotonLow() : null) ??
+            AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id);
         // ACDN: not the asked moment but the minute just played (see _acdnPlayedMoment); the
         // answer says where it begins and the asker looks for it there.
         var moment = at;
@@ -530,7 +531,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// A link to compare for [p]: the playing one, or the first option of that player.
+  /// KINOGO's lowest quality of the dub watched, to measure by: the sound is the same in every
+  /// quality, and three hidden players reading 1080p took 45 s and more (one heard nothing), the
+  /// room stayed apart, and on the phone they took the line from the film itself ("связь пропала").
+  AlignSource? _kinotonLow() {
+    // From the episode, not [options]: a refresh puts new sources there while the options in the
+    // player keep the old ones.
+    final o = options.where((x) => x.provider == Provider.kinoton && !x.offline && !x.progressive).firstOrNull;
+    final src = episode.sources.where((x) => x.provider == Provider.kinoton && !x.failed).firstOrNull;
+    if (o == null || src == null) return null;
+    final ds = src.dubs;
+    if (ds.isEmpty) return null;
+    final d = (current?.provider == Provider.kinoton ? current!.dub : o.dub).clamp(0, ds.length - 1);
+    final vs = [...ds[d].variants]..sort((a, b) => a.height.compareTo(b.height));
+    final url = vs.where((v) => v.mp4 != null).firstOrNull?.mp4 ?? vs.firstOrNull?.hls;
+    return url == null ? null : AlignSource(url, Net.headers(Provider.kinoton));
+  }
+
   Future<AlignSource?> _sourceOf(Provider p) async {
+    if (p == Provider.kinoton) {
+      // Links of a while ago are refused (see _openOption): a friend's app that never opened
+      // KINOGO measured with those and heard nothing.
+      if (!_kinotonFresh) {
+        final o = options.where((x) => x.provider == Provider.kinoton && !x.offline).firstOrNull;
+        if (o != null) {
+          try {
+            await StreamResolver.refresh(Provider.kinoton, o.source.embed, widget.episodes).timeout(const Duration(seconds: 15));
+            _kinotonAt = DateTime.now();
+          } catch (e) {
+            Diag.log('kinoton', 'refresh-failed', {'error': '$e'});
+          }
+        }
+      }
+      final low = _kinotonLow();
+      if (low != null) return low;
+    }
     // While another player is being opened [current] already names it but the old link still plays.
     if (_playingProv == p && _playing != null) {
       final id = player.state.track.audio.id;
@@ -611,13 +646,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // The other player doesn't open here: its line comes from a friend who plays it. Its
           // moment may differ from the one asked (ACDN sends the minute it just played): this
           // player is searched around where that one is.
+          // This player is read meanwhile: the answer took some 50 s (an ACDN friend plays a
+          // minute on first) and only then 25 s more went on reading KINOGO here.
+          final pre = Aligner.searchAround(b, _fitAt(k, at)?.map(at) ?? at)
+              .then<(double, List<double>)?>((x) => x, onError: (_) => null);
           final la = await _askFriend(from, at);
           if (la == null || la.$1.isEmpty) {
             Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
           } else {
             final aAt = la.$2 == null ? at : la.$2! + Aligner.half;
             final aGuess = _fitAt(k, aAt)?.map(aAt) ?? aAt;
-            final lb = await Aligner.search(b, aGuess);
+            final wide = await pre;
+            final cut = wide == null ? null : Aligner.cut(wide, aGuess);
+            Diag.log('align', 'read-before', {'had': cut != null, 'from': wide?.$1.round(), 'secs': (wide?.$2.length ?? 0) ~/ 10, 'need': aGuess.round()});
+            final lb = cut ?? await Aligner.search(b, aGuess);
             got = Aligner.measure(la.$1, aAt, lb, aGuess, speeds: speeds, aFrom: la.$2);
           }
         }
@@ -1328,8 +1370,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// A read error mid-film: reopen the same stream where it stopped, a few times, quietly.
   void _recover() {
     if (_recoverTimer?.isActive ?? false) return;
-    _recoverTimer = Timer(const Duration(seconds: 2), () {
+    // A dropped connection the player itself takes again ("Will reconnect"): KINOGO's server drops
+    // one now and then while the hidden players read, and reopening showed "связь пропала" over a
+    // film that went on. Only when it has not moved on in 5 s.
+    final was = player.state.position;
+    _recoverTimer = Timer(const Duration(seconds: 5), () {
       if (!mounted) return;
+      final went = player.state.position - was;
+      if (went > const Duration(seconds: 2) && went < const Duration(seconds: 10)) {
+        Diag.log('player', 'error-passed', {'went': went.inMilliseconds / 1000});
+        return;
+      }
       final at = _here;
       if (_recoveries < 3) {
         _recoveries++;

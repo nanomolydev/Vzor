@@ -28,7 +28,7 @@ class FeedbackSender {
     bool attachDiagnostics = false,
   }) async {
     final last = _lastSent;
-    if (last != null && DateTime.now().difference(last).inSeconds < 15) {
+    if (last != null && DateTime.now().difference(last).inSeconds < 3) {
       throw Exception('Подожди несколько секунд перед следующим сообщением.');
     }
     final info = await PackageInfo.fromPlatform();

@@ -50,6 +50,21 @@ class Aligner {
   /// 20 s and more, and every second of it the room stayed apart.
   static Future<List<double>> search(AlignSource b, double at) => _loudnessSplit(b, searchFrom(at), 2 * _aHalf + 2 * _search, 3);
 
+  /// [search]'s line around [at] with [before] and [after] seconds more, and where it begins: read
+  /// while a friend's line is still on its way (an ACDN friend first plays a minute on), and
+  /// the friend's moment may be some way from the one asked. See [cut].
+  static Future<(double, List<double>)> searchAround(AlignSource b, double at, {double before = 40, double after = 80}) async {
+    final from = max(0.0, searchFrom(at) - before);
+    return (from, await _loudnessSplit(b, from, searchFrom(at) - from + 2 * _aHalf + 2 * _search + after, 3));
+  }
+
+  /// [search]'s line around [at] cut out of a [searchAround] one; null when it doesn't hold it all.
+  static List<double>? cut((double, List<double>) wide, double at) {
+    final i = ((searchFrom(at) - wide.$1) / _bin).round();
+    final n = ((2 * _aHalf + 2 * _search) / _bin).round();
+    return i < 0 || i + n > wide.$2.length ? null : wide.$2.sublist(i, i + n);
+  }
+
   static Future<List<double>> _loudnessSplit(AlignSource s, double from, double secs, int parts) async {
     final each = secs / parts;
     final got = await Future.wait([for (var i = 0; i < parts; i++) _loudness(s, from + i * each, each)]);

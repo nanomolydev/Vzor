@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.1",
-          "buildVersion": "28.1",
+          "version": "2.9.16-beta.2",
+          "buildVersion": "28.2",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.1 (28.1): Beta numbering from the last release (2.9.16-beta.1, build 28.1); Apple is built only on the Mac [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.2 (28.2): ACDN EDL: short names for the pieces; with ACDN's 2.7 KB links the list was 2.8 MB, past what mpv reads [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24455086,
+          "size": 24475808,
           "minOSVersion": "15.0"
         }
       ]

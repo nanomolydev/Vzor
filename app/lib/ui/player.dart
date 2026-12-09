@@ -894,6 +894,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'w': await _prop('width'),
       'h': await _prop('height'),
       'fps': await _prop('container-fps'),
+      'duration': await _prop('duration'),
       'hwdec': await _prop('hwdec-current'),
       'vo': await _prop('current-vo'),
       'light': _lightDecoding,

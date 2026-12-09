@@ -61,7 +61,17 @@ class Aligner {
       'r': (m.r * 100).round() / 100,
       'next': (m.next * 100).round() / 100,
     });
-    return Shift(off, m.r, m.next);
+    final shift = Shift(off, m.r, m.next);
+    // Not clear: both lines go to the log (dB, whole numbers), to see why (another speed, silence,
+    // another cut).
+    if (!shift.clear) {
+      Diag.log('align', 'lines', {
+        'at': at.round(),
+        'a': [for (final x in la) x.round()].join(','),
+        'b': [for (final x in lb) x.round()].join(','),
+      });
+    }
+    return shift;
   }
 
   /// Loudness every 0.1 s from [from] for [secs] seconds of the stream. A hidden player writes the

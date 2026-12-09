@@ -730,6 +730,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return take;
   }
 
+  /// Betas in a room send their log every 4 minutes and when the player closes: what a phone did
+  /// was otherwise unknown until someone pressed "send a report" (9.12: the Mac waited minutes for
+  /// a phone "loading", and why could not be seen).
+  DateTime _roomLogSent = DateTime.now();
+  void _sendRoomLog(String why) {
+    if (!WatchParty.appVersion.contains('beta')) return;
+    _roomLogSent = DateTime.now();
+    Diag.log('party', 'log-sent', {'why': why});
+    FeedbackSender.send(
+      kind: FeedbackKind.bug,
+      message: 'Авто: журнал комнаты, $why (${Platform.operatingSystem}, ${_myProv?.title ?? '-'}, ${episode.id})',
+      attachDiagnostics: true,
+    ).catchError((Object e) => Diag.log('party', 'log-failed', {'error': '$e'}));
+  }
+
   /// No measure taken 6 minutes after the first try in a room: this device's log goes out by itself.
   void _reportIfStuck() {
     final since = _alignSince;
@@ -1147,6 +1162,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _tickTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (party.active && started && party.leader && !_quiet) party.tick(_snapshot());
+      if (party.active && DateTime.now().difference(_roomLogSent) > const Duration(minutes: 4)) _sendRoomLog('4 минуты');
       // Leading or out of the room: no one to keep pace with.
       if ((!party.active || party.leader) && _baseRate != 1.0) {
         _baseRate = 1.0;
@@ -1293,6 +1309,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
     // The player closes: queued ACDN downloads may start (a microtask: no notifying while the
     // tree is being torn down).

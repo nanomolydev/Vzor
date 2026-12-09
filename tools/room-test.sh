@@ -10,6 +10,14 @@ EP=${EP:-1-8}
 AT=${AT:-120}
 SCRIPT=${3:-'[[150,"seek",900],[330,"episode","1-7",300],[510,"seek",1500],[690,"quit"]]'}
 QUIT=${4:-700}
+# Emil's own copy (its log is events.jsonl; the test copies write events-host/guest) used in the
+# last 3 minutes is left alone: on 9.12 a self-check closed his room with the phone.
+L="$DIR/events.jsonl"
+if pgrep -x Vzor >/dev/null && [ -z "$FORCE" ] && [ -f "$L" ] && [ $(( $(date +%s) - $(stat -f %m "$L") )) -lt 180 ]; then
+  echo "Vzor is in use (events.jsonl written in the last 3 min): not touched. FORCE=1 to close it."
+  exit 3
+fi
+pkill -x Vzor; sleep 2
 # The Mac stays awake with its screen on while the copies play: asleep, they stood still.
 caffeinate -dimsu -w $$ &
 rm -f "$DIR/events-host.jsonl" "$DIR/events-guest.jsonl" "$DIR/autotest-code.txt"

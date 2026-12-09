@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.14",
-          "buildVersion": "28.14",
+          "version": "2.9.16-beta.15",
+          "buildVersion": "28.15",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.14 (28.14): Room sync with ACDN: any minute the proxy holds, not only one played without a jump [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.15 (28.15): Room: a guest says hello until answered; self-check of two copies on one Mac [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24487735,
+          "size": 24493427,
           "minOSVersion": "15.0"
         }
       ]

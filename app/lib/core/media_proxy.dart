@@ -148,7 +148,9 @@ class MediaProxy {
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
-    final seg = req.uri.pathSegments;
+    // A short name (see [_shorten]) for one of this server's addresses.
+    final alias = req.uri.pathSegments.length >= 2 && req.uri.pathSegments[0] == 's' ? _aliases[req.uri.pathSegments[1]] : null;
+    final seg = alias != null ? Uri.parse(alias).pathSegments : req.uri.pathSegments;
     String? url;
     Map<String, String>? headers;
     if (seg.length >= 3 && seg[0] == 'm') {
@@ -404,7 +406,7 @@ class MediaProxy {
       var list = await _get(address);
       final variant = RegExp(r'#EXT-X-STREAM-INF[^\n]*\n\s*(\S+)').firstMatch(list)?.group(1);
       if (variant != null) list = await _get(variant);
-      final text = edlOf(list);
+      final text = edlOf(list, _shorten);
       if (text == null) return null;
       final f = File('$dir/acdn-${address.hashCode & 0x7fffffff}.edl');
       await f.writeAsString(text);
@@ -413,6 +415,20 @@ class MediaProxy {
       Diag.log('proxy', 'edl-failed', {'error': '$e'});
       return null;
     }
+  }
+
+  /// Short names for this server's addresses: ACDN's links are about 2.7 KB each, and an EDL of
+  /// a thousand of them is past the 1 MB mpv reads of one ("Failed to recognize file format").
+  final _aliases = <String, String>{};
+  int _aliasNext = 0;
+
+  String _shorten(String address) {
+    if (!address.startsWith('http://127.0.0.1:')) return address;
+    if (_aliases.length > 20000) _aliases.clear();
+    final id = (_aliasNext++).toRadixString(36);
+    _aliases[id] = address;
+    final name = Uri.tryParse(address)?.pathSegments.lastOrNull ?? 'p';
+    return 'http://127.0.0.1:${_server!.port}/s/$id/$name';
   }
 
   Future<String> _get(String url) async {
@@ -429,8 +445,12 @@ class MediaProxy {
   /// An HLS list of fMP4 pieces (its links already this server's) as an mpv EDL; null when it
   /// isn't one (no init piece, a piece without its length).
   @visibleForTesting
-  static String? edlOf(String list) {
-    String esc(String u) => '%${utf8.encode(u).length}%$u';
+  static String? edlOf(String list, [String Function(String)? shorten]) {
+    String esc(String u) {
+      final s = shorten == null ? u : shorten(u);
+      return '%${utf8.encode(s).length}%$s';
+    }
+
     final init = RegExp(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"').firstMatch(list)?.group(1);
     if (init == null) return null;
     final out = ['# mpv EDL v0', '!mp4_dash,init=${esc(init)}'];

@@ -95,6 +95,7 @@ class Aligner {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/vzor-align-${DateTime.now().microsecondsSinceEpoch}-${_n++}.wav');
     final done = Completer<void>();
+    _active.add(done);
     StreamSubscription<bool>? sub;
     try {
       final np = p.platform;
@@ -125,6 +126,7 @@ class Aligner {
       lastError = '$e';
       Diag.log('align', 'probe-failed', {'error': '$e'});
     } finally {
+      _active.remove(done);
       await sub?.cancel();
       // Closing the player closes the file (a hung close must not hang the measuring).
       await p.dispose().timeout(const Duration(seconds: 5), onTimeout: () {});
@@ -147,6 +149,17 @@ class Aligner {
   }
 
   static int _n = 0;
+
+  /// The hidden players measuring now: [stopAll] ends them (what they heard so far is kept).
+  static final _active = <Completer<void>>{};
+
+  /// Another episode or film: measuring the old one only takes the network (ACDN's link for the
+  /// new one waited 25 s behind it and the player gave up on ACDN).
+  static void stopAll() {
+    for (final c in _active.toList()) {
+      if (!c.isCompleted) c.complete();
+    }
+  }
 
   /// What went wrong in the last probe (said to friends who asked for a sound line).
   static String? lastError;

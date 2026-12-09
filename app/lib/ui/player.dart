@@ -281,8 +281,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _sendFit(Provider from, Provider to, Fit f) => party.send('fit', {
         'url': widget.media.url,
         'ep': episode.id,
-        'from': from.name,
-        'to': to.name,
+        // Not "from": the room marks every message with its sender under that name.
+        'fromProv': from.name,
+        'toProv': to.name,
         'x': f.x,
         'y': f.y,
         'speed': f.speed,
@@ -338,7 +339,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (line.length >= 150) {
           // Where the line begins, by this app's own lengths (the asker's version may differ).
           final from = wide ? Aligner.searchFrom(at) : Aligner.knownFrom(at);
-          party.send('fp', {...base, 'from': from, 'v': [for (final x in line) (x * 10).round()]});
+          party.send('fp', {...base, 'lineFrom': from, 'v': [for (final x in line) (x * 10).round()]});
         } else {
           refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
         }
@@ -349,8 +350,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     } else if (event == 'fit') {
       // A friend measured a pair of players: the same scenes for this device too.
-      final f = Provider.values.where((x) => x.name == p['from']).firstOrNull;
-      final t = Provider.values.where((x) => x.name == p['to']).firstOrNull;
+      final f = Provider.values.where((x) => x.name == p['fromProv']).firstOrNull;
+      final t = Provider.values.where((x) => x.name == p['toProv']).firstOrNull;
       if (f == null || t == null || p['url'] != widget.media.url || p['ep'] != episode.id) return;
       if (p['x'] is! num || p['y'] is! num || p['speed'] is! num) return;
       double n(Object? v) => v is num ? v.toDouble() : 0;
@@ -364,7 +365,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final w = _fpWait['${p['prov']}|${at.round()}${p['wide'] == true ? '|w' : ''}'];
       if (w == null || w.isCompleted) return;
       if (p['v'] is List) {
-        w.complete(([for (final x in p['v'] as List) (x as num) / 10], (p['from'] as num?)?.toDouble()));
+        w.complete(([for (final x in p['v'] as List) (x as num) / 10], (p['lineFrom'] is num ? (p['lineFrom'] as num).toDouble() : null)));
       } else {
         // The friend says why it couldn't (shown in this device's log).
         Diag.log('align', 'fp-refused', {'why': '${p['err']}'});
@@ -691,6 +692,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     if (s.episode != episode.id) {
+      // Just switched here: a state of the episode left (a clock tick, an answer sent before ours
+      // came) took the player back. Ours is said again instead, so the others follow; someone
+      // switching to a third episode is still followed.
+      if (DateTime.now().difference(_myEpisodeAt) < const Duration(seconds: 30) && (who.isEmpty || s.episode == _leftEpisode)) {
+        Diag.log('party', 'stale-episode', {'room': s.episode, 'here': episode.id, 'who': who.isEmpty ? 'tick' : 'state'});
+        if (DateTime.now().difference(_episodeSaid) > const Duration(seconds: 5)) {
+          _episodeSaid = DateTime.now();
+          party.publish(_snapshot(), action: 'включил ${episode.longLabel}');
+        }
+        return;
+      }
       final i = widget.episodes.indexWhere((e) => e.id == s.episode);
       if (i >= 0) {
         _hush(4000);
@@ -1446,8 +1458,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  /// When this device switched episodes itself, and from which (see [_remote]).
+  DateTime _myEpisodeAt = DateTime(2000), _episodeSaid = DateTime(2000);
+  String? _leftEpisode;
+
   void _go(int i, {Duration? at, bool announce = true}) {
+    if (announce) _leftEpisode = episode.id;
     _save(force: true);
+    Aligner.stopAll();
+    if (announce) _myEpisodeAt = DateTime.now();
     setState(() => index = i);
     _openEpisode(at: at);
     if (announce && party.active) {

@@ -39,6 +39,50 @@ class AlignMath {
     return (lag: best, r: rs[best], next: next);
   }
 
+  /// The speeds two versions of a film play at against each other: the same; 25 frames a second
+  /// against 24 (Europe's TV copies run 4% fast); 24 against 23.976.
+  static const speeds = [1.0, 25 / 24, 24 / 25, 1.001, 1 / 1.001];
+
+  /// A loudness line made to compare versions: everything quieter than -50 dB counts as one level
+  /// (a silent logo in one and a quiet ad in the other are not a match), and each value minus the
+  /// mean of the 10 s around it, so the rises and falls of the scene count, not how loud a stretch
+  /// is. Two dubs share only the music and noises; on the real ACDN/KINOGO lines this tells the
+  /// right place from a wrong one best (tried 1-5 s and -50/-60 dB).
+  static List<double> shape(List<double> x) {
+    const w = 50;
+    final c = [for (final v in x) max(v, -50.0)];
+    final pre = List<double>.filled(c.length + 1, 0);
+    for (var i = 0; i < c.length; i++) {
+      pre[i + 1] = pre[i] + c[i];
+    }
+    return [
+      for (var i = 0; i < c.length; i++)
+        c[i] - (pre[min(c.length, i + w + 1)] - pre[max(0, i - w)]) / (min(c.length, i + w + 1) - max(0, i - w)),
+    ];
+  }
+
+  /// [x] played [k] times longer (k > 1: slower), by the nearest value.
+  static List<double> stretch(List<double> x, double k) {
+    if (k == 1) return x;
+    final n = (x.length * k).floor();
+    return [for (var i = 0; i < n; i++) x[min(x.length - 1, (i / k).floor())]];
+  }
+
+  /// [match] of [a] in [b] at each of [only] (default [speeds]; a stretched by it), shaped first
+  /// (see [shape]); the speed whose peak stands out most.
+  static ({int lag, double r, double next, double speed}) matchSpeeds(List<double> a, List<double> b,
+      {List<double> only = speeds}) {
+    final sb = shape(b);
+    ({int lag, double r, double next, double speed})? best;
+    for (final k in only) {
+      final sa = shape(stretch(a, k));
+      if (sa.length > sb.length) continue;
+      final m = match(sa, sb);
+      if (best == null || m.r - m.next > best.r - best.next) best = (lag: m.lag, r: m.r, next: m.next, speed: k);
+    }
+    return best ?? (lag: 0, r: 0, next: 0, speed: 1);
+  }
+
   /// Loudness (dB, -80 for silence) every 0.1 s of 16-bit mono PCM at [rate], smoothed over 0.3 s
   /// like a listener hears it.
   static List<double> fromPcm(Int16List pcm, int rate) {

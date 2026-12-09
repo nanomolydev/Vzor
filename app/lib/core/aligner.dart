@@ -39,39 +39,40 @@ class Aligner {
   /// The loudness line of [b] wide around [at], to look for the known piece in.
   static Future<List<double>> search(AlignSource b, double at) => _loudness(b, searchFrom(at), 2 * _aHalf + 2 * _search);
 
-  /// Seconds to add to a position in [a] to get the same scene in [b], and how sure (see [measure]).
-  static Future<Shift?> offset(AlignSource a, AlignSource b, double at) async {
-    final res = await Future.wait([known(a, at), search(b, at)]);
-    return measure(res[0], res[1], at);
+  /// Where the scene of [a] near [aAt] is in [b], looked for around [bAt] (default: the same
+  /// moment; when an earlier measure says where it should be, there).
+  static Future<Fit?> offset(AlignSource a, AlignSource b, double aAt, {double? bAt, List<double>? speeds}) async {
+    final res = await Future.wait([known(a, aAt), search(b, bAt ?? aAt)]);
+    return measure(res[0], aAt, res[1], bAt ?? aAt, speeds: speeds);
   }
 
-  /// The same from two loudness lines made by [known] and [search] around the same [at]; null when
-  /// a line is too short to compare.
-  static Shift? measure(List<double> la, List<double> lb, double at) {
-    final aFrom = knownFrom(at), bFrom = searchFrom(at);
-    if (la.length < 150 || lb.length < la.length) {
+  /// The same from two loudness lines: [la] made by [known] around [aAt], [lb] by [search] around
+  /// [bAt]. [speeds]: only these (once a pair's speed is known); null when a line is too short.
+  static Fit? measure(List<double> la, double aAt, List<double> lb, double bAt, {List<double>? speeds}) {
+    final aFrom = knownFrom(aAt), bFrom = searchFrom(bAt);
+    if (la.length < 150 || lb.length < la.length * 1.05) {
       Diag.log('align', 'short', {'a': la.length, 'b': lb.length});
       return null;
     }
-    final m = AlignMath.match(la, lb);
-    final off = bFrom + m.lag * _bin - aFrom;
+    final m = AlignMath.matchSpeeds(la, lb, only: speeds ?? AlignMath.speeds);
+    final fit = Fit(aFrom, bFrom + m.lag * _bin, m.speed, m.r, m.next);
     Diag.log('align', 'result', {
-      'at': at.round(),
-      'offset': (off * 10).round() / 10,
+      'at': aAt.round(),
+      'b-at': bAt.round(),
+      'offset': (fit.shiftAt(aAt) * 10).round() / 10,
+      'speed': (m.speed * 10000).round() / 10000,
       'r': (m.r * 100).round() / 100,
       'next': (m.next * 100).round() / 100,
     });
-    final shift = Shift(off, m.r, m.next);
-    // Not clear: both lines go to the log (dB, whole numbers), to see why (another speed, silence,
-    // another cut).
-    if (!shift.clear) {
+    // Not clear: both lines go to the log (dB, whole numbers), to see why (silence, another cut).
+    if (!fit.clear) {
       Diag.log('align', 'lines', {
-        'at': at.round(),
+        'at': aAt.round(),
         'a': [for (final x in la) x.round()].join(','),
         'b': [for (final x in lb) x.round()].join(','),
       });
     }
-    return shift;
+    return fit;
   }
 
   /// Loudness every 0.1 s from [from] for [secs] seconds of the stream. A hidden player writes the
@@ -140,16 +141,28 @@ class Aligner {
   static String? lastError;
 }
 
-class Shift {
-  const Shift(this.seconds, this.r, this.next);
-  final double seconds, r, next;
+/// One measure of where a scene of version A is in version B: A's [x] is B's [y], and B plays
+/// [speed] seconds for each second of A (copies at 25 frames a second run 4% faster than 24 ones:
+/// the shift between them grows by 2.4 s a minute). Holds until an ad or a cut in one of them;
+/// past one, a new measure gives a new fit.
+class Fit {
+  const Fit(this.x, this.y, this.speed, [this.r = 1, this.next = 0]);
+  final double x, y, speed, r, next;
 
-  /// A clear peak: speech and music give r above 0.8; a second place close behind means a
-  /// repeating sound (music loop, silence) where any answer would be a guess.
-  bool get clear => r >= 0.7 && r - next >= 0.12;
+  double map(double at) => y + (at - x) * speed;
+  double shiftAt(double at) => map(at) - at;
+  Fit get inverse => Fit(y, x, 1 / speed, r, next);
 
-  /// Not clear alone but worth keeping: friends on two players often hear two dubs, only the music
-  /// and noises are the same (r 0.6-0.7 there). Two of these at different moments that agree are
-  /// taken (see the player).
-  bool get likely => r >= 0.6 && r - next >= 0.1;
+  /// How far the peak stands out from the best place 3 s or more away from it. Two dubs share only
+  /// music and noises: the right place gave 0.2-0.3 on real lines, unrelated sound up to 0.17 (0.25
+  /// rarely), so one measure alone counts only far above that, two that agree from 0.13.
+  double get gap => r - next;
+  bool get clear => gap >= 0.3;
+  bool get likely => gap >= 0.13;
+
+  /// The same line through both: the same speed and the same place within a second.
+  bool agrees(Fit o) => (speed - o.speed).abs() < 0.0005 && (map(o.x) - o.y).abs() <= 1.0;
+
+  @override
+  String toString() => 'x ${x.toStringAsFixed(1)} -> ${y.toStringAsFixed(1)} x${speed.toStringAsFixed(4)}';
 }

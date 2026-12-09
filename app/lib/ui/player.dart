@@ -208,27 +208,54 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return o.provider;
   }
 
-  /// Seconds to add to a position from player [from] to land on the same scene here.
-  final _offsets = <String, double>{};
+  /// Measures of where the scenes of one player are in another (see [Fit]), by pair, in the order
+  /// of the first one's time: between two the earlier holds (an ad or a cut between them belongs
+  /// to the later one). Kept both ways.
+  final _fits = <String, List<Fit>>{};
   final _measuring = <String>{};
 
   /// When a pair last couldn't be measured: not again for a minute (each try opens hidden players,
   /// and a room state comes every few seconds).
   final _measureFailed = <String, DateTime>{};
 
-  /// A pair's last shift that was likely but not clear (see [Shift.likely]).
-  final _unsure = <String, double>{};
+  /// A pair's last measures that were likely but not clear (see [Fit.likely]).
+  final _unsure = <String, List<Fit>>{};
   String _offKey(Provider a, Provider b) => '${episode.id}|${a.name}|${b.name}';
+
+  /// The measure of pair [k] for the first player's position [at].
+  Fit? _fitAt(String k, double at) {
+    final fs = _fits[k];
+    if (fs == null || fs.isEmpty) return null;
+    Fit? got;
+    for (final f in fs) {
+      if (f.x <= at) got = f;
+    }
+    return got ?? fs.first;
+  }
+
+  void _addFit(String k, Fit f) {
+    final fs = _fits[k] ??= [];
+    // A measure replaces the ones of the same stretch (the piece it compared is 40 s long).
+    fs.removeWhere((o) => (o.x - f.x).abs() < 40);
+    fs
+      ..add(f)
+      ..sort((p, q) => p.x.compareTo(q.x));
+  }
+
+  /// How far apart players stay sure: a new measure once the scene is this far from every earlier
+  /// one (playing on or a jump), so an ad or a cut in one of them is caught where it is.
+  static const _remeasureEvery = 150.0;
 
   double _shiftFrom(String? fromName, [double? at]) {
     final from = Provider.values.where((p) => p.name == fromName).firstOrNull, me = _myProv;
     if (from == null || me == null || from == me) return 0;
     final k = _offKey(from, me);
-    final known = _offsets[k];
-    if (known != null) return known;
-    // Not measured yet: 0 for now, measure in the background around that moment.
-    if (started) _measure(from, me, at ?? player.state.position.inMilliseconds / 1000);
-    return 0;
+    final pos = at ?? player.state.position.inMilliseconds / 1000;
+    final fit = _fitAt(k, pos);
+    // Not measured near here yet: the last measure (or 0) for now, measure in the background.
+    final near = _fits[k]?.any((f) => (pos - f.x - 20).abs() < _remeasureEvery) ?? false;
+    if (started && !near) _measure(from, me, pos);
+    return fit?.shiftAt(pos) ?? 0;
   }
 
   // Friends on different players: the one on player A sends the loudness line of its video around
@@ -347,15 +374,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {});
   }
 
-  /// Measures the shift from [from] to [to] near [at] and remembers it both ways; returns it.
-  Future<double?> _measure(Provider from, Provider to, double at) async {
+  /// Measures where [from]'s scene at [at] is in [to], remembers it both ways and returns it. With
+  /// an earlier measure of the pair it looks where that one says the scene should be, at its speed.
+  Future<Fit?> _measure(Provider from, Provider to, double at) async {
     final k = _offKey(from, to);
-    if (_offsets.containsKey(k)) return _offsets[k];
     final failed = _measureFailed[k];
     if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return null;
     if (!_measuring.add(k)) return null;
     final ep = episode.id;
-    Shift? got;
+    final before = _fitAt(k, at);
+    final guess = before?.map(at) ?? at;
+    Fit? got;
     try {
       final b = await _sourceOf(to);
       AlignSource? a;
@@ -367,31 +396,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } else if (to == Provider.alloha) {
         // ACDN refuses the app for reading minutes of it fast: from it only the short piece around
         // the moment (mostly already kept by the proxy), the long search in the other player.
-        Shift? back;
+        final back = before == null ? null : [1 / before.speed];
+        Fit? fit;
         if (a != null) {
-          back = await Aligner.offset(b, a, at);
+          fit = await Aligner.offset(b, a, guess, bAt: at, speeds: back);
         } else {
           // The other player doesn't open here: the friend who plays it sends a wide line of it,
           // and the short ACDN piece is looked for in it.
-          final res = await Future.wait([Aligner.known(b, at), _askFriend(from, at, wide: true)]);
+          final res = await Future.wait([Aligner.known(b, guess), _askFriend(from, at, wide: true)]);
           final wideLine = res[1];
           if (wideLine == null || wideLine.isEmpty) {
             Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
           } else {
-            back = Aligner.measure(res[0]!, wideLine, at);
+            fit = Aligner.measure(res[0]!, guess, wideLine, at, speeds: back);
           }
         }
-        got = back == null ? null : Shift(-back.seconds, back.r, back.next);
-      } else if (a != null) {
-        got = await Aligner.offset(a, b, at);
+        got = fit?.inverse;
       } else {
-        // The other player doesn't open here: its line comes from a friend who plays it.
-        final res = await Future.wait([_askFriend(from, at), Aligner.search(b, at)]);
-        final la = res[0];
-        if (la == null || la.isEmpty) {
-          Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+        final speeds = before == null ? null : [before.speed];
+        if (a != null) {
+          got = await Aligner.offset(a, b, at, bAt: guess, speeds: speeds);
         } else {
-          got = Aligner.measure(la, res[1]!, at);
+          // The other player doesn't open here: its line comes from a friend who plays it.
+          final res = await Future.wait([_askFriend(from, at), Aligner.search(b, guess)]);
+          final la = res[0];
+          if (la == null || la.isEmpty) {
+            Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+          } else {
+            got = Aligner.measure(la, at, res[1]!, guess, speeds: speeds);
+          }
         }
       }
     } catch (e) {
@@ -400,27 +433,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _measuring.remove(k);
     }
     if (_playingProv != to) got = null; // the player changed while measuring
-    double? off;
+    Fit? take;
     if (got != null && got.clear) {
-      off = got.seconds;
+      take = got;
     } else if (got != null && got.likely) {
-      // Unsure alone: taken when an earlier unsure one at another moment says nearly the same.
-      final before = _unsure[k];
-      if (before != null && (before - got.seconds).abs() <= 3) {
-        off = (before + got.seconds) / 2;
-        Diag.log('align', 'agreed', {'a': before, 'b': got.seconds});
+      // Unsure alone: taken when it agrees with the measure in force or an earlier unsure one (two
+      // wrong places agreeing on speed and place within a second is a long shot).
+      final un = _unsure[k] ??= [];
+      final peer = [?before, ...un].where(got.agrees).firstOrNull;
+      if (peer != null) {
+        take = got;
+        Diag.log('align', 'agreed', {'a': '$peer', 'b': '$got'});
       } else {
-        _unsure[k] = got.seconds;
+        un.add(got);
+        if (un.length > 4) un.removeAt(0);
       }
     }
-    if (off == null) {
+    if (take == null) {
       _measureFailed[k] = DateTime.now();
       return null;
     }
     if (!mounted || ep != episode.id) return null;
-    _offsets[k] = off;
-    _offsets[_offKey(to, from)] = -off;
-    return off;
+    Diag.log('align', 'taken', {'fit': '$take', 'shift': (take.shiftAt(at) * 10).round() / 10, 'was': before?.toString()});
+    _addFit(k, take);
+    _addFit(_offKey(to, from), take.inverse);
+    _unsure.remove(k);
+    return take;
   }
 
   /// After switching players at [at]: once the new one plays, move it to the same scene.
@@ -428,10 +466,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final to = _myProv;
     if (to == null || to == from || party.active) return;
     final o = current;
-    final off = await _measure(from, to, at.inMilliseconds / 1000);
-    if (off == null || off.abs() < 1.0 || !mounted || current != o) return;
-    final pos = player.state.position;
-    player.seek(pos + Duration(milliseconds: (off * 1000).round()));
+    final fit = await _measure(from, to, at.inMilliseconds / 1000);
+    if (fit == null || !mounted || current != o) return;
+    // It opened at [at] as if the scenes were at the same time and has played on since.
+    final pos = player.state.position.inMilliseconds / 1000;
+    final off = fit.map(pos) - pos;
+    if (off.abs() < 1.0) return;
+    player.seek(Duration(milliseconds: (fit.map(pos) * 1000).round()));
     _notice('Подогнал под этот плеер: ${off > 0 ? '+' : ''}${off.round()} с');
   }
 

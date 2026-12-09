@@ -1259,7 +1259,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!started) {
         _fallback('Источник не отвечает');
       } else {
-        _recover();
+        // Only a dropped connection may pass by itself (the player connects again). A piece
+        // refused ("Failed to open", ACDN's 403) is gone: waited for, the film ran out of what it
+        // held, took the hole for the end and the player closed (9.12, twice in 5 minutes).
+        _recover(soft: !'$e'.contains('Failed to open') && RegExp(r'ffurl_read|tls|reconnect|Input/output').hasMatch('$e'));
       }
     }));
     subs.add(player.stream.position.listen((p) {
@@ -1510,16 +1513,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// A read error mid-film: reopen the same stream where it stopped, a few times, quietly.
-  void _recover() {
+  void _recover({bool soft = false}) {
     if (_recoverTimer?.isActive ?? false) return;
     // A dropped connection the player itself takes again ("Will reconnect"): KINOGO's server drops
     // one now and then while the hidden players read, and reopening showed "связь пропала" over a
     // film that went on. Only when it has not moved on in 5 s.
     final was = player.state.position;
-    _recoverTimer = Timer(const Duration(seconds: 5), () {
+    _recoverTimer = Timer(Duration(seconds: soft ? 5 : 2), () {
       if (!mounted) return;
       final went = player.state.position - was;
-      if (went > const Duration(seconds: 2) && went < const Duration(seconds: 10)) {
+      if (soft && went > const Duration(seconds: 2) && went < const Duration(seconds: 10)) {
         Diag.log('player', 'error-passed', {'went': went.inMilliseconds / 1000});
         return;
       }
@@ -1827,6 +1830,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _ended() {
+    // "The end" far from the end: the stream broke off (a piece it could not get). Opened again
+    // where it stopped instead of closing the player.
+    final dur = player.state.duration, pos = player.state.position;
+    if (dur > Duration.zero && pos < dur - const Duration(seconds: 30)) {
+      Diag.log('player', 'early-end', {'pos': pos.inSeconds, 'duration': dur.inSeconds, 'option': current?.label});
+      _recover();
+      return;
+    }
     _save(force: true);
     if (index + 1 < widget.episodes.length && Settings.shared.autoNext) {
       _go(index + 1, announce: !party.active || party.leader);

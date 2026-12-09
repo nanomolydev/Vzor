@@ -2317,8 +2317,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     if (PlayerHost.miniOf(context)) return _mini();
     final top = _topBar();
+    // The page fills the screen itself (not the library's full screen, the only one it keeps clear
+    // of the notch and the home bar): the buttons and the seek bar went under them on iPhone.
+    final safe = MediaQuery.paddingOf(context);
     final mobile = MaterialVideoControlsThemeData(
       topButtonBar: top,
+      padding: safe,
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
       seekOnDoubleTap: true,
@@ -2371,8 +2375,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ),
             Positioned(
-              left: 16,
-              bottom: 90,
+              left: 16 + safe.left,
+              bottom: 90 + safe.bottom,
               child: IgnorePointer(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   for (final n in _notices)
@@ -2389,7 +2393,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (_intro != null)
               Positioned(
                 right: 24,
-                bottom: 96,
+                bottom: 96 + safe.bottom,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.92), foregroundColor: Colors.black),
                   onPressed: () => _skipIntro(_intro!),
@@ -2399,7 +2403,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             if (party.active && party.waitingFor.isNotEmpty && started)
               Positioned(
-                top: 70,
+                top: 70 + safe.top,
                 left: 0,
                 right: 0,
                 child: IgnorePointer(
@@ -2419,7 +2423,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             if (_otherFilm != null)
               Positioned(
-                top: 70,
+                top: 70 + safe.top,
                 left: 0,
                 right: 0,
                 child: Center(

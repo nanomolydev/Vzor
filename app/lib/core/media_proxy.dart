@@ -182,6 +182,10 @@ class MediaProxy {
       res.statusCode = HttpStatus.notFound;
       return res.close();
     }
+    if (url.endsWith('/$gapName')) {
+      res.statusCode = HttpStatus.notFound;
+      return res.close();
+    }
     HttpClientResponse? up;
     var early = false;
     final gentle = _gentle.contains(seg[1]);
@@ -395,17 +399,68 @@ class MediaProxy {
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
     final start = _starts[key];
-    // Not PRECISE: ffmpeg then starts with the piece holding that second, as with the first piece
-    // of an episode. PRECISE makes it seek inside ACDN's stream, which breaks the picture
-    // ("Invalid NAL unit size") and stops it; at most one piece (4 s) earlier is fine.
-    if (start != null && text.contains('#EXTINF') && !text.contains('#EXT-X-START')) {
-      text = text.replaceFirst('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=${start.inMilliseconds / 1000},PRECISE=NO');
-    }
+    if (start != null && text.contains('#EXTINF')) text = skipTo(text, start);
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
       Diag.log('proxy', 'endlist-added', {'host': base.host, 'file': base.pathSegments.lastOrNull});
     }
     return utf8.encode(rewrite(text, base, (u) => _address(key, u)));
+  }
+
+  /// The name of the stand-in for the pieces before a start (see [skipTo]); answered here with
+  /// "not found", which ffmpeg passes over at once.
+  static const gapName = 'vzor-gap.m4s';
+
+  /// A list of pieces that starts at the piece holding [start]: the pieces before it become one
+  /// stand-in entry as long as they are, so the timeline and the length stay the episode's.
+  /// ffmpeg's own jump inside ACDN's pieces reads them with the earlier pieces' layout
+  /// ("Invalid NAL unit size") and never finds a picture; starting on a piece is clean.
+  /// This ffmpeg also ignores #EXT-X-START.
+  @visibleForTesting
+  static String skipTo(String text, Duration start) {
+    final lines = const LineSplitter().convert(text);
+    final head = <String>[];
+    final pieces = <(double, List<String>)>[];
+    final tail = <String>[];
+    var entry = <String>[];
+    double? len;
+    var inPieces = false;
+    for (final l in lines) {
+      if (l.startsWith('#EXTINF:')) {
+        inPieces = true;
+        len = double.tryParse(l.substring(8).split(',').first.trim());
+      }
+      if (!inPieces) {
+        head.add(l);
+        continue;
+      }
+      if (l.startsWith('#EXT-X-ENDLIST')) {
+        tail.add(l);
+        continue;
+      }
+      entry.add(l);
+      if (l.isNotEmpty && !l.startsWith('#')) {
+        pieces.add((len ?? 0, entry));
+        entry = <String>[];
+        len = null;
+      }
+    }
+    tail.insertAll(0, entry);
+    final at = start.inMilliseconds / 1000;
+    var before = 0.0;
+    var first = 0;
+    while (first < pieces.length - 1 && before + pieces[first].$1 <= at) {
+      before += pieces[first].$1;
+      first++;
+    }
+    if (first == 0) return text;
+    return [
+      ...head,
+      '#EXTINF:${before.toStringAsFixed(3)},',
+      gapName,
+      for (final p in pieces.skip(first)) ...p.$2,
+      ...tail,
+    ].join('\n');
   }
 
   int _inspected = 0;

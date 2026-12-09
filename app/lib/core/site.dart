@@ -336,9 +336,31 @@ class _Loader {
 
   Future<String> load(String url) async {
     _loaded = Completer();
+    final loaded = _loaded!;
     await _web!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-    await _loaded!.future.timeout(const Duration(seconds: 40), onTimeout: () => throw SiteError.timeout);
+    // The page's text is all that is read: once it is in (the document is no longer "loading"),
+    // it is taken without waiting for the rest. A slow picture or player inside the page held
+    // "load finished" back past 40 s while the page itself was long there.
+    final until = DateTime.now().add(const Duration(seconds: 40));
+    var ready = false;
+    while (!loaded.isCompleted && !ready) {
+      if (DateTime.now().isAfter(until)) throw SiteError.timeout;
+      await Future.any([loaded.future.catchError((_) {}), Future.delayed(const Duration(milliseconds: 500))]);
+      if (loaded.isCompleted) break;
+      try {
+        final state = await _web!.evaluateJavascript(source: 'document.readyState + "|" + location.href');
+        final parts = '$state'.split('|');
+        ready = parts.first != 'loading' && parts.length > 1 && parts[1] != 'about:blank' && _sameUrl(parts[1], url);
+      } catch (_) {}
+    }
+    await loaded.future.timeout(Duration.zero, onTimeout: () {});
     return html();
+  }
+
+  /// The address the view shows is the one asked for (not still the page before).
+  static bool _sameUrl(String now, String asked) {
+    String norm(String u) => u.replaceFirst(RegExp(r'#.*$'), '').replaceFirst(RegExp(r'/$'), '');
+    return norm(now) == norm(asked) || Uri.tryParse(now)?.path == Uri.tryParse(asked)?.path;
   }
 
   Future<String> html() async {

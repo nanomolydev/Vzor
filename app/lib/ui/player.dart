@@ -665,36 +665,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   DateTime _acdnReopened = DateTime(2000);
 
-  /// ACDN: the player does not jump inside its stream, it reads on piece by piece towards the
-  /// place (a jump to minute 25 kept asking for the pieces of minute 4). A jump past what is
-  /// loaded opens the stream again from that place, as a start mid-episode does.
-  void _acdnJump(Duration p, int jump) {
-    if (current?.provider != Provider.alloha || !started || _opening || jump < 20000) return;
-    if (DateTime.now().difference(_acdnReopened) < const Duration(seconds: 5)) return;
-    final loaded = player.state.buffer;
-    if (p >= _lastPos && p <= loaded) return;
+  int _acdnSeeking = 0;
+  int _acdnTicks = 0;
+
+  /// ACDN, twice a second. A jump past what the player holds makes ffmpeg jump inside ACDN's
+  /// stream, where it reads the pieces with the earlier pieces' layout ("Invalid NAL unit size")
+  /// and stays "seeking" with no picture. So a jump that is still seeking after a second opens
+  /// the stream again from there, with a list that starts at that piece (MediaProxy.skipTo).
+  /// A jump inside what is loaded is over at once and is left alone.
+  Future<void> _acdnWatch() async {
+    if (!mounted || !started || _opening || current?.provider != Provider.alloha) {
+      _acdnSeeking = 0;
+      return;
+    }
+    if (++_acdnTicks % 6 == 0) unawaited(_acdnState());
+    final seeking = await _prop('seeking') == 'yes';
+    _acdnSeeking = seeking ? _acdnSeeking + 1 : 0;
+    if (_acdnSeeking < 3 || DateTime.now().difference(_acdnReopened) < const Duration(seconds: 3)) return;
+    final to = double.tryParse(await _prop('time-pos') ?? '');
+    if (to == null || !mounted || _opening) return;
+    _acdnSeeking = 0;
     _acdnReopened = DateTime.now();
-    final from = _lastPos;
-    // A position read while the stream starts again can be 0 for a moment: only a place the
-    // player still holds a second later is a jump.
-    Timer(const Duration(milliseconds: 800), () {
-      final now = player.state.position;
-      if (!mounted || _opening || (now - p).inSeconds.abs() > 3) {
-        Diag.log('player', 'acdn-jump-skip', {'to': p.inSeconds, 'from': from.inSeconds, 'now': now.inSeconds});
-        return;
-      }
-      Diag.log('player', 'acdn-jump', {'to': p.inSeconds, 'from': from.inSeconds, 'loaded': loaded.inSeconds});
-      unawaited(_openOption(at: p, quiet: true));
-    });
+    final at = Duration(milliseconds: (to * 1000).round());
+    Diag.log('player', 'acdn-jump', {'to': at.inSeconds});
+    unawaited(_openOption(at: at, quiet: true));
   }
 
-  /// ACDN: where the player is and what it holds, every 3 s, to see where it stands still.
+  /// ACDN: where the player is and what it holds (every 3 s), to see where it stands still.
   Future<void> _acdnState() async {
     if (!mounted || !started || current?.provider != Provider.alloha) return;
-    final keys = ['time-pos', 'demuxer-cache-time', 'demuxer-cache-duration', 'paused-for-cache',
-      'cache-buffering-state', 'core-idle', 'pause', 'eof-reached', 'seeking', 'audio-pts', 'avsync',
-      'demuxer-start-time', 'duration'];
-    final m = <String, Object?>{'buffer': player.state.buffer.inSeconds};
+    final keys = ['time-pos', 'demuxer-cache-time', 'paused-for-cache', 'core-idle', 'seeking', 'duration'];
+    final m = <String, Object?>{};
     for (final k in keys) {
       m[k] = await _prop(k);
     }
@@ -705,7 +706,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _watchSeek(Duration p) {
     final now = DateTime.now();
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
-    _acdnJump(p, jump);
     _lastPos = p;
     _lastPosAt = now;
     final room = _roomPos();
@@ -796,7 +796,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
     _framesTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkFrames());
-    _acdnTimer = Timer.periodic(const Duration(seconds: 3), (_) => _acdnState());
+    _acdnTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _acdnWatch());
     _initParty();
     final p = widget.party;
     _openEpisode(at: p == null ? null : Duration(milliseconds: (p.pos * 1000).round()));
@@ -1238,6 +1238,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ('cache-secs', gentle ? '20' : '120'),
         ('demuxer-readahead-secs', gentle ? '20' : '1'),
         ('demuxer-max-bytes', gentle ? '${12 << 20}' : '${96 << 20}'),
+        // ACDN's later start (MediaProxy.skipTo) keeps the episode's own times: no moving to 0.
+        ('rebase-start-time', gentle ? 'no' : 'yes'),
       ]) {
         try {
           await np.setProperty(k, v);

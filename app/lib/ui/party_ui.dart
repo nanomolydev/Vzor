@@ -96,6 +96,7 @@ class _PartyLoaderState extends State<PartyLoader> {
         genre: d.genre,
         kp: d.kp,
       );
+      Diag.log('party', 'loaded', {'episodes': eps.length, 'mounted': mounted});
       if (!mounted) return;
       Navigator.of(context).pushReplacement(MaterialPageRoute(
         fullscreenDialog: true,

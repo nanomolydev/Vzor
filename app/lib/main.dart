@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -39,6 +40,16 @@ Future<void> main(List<String> args) async {
   if (smoke != null) return runApp(SmokePlayer(smoke));
   await FloatWindow.init();
   await Diag.start();
+  // Errors nobody caught go to the log too: a screen that failed to build was only a blank one.
+  final shown = FlutterError.onError;
+  FlutterError.onError = (d) {
+    Diag.log('app', 'flutter-error', {'error': '${d.exception}'.split('\n').first, 'stack': '${d.stack}'.split('\n').take(6).join(' | ')});
+    shown?.call(d);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    Diag.log('app', 'uncaught', {'error': '$e'.split('\n').first, 'stack': '$st'.split('\n').take(6).join(' | ')});
+    return false;
+  };
   await DiskStore.init();
   Tombstones.load();
   WatchHistory.shared.load();

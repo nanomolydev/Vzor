@@ -35,7 +35,7 @@ for role, L in (('H', H), ('G', G)):
            or (c == 'player' and m in ('open', 'playing', 'fallback')):
             events.append((e['t'][11:19], role, f'{c} {m}', {k: str(v)[:80] for k, v in e.items() if k not in ('t', 'c', 'm', 'url', 'a', 'b', 'lines')}))
 
-rows, last = [], -99
+rows, last, fits = [], -99, {}
 start = None
 for g in gp:
     w = int(g['wall'])
@@ -44,7 +44,8 @@ for g in gp:
     if h is None or abs(int(h['wall']) - w) > 3000: continue
     hpos = float(h['pos']) + ((w - int(h['wall'])) / 1000 if h.get('playing') else 0)
     same = h.get('prov') == g.get('prov')
-    want = hpos if same else fmap(g.get('fit'), hpos)
+    if g.get('fit') and g.get('ep') == h.get('ep'): fits[g.get('ep')] = g['fit']
+    want = hpos if same else fmap(fits.get(g.get('ep')), hpos)
     gap = None if want is None or h.get('ep') != g.get('ep') else float(g['pos']) - want
     start = start or w
     rows.append((w, gap))

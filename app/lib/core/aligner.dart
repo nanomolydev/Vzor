@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'align_math.dart';
 import 'diag.dart';
+import 'library.dart' show DiskStore;
 
 /// One stream to compare: its link and the headers it plays with.
 class AlignSource {
@@ -44,7 +45,29 @@ class Aligner {
   static Future<List<double>> known(AlignSource a, double at) => _loudness(a, knownFrom(at), 2 * _aHalf);
 
   /// The loudness line of [b] wide around [at], to look for the known piece in.
-  static Future<List<double>> search(AlignSource b, double at) => _loudness(b, searchFrom(at), 2 * _aHalf + 2 * _search);
+  /// Read by three hidden players at once, a third each: one reading 210 s of a DASH stream took
+  /// 20 s and more, and every second of it the room stayed apart.
+  static Future<List<double>> search(AlignSource b, double at) => _loudnessSplit(b, searchFrom(at), 2 * _aHalf + 2 * _search, 3);
+
+  static Future<List<double>> _loudnessSplit(AlignSource s, double from, double secs, int parts) async {
+    final each = secs / parts;
+    final got = await Future.wait([for (var i = 0; i < parts; i++) _loudness(s, from + i * each, each)]);
+    // Each in its own place (10 values a second); a part that came short leaves silence (-90 dB,
+    // the floor [AlignMath.shape] clamps to anyway) rather than moving the parts after it.
+    final n = (secs * 10).round();
+    final out = List<double>.filled(n, -90.0);
+    var last = 0;
+    for (var i = 0; i < parts; i++) {
+      final at = (i * each * 10).round();
+      final p = got[i];
+      for (var j = 0; j < p.length && at + j < n; j++) {
+        out[at + j] = p[j];
+      }
+      if (p.isNotEmpty) last = max(last, min(n, at + p.length));
+    }
+    // Nothing heard at all, or only the start: as short as what was heard (the caller says "short").
+    return last == 0 ? const [] : out.sublist(0, last);
+  }
 
   /// Where the scene of [a] near [aAt] is in [b], looked for around [bAt] (default: the same
   /// moment; when an earlier measure says where it should be, there).
@@ -188,6 +211,14 @@ class Aligner {
 /// the shift between them grows by 2.4 s a minute). Holds until an ad or a cut in one of them;
 /// past one, a new measure gives a new fit.
 class Fit {
+  Map<String, double> toJson() => {'x': x, 'y': y, 'speed': speed, 'r': r, 'next': next};
+  static Fit? fromJson(Object? j) {
+    if (j is! Map) return null;
+    double? d(String k) => (j[k] as num?)?.toDouble();
+    final x = d('x'), y = d('y'), s = d('speed');
+    return x == null || y == null || s == null ? null : Fit(x, y, s, d('r') ?? 1, d('next') ?? 0);
+  }
+
   const Fit(this.x, this.y, this.speed, [this.r = 1, this.next = 0]);
   final double x, y, speed, r, next;
 
@@ -207,4 +238,26 @@ class Fit {
 
   @override
   String toString() => 'x ${x.toStringAsFixed(1)} -> ${y.toStringAsFixed(1)} x${speed.toStringAsFixed(4)}';
+}
+
+/// Measures kept on disk by film, episode and pair of players: the same two files line up the same
+/// way next time, so a room on them is in step at once (a new measure still checks it).
+class FitStore {
+  static Map<String, dynamic>? _all;
+  static Map<String, dynamic> get _m => _all ??= () {
+        final j = DiskStore.load('fits');
+        return j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{};
+      }();
+
+  static List<Fit> get(String url, String key) =>
+      [for (final j in (_m['$url|$key'] as List?) ?? const []) ?Fit.fromJson(j)];
+
+  static void put(String url, String key, List<Fit> fits) {
+    _m['$url|$key'] = [for (final f in fits) f.toJson()];
+    // The last 400 pairs are plenty.
+    while (_m.length > 400) {
+      _m.remove(_m.keys.first);
+    }
+    DiskStore.save('fits', _m);
+  }
 }

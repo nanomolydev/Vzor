@@ -321,11 +321,17 @@ class _Loader {
         if (!ready.isCompleted) ready.complete();
       },
       onLoadStop: (c, url) {
+        // The end of the page before (a tab is reused at once) is not the end of this one: it
+        // gave the last page's text for a film's page ("no video for this film").
+        final was = _before, now = url?.toString();
+        if (was != null && now != null && _sameUrl(now, was) && !_sameUrl(now, _asked ?? '')) return;
         final l = _loaded;
         if (l != null && !l.isCompleted) l.complete();
       },
       onReceivedError: (c, req, err) {
         if (req.isForMainFrame != true) return;
+        // A load called off by the next one (-999): the next one goes on.
+        if (err.type == WebResourceErrorType.CANCELLED || err.description.contains('-999')) return;
         final l = _loaded;
         if (l != null && !l.isCompleted) l.completeError(SiteError(err.description));
       },
@@ -334,7 +340,11 @@ class _Loader {
     await ready.future.timeout(const Duration(seconds: 20));
   }
 
+  String? _asked, _before;
+
   Future<String> load(String url) async {
+    _before = _asked;
+    _asked = url;
     _loaded = Completer();
     final loaded = _loaded!;
     await _web!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));

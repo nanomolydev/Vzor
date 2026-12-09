@@ -461,8 +461,8 @@ class MediaProxy {
 
   /// A moment of the playing ACDN stream whose [half] seconds on both sides are all held here
   /// already, so the hidden measuring player reads them without asking ACDN for anything (it
-  /// gives the app only pieces near where its player is). The nearest before [pos], not earlier
-  /// than [notBefore]; null when there is none.
+  /// gives the app only pieces near where its player is). The latest one, pieces its player took
+  /// ahead counted (up to a minute past [pos]), not earlier than [notBefore]; null when none.
   double? keptMoment(double pos, double half, double notBefore) {
     bool held(double from, double to) {
       var any = false;
@@ -474,7 +474,7 @@ class MediaProxy {
       return any;
     }
 
-    for (var c = pos - half; c >= notBefore && c > pos - 600; c -= 2) {
+    for (var c = pos + half; c >= notBefore && c > pos - 600; c -= 2) {
       if (held(c - half, c + half)) return c;
     }
     return null;

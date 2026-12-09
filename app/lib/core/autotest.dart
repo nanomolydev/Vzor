@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:ui' show Rect, Size;
+
 import 'package:path_provider/path_provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'diag.dart';
 import 'models.dart';
@@ -47,17 +50,25 @@ class AutoTest {
   static Future<void> run() async {
     final c = cfg!;
     Diag.log('autotest', 'start', {'role': role, 'prov': c['prov']});
+    // Small and over every other window, in the top right corner: a window fully covered (by the
+    // other copy or another app) gets no frames, so the player screen pushed in it was not built,
+    // and its timers were held back for minutes.
+    try {
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.setMinimumSize(const Size(240, 135));
+      await windowManager.setBounds(Rect.fromLTWH(1150, host ? 40 : 220, 300, 170));
+    } catch (_) {}
     await Future<void>.delayed(const Duration(seconds: 4));
     final f = await codeFile();
     if (host) {
       if (f.existsSync()) f.deleteSync();
-      // Until the video plays; the film is opened again every 60 s (the site sometimes answers
+      // Until the video plays; the film is opened again every 30 s (the site sometimes answers
       // with another page).
       final began = DateTime.now();
       var opened = DateTime(0);
       while (where()?['started'] != true) {
         if (DateTime.now().difference(began) > const Duration(minutes: 4)) return _quit('host video never started');
-        if (DateTime.now().difference(opened) > const Duration(seconds: 60)) {
+        if (DateTime.now().difference(opened) > const Duration(seconds: 30)) {
           opened = DateTime.now();
           await openFilm('${c['url']}', '${c['title'] ?? ''}', '${c['ep']}', (c['at'] as num?)?.toDouble() ?? 0);
         }

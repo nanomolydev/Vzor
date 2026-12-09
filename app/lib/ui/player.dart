@@ -267,9 +267,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _unsure = <String, List<Fit>>{};
   String _offKey(Provider a, Provider b) => '${episode.id}|${a.name}|${b.name}';
 
+  /// Pairs measured (or told by a friend) in this player: a kept measure from before is used at
+  /// once but measured again.
+  final _checked = <String>{};
+
+  /// The measures of pair [k], from disk the first time (see [FitStore]).
+  List<Fit>? _fitsOf(String k) {
+    if (!_fits.containsKey(k)) {
+      final kept = FitStore.get(widget.media.url, k);
+      if (kept.isNotEmpty) Diag.log('align', 'kept', {'pair': k, 'fit': '${kept.first}'});
+      _fits[k] = kept;
+    }
+    return _fits[k];
+  }
+
+  /// Where to open on joining a room: its place moved into this player's timeline when a measure
+  /// of the pair is kept from before (else this one opens off by the versions' difference and
+  /// jumps once it plays).
+  double _roomStart(PartyState p) {
+    final from = Provider.values.where((v) => v.name == p.prov).firstOrNull;
+    final me = _optionsFor(episode).firstOrNull?.provider;
+    if (from == null || me == null || from == me || p.episode != episode.id) return p.pos;
+    final fit = _fitAt(_offKey(from, me), p.pos);
+    final at = fit?.map(p.pos) ?? p.pos;
+    return at < 0 ? 0 : at;
+  }
+
   /// The measure of pair [k] for the first player's position [at].
   Fit? _fitAt(String k, double at) {
-    final fs = _fits[k];
+    final fs = _fitsOf(k);
     if (fs == null || fs.isEmpty) return null;
     Fit? got;
     for (final f in fs) {
@@ -279,12 +305,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _addFit(String k, Fit f) {
-    final fs = _fits[k] ??= [];
+    final fs = _fitsOf(k)!;
+    if (!_checked.contains(k)) fs.clear(); // a kept one from before gives way to a fresh one
+    _checked.add(k);
     // A measure replaces the ones of the same stretch (the piece it compared is 40 s long).
     fs.removeWhere((o) => (o.x - f.x).abs() < 40);
     fs
       ..add(f)
       ..sort((p, q) => p.x.compareTo(q.x));
+    FitStore.put(widget.media.url, k, fs);
   }
 
   /// How far apart players stay sure: a new measure once the scene is this far from every earlier
@@ -298,7 +327,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = at ?? player.state.position.inMilliseconds / 1000;
     final fit = _fitAt(k, pos);
     // Not measured near here yet: the last measure (or 0) for now, measure in the background.
-    final near = _fits[k]?.any((f) => (pos - f.x - Aligner.half).abs() < _remeasureEvery) ?? false;
+    final near = _checked.contains(k) && (_fits[k]?.any((f) => (pos - f.x - Aligner.half).abs() < _remeasureEvery) ?? false);
     if (started && !near) _measure(from, me, pos);
     if (fit != null) _resendFit(from, me, fit);
     return fit?.shiftAt(pos) ?? 0;
@@ -336,7 +365,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final me = _myProv;
     if (fromName == null || me == null || fromName == me.name) return true;
     final from = Provider.values.where((p) => p.name == fromName).firstOrNull;
-    return from == null || (_fits[_offKey(from, me)]?.isNotEmpty ?? false);
+    return from == null || (_fitsOf(_offKey(from, me))?.isNotEmpty ?? false);
   }
 
   // Friends on different players: the one on player A sends the loudness line of its video around
@@ -982,6 +1011,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    Diag.log('player', 'screen', {'media': widget.media.title, 'room': widget.party != null});
     if (AutoTest.on) {
       PlayerScreen._test = this;
       _filmVolume = 0; // two copies side by side: silent
@@ -1068,7 +1098,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _acdnTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _acdnWatch());
     _initParty();
     final p = widget.party;
-    _openEpisode(at: p == null ? null : Duration(milliseconds: (p.pos * 1000).round()));
+    _openEpisode(at: p == null ? null : Duration(milliseconds: (_roomStart(p) * 1000).round()));
   }
 
   @override

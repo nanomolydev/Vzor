@@ -256,14 +256,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (_fpBusy) return refuse('занят прошлым замером');
       _fpBusy = true;
       party.send('fp-stage', {...base, 'stage': 'замеряю'});
+      // "wide": the asker has only a short piece of its own (ACDN) and looks for it in a wide line
+      // of this player.
+      final wide = p['wide'] == true;
       try {
         final id = player.state.track.audio.id;
-        final line = await Aligner.known(AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id), at)
-            .timeout(const Duration(seconds: 60), onTimeout: () => const <double>[]);
-        Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round()});
+        final me = AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id);
+        final line = await (wide ? Aligner.search(me, at) : Aligner.known(me, at))
+            .timeout(const Duration(seconds: 70), onTimeout: () => const <double>[]);
+        Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round(), 'wide': wide});
         if (!party.active) return;
         if (line.length >= 150) {
-          party.send('fp', {...base, 'v': [for (final x in line) (x * 10).round()]});
+          party.send('fp', {...base, 'wide': wide, 'v': [for (final x in line) (x * 10).round()]});
         } else {
           refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
         }
@@ -275,7 +279,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (event == 'fp-stage') {
       Diag.log('align', 'fp-stage', {'stage': '${p['stage']}'});
     } else {
-      final w = _fpWait['${p['prov']}|${at.round()}'];
+      final w = _fpWait['${p['prov']}|${at.round()}${p['wide'] == true ? '|w' : ''}'];
       if (w == null || w.isCompleted) return;
       if (p['v'] is List) {
         w.complete([for (final x in p['v'] as List) (x as num) / 10]);
@@ -288,13 +292,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// The loudness line of player [from] around [at], from a friend in the room who plays it.
-  Future<List<double>?> _askFriend(Provider from, double at) async {
+  /// [wide]: the long line to search in (see [Aligner.search]) instead of the 40 s around [at].
+  Future<List<double>?> _askFriend(Provider from, double at, {bool wide = false}) async {
     if (!party.active) return null;
-    final key = '${from.name}|${at.round()}';
+    final key = '${from.name}|${at.round()}${wide ? '|w' : ''}';
     final c = _fpWait[key] = Completer<List<double>>();
-    party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at});
+    party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at, if (wide) 'wide': true});
     try {
-      return await c.future.timeout(const Duration(seconds: 75));
+      return await c.future.timeout(Duration(seconds: wide ? 100 : 75));
     } on TimeoutException {
       Diag.log('align', 'fp-timeout', {'prov': from.name});
       return null;
@@ -362,8 +367,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } else if (to == Provider.alloha) {
         // ACDN refuses the app for reading minutes of it fast: from it only the short piece around
         // the moment (mostly already kept by the proxy), the long search in the other player.
-        final back = a == null ? null : await Aligner.offset(b, a, at);
-        if (a == null) Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+        Shift? back;
+        if (a != null) {
+          back = await Aligner.offset(b, a, at);
+        } else {
+          // The other player doesn't open here: the friend who plays it sends a wide line of it,
+          // and the short ACDN piece is looked for in it.
+          final res = await Future.wait([Aligner.known(b, at), _askFriend(from, at, wide: true)]);
+          final wideLine = res[1];
+          if (wideLine == null || wideLine.isEmpty) {
+            Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
+          } else {
+            back = Aligner.measure(res[0]!, wideLine, at);
+          }
+        }
         got = back == null ? null : Shift(-back.seconds, back.r, back.next);
       } else if (a != null) {
         got = await Aligner.offset(a, b, at);

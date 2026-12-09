@@ -470,6 +470,23 @@ class StreamResolver {
     return _join(p, more, {for (final e in episodes) e.id: e});
   }
 
+  /// [p]'s links loaded again, in place of the ones the episodes have (KINOGO's are good only
+  /// from the address that took them and for an hour: after the connection changed they answered
+  /// 404 while the site played). The number of episodes that got new ones.
+  static Future<int> refresh(Provider p, String embed, List<Episode> episodes) async {
+    final more = {for (final e in await loader(p, embed)()) e.id: e};
+    var n = 0;
+    for (final ex in episodes) {
+      final fresh = more[ex.id]?.sources.where((x) => x.provider == p).toList();
+      if (fresh == null || fresh.isEmpty) continue;
+      final i = ex.sources.indexWhere((x) => x.provider == p);
+      ex.sources.removeWhere((x) => x.provider == p);
+      ex.sources.insertAll(i < 0 ? ex.sources.length : i, fresh);
+      n++;
+    }
+    return n;
+  }
+
   static int _join(Provider p, List<Episode> more, Map<String, Episode> into) {
     var added = 0;
     for (final ep in more) {

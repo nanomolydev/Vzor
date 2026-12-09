@@ -53,6 +53,6 @@ for g in gp:
         last = (w - start) / 1000
         print(f"{g and __import__('time').strftime('%H:%M:%S', __import__('time').gmtime(w/1000))} host {h.get('prov')} {h.get('ep')} {hpos:7.1f} | guest {g.get('prov')} {g.get('ep')} {float(g['pos']):7.1f} fit {g.get('fit') or '-':24} gap {'-' if gap is None else f'{gap:+.1f}'}")
 print('\nevents:')
-for e in sorted(events): print(*e[:3], e[3])
+for e in sorted(events, key=lambda e: e[:3]): print(*e[:3], e[3])
 ok = [abs(x) for _, x in rows if x is not None]
 print(f"\nsamples {len(rows)}, with a gap {len(ok)}, within 1 s {sum(a <= 1 for a in ok)}, within 3 s {sum(a <= 3 for a in ok)}, worst {max(ok) if ok else '-'}")

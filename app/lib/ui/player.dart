@@ -1477,6 +1477,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label, 'at': at?.inSeconds});
     var url = o.url;
     Map<String, String>? acdnHeaders;
+    // KINOGO: links taken a while ago (or from another connection) are refused (404): fresh ones
+    // first, the same quality and kind then opened.
+    if (o.provider == Provider.kinoton && !o.offline && !o.progressive && !_kinotonFresh) {
+      final ep = episode;
+      try {
+        final n = await StreamResolver.refresh(Provider.kinoton, o.source.embed, widget.episodes)
+            .timeout(const Duration(seconds: 15));
+        _kinotonAt = DateTime.now();
+        Diag.log('kinoton', 'refreshed', {'episodes': n});
+      } catch (e) {
+        Diag.log('kinoton', 'refresh-failed', {'error': '$e'});
+      }
+      if (!mounted || ep != episode || current != o) return;
+      options = _optionsFor(ep);
+      final i = options.indexWhere((x) => x.label == o.label);
+      optionIndex = i < 0 ? 0 : i;
+      return _openOption(at: at, quiet: quiet);
+    }
     if (o.lazy) {
       final ep = episode;
       try {
@@ -1578,8 +1596,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  /// When KINOGO's links were last taken (see [_openOption]).
+  DateTime? _kinotonAt;
+  bool get _kinotonFresh => _kinotonAt != null && DateTime.now().difference(_kinotonAt!) < const Duration(minutes: 10);
+
   void _fallback(String why) {
     if (started || !mounted) return;
+    // KINOGO refused links of a minute ago: taken again once, the same option then.
+    final o = current;
+    if (o != null && o.provider == Provider.kinoton && !o.offline && _kinotonAt != null &&
+        DateTime.now().difference(_kinotonAt!) > const Duration(minutes: 1)) {
+      Diag.log('player', 'fallback', {'from': o.label, 'why': why, 'then': 'fresh links'});
+      _kinotonAt = null;
+      _openOption(at: _placeNow > Duration.zero ? _placeNow : null);
+      return;
+    }
     Diag.log('player', 'fallback', {'from': current?.label, 'why': why});
     // Not started: the place asked for, not the player's (that is still the last file's: after an
     // episode switch the next player opened at the old episode's minute).

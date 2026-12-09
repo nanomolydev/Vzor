@@ -271,11 +271,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// once but measured again.
   final _checked = <String>{};
 
-  /// The measures of pair [k], from disk the first time (see [FitStore]).
+  /// The measures of pair [k], from disk the first time (see [FitStore]). None for this episode:
+  /// the pair's shift on another episode of the film, for now (the same two players mostly differ
+  /// by the same logo or intro each episode; following with no shift at all was surely off).
   List<Fit>? _fitsOf(String k) {
     if (!_fits.containsKey(k)) {
-      final kept = FitStore.get(widget.media.url, k);
-      if (kept.isNotEmpty) Diag.log('align', 'kept', {'pair': k, 'fit': '${kept.first}'});
+      var kept = FitStore.get(widget.media.url, k);
+      if (kept.isNotEmpty) {
+        Diag.log('align', 'kept', {'pair': k, 'fit': '${kept.first}'});
+      } else {
+        final pair = k.substring(k.indexOf('|'));
+        final other = [
+          for (final e in _fits.entries)
+            if (e.key.endsWith(pair) && e.key != k && e.value.isNotEmpty) e.value.first
+        ].lastOrNull ?? FitStore.anyFor(widget.media.url, pair);
+        if (other != null) {
+          final shift = other.y - other.x;
+          kept = [Fit(0, shift, 1, -1, 0)]; // r -1: a guess (its speed is no measure)
+          Diag.log('align', 'guess', {'pair': k, 'shift': shift.toStringAsFixed(1)});
+        }
+      }
       _fits[k] = kept;
     }
     return _fits[k];
@@ -329,7 +344,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Not measured near here yet: the last measure (or 0) for now, measure in the background.
     final near = _checked.contains(k) && (_fits[k]?.any((f) => (pos - f.x - Aligner.half).abs() < _remeasureEvery) ?? false);
     if (started && !near) _measure(from, me, pos);
-    if (fit != null) _resendFit(from, me, fit);
+    // A guess from another episode is not said: a friend would take it for a measure and stop
+    // measuring.
+    if (fit != null && fit.r >= 0) _resendFit(from, me, fit);
     return fit?.shiftAt(pos) ?? 0;
   }
 
@@ -389,7 +406,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Waits (up to [limit]) for [_acdnPlayedMoment].
   Future<double?> _acdnMoment({Duration limit = const Duration(seconds: 90)}) async {
     final end = DateTime.now().add(limit);
-    while (mounted) {
+    final ep = episode;
+    // Another episode now: its pieces are no minute of the one asked about.
+    while (mounted && episode == ep) {
       final m = _acdnPlayedMoment();
       if (m != null) return m;
       if (DateTime.now().isAfter(end)) return null;
@@ -397,7 +416,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     return null;
   }
-  bool _fpBusy = false;
+  /// The episode a friend's ask is being answered for (one at a time; an ask about another episode
+  /// no longer holds a new one back: it ends by itself once the episode changed).
+  String? _fpBusy;
 
   void _onAlign(String event, String from, Map p) async {
     if (event != 'fit' && p['at'] is! num) return;
@@ -416,8 +437,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (p['prov'] != _playingProv?.name) return refuse('играет ${_playingProv?.name}');
       final src = _playing;
       if (src == null || !started) return refuse('видео ещё не идёт');
-      if (_fpBusy) return refuse('занят прошлым замером');
-      _fpBusy = true;
+      if (_fpBusy == episode.id) return refuse('занят прошлым замером');
+      final busy = _fpBusy = episode.id;
       party.send('fp-stage', {...base, 'stage': 'замеряю'});
       // "wide": the asker has only a short piece of its own (ACDN) and looks for it in a wide line
       // of this player.
@@ -430,6 +451,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         var moment = at;
         if (_playingProv == Provider.alloha && !wide) {
           final m = await _acdnMoment();
+          if (p['ep'] != episode.id) return refuse('другая серия: ${episode.id}');
           if (m == null) return refuse('ACDN ещё не проиграл минуту подряд');
           moment = m;
         }
@@ -447,7 +469,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (e) {
         refuse('$e');
       } finally {
-        _fpBusy = false;
+        if (_fpBusy == busy) _fpBusy = null;
       }
     } else if (event == 'fit') {
       // A friend measured a pair of players: the same scenes for this device too.
@@ -543,10 +565,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!_measuring.add(k)) return null;
     if (party.active) _alignSince ??= DateTime.now();
     final ep = episode.id;
-    final before = _fitAt(k, at);
+    final near = _fitAt(k, at);
+    // A guess from another episode says where to look, not at which speed.
+    final before = near != null && near.r < 0 ? null : near;
     // The first measure no earlier than [Aligner.firstAt]: its fit holds back to the start too.
     if (before == null && at < Aligner.firstAt) at = Aligner.firstAt;
-    final guess = before?.map(at) ?? at;
+    final guess = near?.map(at) ?? at;
     Fit? got;
     try {
       final b = await _sourceOf(to);
@@ -568,7 +592,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (m == null) {
             Diag.log('align', 'acdn-wait', {'from': _playedFrom?.round()});
           } else {
-            final other = before?.inverse.map(m) ?? m;
+            final other = near?.inverse.map(m) ?? m;
             fit = await Aligner.offset(b, a, m, bAt: other, speeds: back);
           }
         } else {
@@ -1557,7 +1581,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _fallback(String why) {
     if (started || !mounted) return;
     Diag.log('player', 'fallback', {'from': current?.label, 'why': why});
-    final at = _here > Duration.zero ? _here : null;
+    // Not started: the place asked for, not the player's (that is still the last file's: after an
+    // episode switch the next player opened at the old episode's minute).
+    final at = _placeNow > Duration.zero ? _placeNow : null;
     if (optionIndex + 1 < options.length) {
       final from = current;
       if (at != null) _markSwitch(from, at);

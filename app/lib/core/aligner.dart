@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'align_math.dart';
 import 'diag.dart';
 import 'library.dart' show DiskStore;
+import 'media_proxy.dart';
 
 /// One stream to compare: its link and the headers it plays with.
 class AlignSource {
@@ -149,6 +150,8 @@ class Aligner {
       sub = p.stream.completed.listen((c) {
         if (c && !done.isCompleted) done.complete();
       });
+      // Its requests to the proxy go to the log (what a hidden player that heard nothing asked for).
+      if (s.url.startsWith('http://127.0.0.1')) MediaProxy.shared.trace('align ${from.round()}');
       await p.open(Media(s.url, httpHeaders: s.headers, start: Duration(milliseconds: (from * 1000).round())));
       await done.future.timeout(const Duration(seconds: 45), onTimeout: () => timedOut = true);
     } catch (e) {
@@ -251,6 +254,16 @@ class FitStore {
 
   static List<Fit> get(String url, String key) =>
       [for (final j in (_m['$url|$key'] as List?) ?? const []) ?Fit.fromJson(j)];
+
+  /// A kept measure of the same pair on any episode of the film ([pair] is "|from|to").
+  static Fit? anyFor(String url, String pair) {
+    for (final e in _m.entries) {
+      if (e.key.startsWith('$url|') && e.key.endsWith(pair) && e.value is List && (e.value as List).isNotEmpty) {
+        return Fit.fromJson((e.value as List).first);
+      }
+    }
+    return null;
+  }
 
   static void put(String url, String key, List<Fit> fits) {
     _m['$url|$key'] = [for (final f in fits) f.toJson()];

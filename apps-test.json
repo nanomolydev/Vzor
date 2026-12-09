@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.11",
-          "buildVersion": "28.11",
+          "version": "2.9.16-beta.12",
+          "buildVersion": "28.12",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.11 (28.11): Room: measure answers and fits reach the friend; a switched episode isn't taken back by an old state [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.12 (28.12): Room sync with ACDN: its line is the minute it just played, the other player searched there [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24484660,
+          "size": 24491667,
           "minOSVersion": "15.0"
         }
       ]

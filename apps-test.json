@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.3",
-          "buildVersion": "28.3",
+          "version": "2.9.16-beta.4",
+          "buildVersion": "28.4",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.3 (28.3): Room sync to ACDN from a player that doesn't open here: the friend sends a wide line [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.4 (28.4): Room sync: an unclear measure logs both sound lines; the video log has the duration [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24478528,
+          "size": 24479871,
           "minOSVersion": "15.0"
         }
       ]

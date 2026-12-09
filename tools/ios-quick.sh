@@ -52,7 +52,8 @@ T0=$(date +%s)
 OUT=$(mktemp -d /tmp/vzios.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 cd app
-"$FLUTTER" pub get >/dev/null
+# Offline first: pub.dev hangs ~2 min through the VPN.
+"$FLUTTER" pub get --offline >/dev/null 2>&1 || "$FLUTTER" pub get >/dev/null
 # pub get rewrites these the way this Flutter writes them; keep the checkout as it was.
 git checkout -- pubspec.lock macos/Flutter/GeneratedPluginRegistrant.swift linux/flutter windows/flutter 2>/dev/null || true
 # What Xcode's "Run Script" (xcode_backend) runs for a release build, as ios-test.yml does.

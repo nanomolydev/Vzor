@@ -122,8 +122,9 @@ void main() {
   test('unrelated sound is never clear and rarely likely', () {
     var likely = 0;
     for (var s = 0; s < 20; s++) {
-      final la = AlignMath.fromPcm(pcm(track(40, 300 + s)), 8000);
-      final lb = AlignMath.fromPcm(pcm(track(190, 600 + s)), 8000);
+      // As Aligner cuts them: 60 s known, 210 s to search in.
+      final la = AlignMath.fromPcm(pcm(track(60, 300 + s)), 8000);
+      final lb = AlignMath.fromPcm(pcm(track(210, 600 + s)), 8000);
       final m = AlignMath.matchSpeeds(la, lb);
       final f = Fit(0, m.lag * 0.1, m.speed, m.r, m.next);
       expect(f.clear, isFalse);

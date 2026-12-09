@@ -259,7 +259,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = at ?? player.state.position.inMilliseconds / 1000;
     final fit = _fitAt(k, pos);
     // Not measured near here yet: the last measure (or 0) for now, measure in the background.
-    final near = _fits[k]?.any((f) => (pos - f.x - 20).abs() < _remeasureEvery) ?? false;
+    final near = _fits[k]?.any((f) => (pos - f.x - Aligner.half).abs() < _remeasureEvery) ?? false;
     if (started && !near) _measure(from, me, pos);
     return fit?.shiftAt(pos) ?? 0;
   }
@@ -267,7 +267,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Friends on different players: the one on player A sends the loudness line of its video around
   // a moment, the one on B looks for it in its own. Nobody has to open the other's player (which
   // may not load on this device at all).
-  final _fpWait = <String, Completer<List<double>>>{};
+  final _fpWait = <String, Completer<(List<double>, double?)>>{};
   bool _fpBusy = false;
 
   void _onAlign(String event, String from, Map p) async {
@@ -301,7 +301,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round(), 'wide': wide});
         if (!party.active) return;
         if (line.length >= 150) {
-          party.send('fp', {...base, 'v': [for (final x in line) (x * 10).round()]});
+          // Where the line begins, by this app's own lengths (the asker's version may differ).
+          final from = wide ? Aligner.searchFrom(at) : Aligner.knownFrom(at);
+          party.send('fp', {...base, 'from': from, 'v': [for (final x in line) (x * 10).round()]});
         } else {
           refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
         }
@@ -327,21 +329,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final w = _fpWait['${p['prov']}|${at.round()}${p['wide'] == true ? '|w' : ''}'];
       if (w == null || w.isCompleted) return;
       if (p['v'] is List) {
-        w.complete([for (final x in p['v'] as List) (x as num) / 10]);
+        w.complete(([for (final x in p['v'] as List) (x as num) / 10], (p['from'] as num?)?.toDouble()));
       } else {
         // The friend says why it couldn't (shown in this device's log).
         Diag.log('align', 'fp-refused', {'why': '${p['err']}'});
-        w.complete(const []);
+        w.complete((const <double>[], null));
       }
     }
   }
 
   /// The loudness line of player [from] around [at], from a friend in the room who plays it.
   /// [wide]: the long line to search in (see [Aligner.search]) instead of the 40 s around [at].
-  Future<List<double>?> _askFriend(Provider from, double at, {bool wide = false}) async {
+  /// With it, where the friend's line begins (null from versions that don't say).
+  Future<(List<double>, double?)?> _askFriend(Provider from, double at, {bool wide = false}) async {
     if (!party.active) return null;
     final key = '${from.name}|${at.round()}${wide ? '|w' : ''}';
-    final c = _fpWait[key] = Completer<List<double>>();
+    final c = _fpWait[key] = Completer<(List<double>, double?)>();
     party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at, if (wide) 'wide': true});
     try {
       return await c.future.timeout(Duration(seconds: wide ? 100 : 75));
@@ -402,6 +405,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (party.active) _alignSince ??= DateTime.now();
     final ep = episode.id;
     final before = _fitAt(k, at);
+    // The first measure no earlier than [Aligner.firstAt]: its fit holds back to the start too.
+    if (before == null && at < Aligner.firstAt) at = Aligner.firstAt;
     final guess = before?.map(at) ?? at;
     Fit? got;
     try {
@@ -434,11 +439,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } else {
           // The other player doesn't open here: its line comes from a friend who plays it.
           final res = await Future.wait([_askFriend(from, at), Aligner.search(b, guess)]);
-          final la = res[0];
-          if (la == null || la.isEmpty) {
+          final la = res[0] as (List<double>, double?)?;
+          if (la == null || la.$1.isEmpty) {
             Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
           } else {
-            got = Aligner.measure(la, at, res[1]!, guess, speeds: speeds);
+            got = Aligner.measure(la.$1, at, res[1] as List<double>, guess, speeds: speeds, aFrom: la.$2);
           }
         }
       }

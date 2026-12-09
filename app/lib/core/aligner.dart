@@ -27,13 +27,20 @@ class AlignSource {
 /// No real playback: no picture, the sound goes to a file instead of the speakers.
 class Aligner {
   static const _bin = 0.1; // seconds per loudness value
-  static const _aHalf = 20.0; // the known stream: this much on both sides of the moment
+  // The known stream: this much on both sides of the moment. 60 s, not 40: on the real lines of two
+  // dubs the right place stood out as much, unrelated sound far less (0.04-0.18 instead of 0.17-0.25).
+  static const _aHalf = 30.0;
+  static double get half => _aHalf;
+
+  /// The first measure of a pair not before this moment: the very start (logos, silence, an intro
+  /// one version has and the other hasn't) matched nothing on the real lines.
+  static const firstAt = 50.0;
   static const _search = 75.0; // the other one may be off by up to this much either way
 
   static double knownFrom(double at) => max(0.0, at - _aHalf);
   static double searchFrom(double at) => max(0.0, at - _aHalf - _search);
 
-  /// The loudness line of 40 s of [a] around [at] (to compare here or to send to a friend).
+  /// The loudness line of 60 s of [a] around [at] (to compare here or to send to a friend).
   static Future<List<double>> known(AlignSource a, double at) => _loudness(a, knownFrom(at), 2 * _aHalf);
 
   /// The loudness line of [b] wide around [at], to look for the known piece in.
@@ -48,8 +55,12 @@ class Aligner {
 
   /// The same from two loudness lines: [la] made by [known] around [aAt], [lb] by [search] around
   /// [bAt]. [speeds]: only these (once a pair's speed is known); null when a line is too short.
-  static Fit? measure(List<double> la, double aAt, List<double> lb, double bAt, {List<double>? speeds}) {
-    final aFrom = knownFrom(aAt), bFrom = searchFrom(bAt);
+  /// [aFrom], [bFrom]: where the lines begin when a friend's app says so (another version may cut
+  /// them otherwise).
+  static Fit? measure(List<double> la, double aAt, List<double> lb, double bAt,
+      {List<double>? speeds, double? aFrom, double? bFrom}) {
+    aFrom ??= knownFrom(aAt);
+    bFrom ??= searchFrom(bAt);
     if (la.length < 150 || lb.length < la.length * 1.05) {
       Diag.log('align', 'short', {'a': la.length, 'b': lb.length});
       return null;
@@ -154,10 +165,10 @@ class Fit {
   Fit get inverse => Fit(y, x, 1 / speed, r, next);
 
   /// How far the peak stands out from the best place 3 s or more away from it. Two dubs share only
-  /// music and noises: the right place gave 0.2-0.3 on real lines, unrelated sound up to 0.17 (0.25
-  /// rarely), so one measure alone counts only far above that, two that agree from 0.13.
+  /// music and noises: with 60 s lines the right place gave 0.25-0.3 on real lines, unrelated sound
+  /// up to 0.18, so one measure alone counts from 0.25, two that agree from 0.13.
   double get gap => r - next;
-  bool get clear => gap >= 0.3;
+  bool get clear => gap >= 0.25;
   bool get likely => gap >= 0.13;
 
   /// The same line through both: the same speed and the same place within a second.

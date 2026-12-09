@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.7",
-          "buildVersion": "28.7",
+          "version": "2.9.16-beta.8",
+          "buildVersion": "28.8",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.7 (28.7): KINOGO through the app's proxy like ACDN and CCDN; Mac quick build starts the app without a proxy [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.8 (28.8): Room sync: 60 s lines, the first measure from 50 s on, one clear measure is taken; a friend's line says where it begins [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24481839,
+          "size": 24485060,
           "minOSVersion": "15.0"
         }
       ]

@@ -770,7 +770,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = player.state.position.inMilliseconds / 1000;
     final off = fit.map(pos) - pos;
     if (off.abs() < 1.0) return;
-    player.seek(Duration(milliseconds: (fit.map(pos) * 1000).round()));
+    player.seek(Duration(milliseconds: (fit.map(pos).clamp(0.0, double.infinity) * 1000).round()));
     _notice('Подогнал под этот плеер: ${off > 0 ? '+' : ''}${off.round()} с');
   }
 
@@ -942,6 +942,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final here = player.state.position.inMilliseconds / 1000;
     final roomAt = s.pos + (s.playing ? party.ageOf(s) : 0);
     final target = roomAt + _shiftFrom(s.prov, roomAt);
+    // The room is before where this player's version begins (the other's intro is longer: its
+    // 0:00 is 13 s before ours). A negative position is counted from the end by mpv: jumped to the
+    // end, said so to the room, and the others went there too (9.12). Waits at 0:00 instead and
+    // starts when the room gets there.
+    _startTimer?.cancel();
+    if (target < 0) {
+      final wait = -target / _baseRate;
+      Diag.log('party', 'before-start', {'target': (target * 10).round() / 10, 'playing': s.playing});
+      _hush(((wait + 3) * 1000).round());
+      if (player.state.playing) player.pause();
+      if (here > 0.3) player.seek(Duration.zero);
+      if (s.playing && !party.waitingFor.isNotEmpty) {
+        _startTimer = Timer(Duration(milliseconds: (wait * 1000).round()), () {
+          if (mounted) player.play();
+        });
+      }
+      return;
+    }
     final diff = target - here;
     // The room's player may run at another speed (KINOGO 24 frames a second, ACDN and CCDN 25:
     // 4% apart): played at 1.0 here, the gap grew 0.12 s every tick and was caught up in jerks,
@@ -985,7 +1003,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Not said to the room as a jump of this one's own (the other then jumped after it, back and
       // forth, 9.12).
       _hush(4000);
-      player.seek(Duration(milliseconds: ((target + _seekLead * _baseRate) * 1000).round()));
+      player.seek(Duration(milliseconds: ((target + _seekLead * _baseRate).clamp(0.0, double.infinity) * 1000).round()));
       _seekedAt = DateTime.now();
       _seekWasLoading = false;
       Diag.log('party', 'catch-up', {'diff': (diff * 100).round() / 100, 'lead': (_seekLead * 100).round() / 100});
@@ -1000,6 +1018,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The speed this player keeps while following the room (see [_applyRemote]).
   double _baseRate = 1.0;
+  /// Starts this player when the room reaches where its version begins (see [_applyRemote]).
+  Timer? _startTimer;
   /// How far ahead of the room a jump to catch up aims (the load time there), and when the last was.
   double _seekLead = 1.0;
   /// Since when this player plays on without a jump (see [_shiftFrom]).
@@ -1328,6 +1348,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _fade?.cancel();
     _talkTimer?.cancel();
     _loadedTimer?.cancel();
+    _startTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
     StreamResolver.late.removeListener(_lateSources);
     VeonClient.probed.removeListener(_lateSources);

@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.2",
-          "buildVersion": "28.2",
+          "version": "2.9.16-beta.3",
+          "buildVersion": "28.3",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.2 (28.2): ACDN EDL: short names for the pieces; with ACDN's 2.7 KB links the list was 2.8 MB, past what mpv reads [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.3 (28.3): Room sync to ACDN from a player that doesn't open here: the friend sends a wide line [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24475808,
+          "size": 24478528,
           "minOSVersion": "15.0"
         }
       ]

@@ -390,6 +390,7 @@ class WatchParty extends ChangeNotifier {
       case 'fp-ask':
       case 'fp-stage':
       case 'fp':
+      case 'fit':
         onAlign?.call(event, from, p);
       case 'hello':
         if (p['ask'] == true && state != null && leader) _broadcast('state', state!.toJson());

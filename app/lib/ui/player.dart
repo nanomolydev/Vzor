@@ -214,9 +214,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _fits = <String, List<Fit>>{};
   final _measuring = <String>{};
 
-  /// When a pair last couldn't be measured: not again for a minute (each try opens hidden players,
-  /// and a room state comes every few seconds).
+  /// When a pair can be measured again after a try that gave nothing: a minute after an error, 20 s
+  /// after an unsure answer (the next one may agree with it). Each try opens hidden players, and a
+  /// room state comes every few seconds.
   final _measureFailed = <String, DateTime>{};
+
+  /// When this episode's first measure in a room began, and whether an automatic report went out
+  /// because none was taken for minutes (the friend's log is the one nobody can read otherwise).
+  DateTime? _alignSince;
+  bool _alignReported = false;
 
   /// A pair's last measures that were likely but not clear (see [Fit.likely]).
   final _unsure = <String, List<Fit>>{};
@@ -265,10 +271,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _fpBusy = false;
 
   void _onAlign(String event, String from, Map p) async {
-    if (p['at'] is! num) return;
-    final at = (p['at'] as num).toDouble();
+    if (event != 'fit' && p['at'] is! num) return;
+    final at = (p['at'] as num?)?.toDouble() ?? 0;
     if (event == 'fp-ask') {
-      final base = {'url': p['url'], 'ep': p['ep'], 'prov': p['prov'], 'at': at};
+      // "wide" goes back in every answer: the asker waits under a key with it.
+      final base = {'url': p['url'], 'ep': p['ep'], 'prov': p['prov'], 'at': at, if (p['wide'] == true) 'wide': true};
       // Every refusal is said out loud: the asker's log is the only one anybody reads.
       void refuse(String why) {
         Diag.log('align', 'fp-refuse', {'why': why});
@@ -294,7 +301,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round(), 'wide': wide});
         if (!party.active) return;
         if (line.length >= 150) {
-          party.send('fp', {...base, 'wide': wide, 'v': [for (final x in line) (x * 10).round()]});
+          party.send('fp', {...base, 'v': [for (final x in line) (x * 10).round()]});
         } else {
           refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
         }
@@ -303,6 +310,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } finally {
         _fpBusy = false;
       }
+    } else if (event == 'fit') {
+      // A friend measured a pair of players: the same scenes for this device too.
+      final f = Provider.values.where((x) => x.name == p['from']).firstOrNull;
+      final t = Provider.values.where((x) => x.name == p['to']).firstOrNull;
+      if (f == null || t == null || p['url'] != widget.media.url || p['ep'] != episode.id) return;
+      if (p['x'] is! num || p['y'] is! num || p['speed'] is! num) return;
+      double n(Object? v) => v is num ? v.toDouble() : 0;
+      final fit = Fit(n(p['x']), n(p['y']), n(p['speed']), n(p['r']), n(p['next']));
+      Diag.log('align', 'fit-got', {'from': f.name, 'to': t.name, 'fit': '$fit'});
+      _addFit(_offKey(f, t), fit);
+      _addFit(_offKey(t, f), fit.inverse);
     } else if (event == 'fp-stage') {
       Diag.log('align', 'fp-stage', {'stage': '${p['stage']}'});
     } else {
@@ -378,9 +396,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// an earlier measure of the pair it looks where that one says the scene should be, at its speed.
   Future<Fit?> _measure(Provider from, Provider to, double at) async {
     final k = _offKey(from, to);
-    final failed = _measureFailed[k];
-    if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return null;
+    final notBefore = _measureFailed[k];
+    if (notBefore != null && DateTime.now().isBefore(notBefore)) return null;
     if (!_measuring.add(k)) return null;
+    if (party.active) _alignSince ??= DateTime.now();
     final ep = episode.id;
     final before = _fitAt(k, at);
     final guess = before?.map(at) ?? at;
@@ -401,15 +420,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (a != null) {
           fit = await Aligner.offset(b, a, guess, bAt: at, speeds: back);
         } else {
-          // The other player doesn't open here: the friend who plays it sends a wide line of it,
-          // and the short ACDN piece is looked for in it.
-          final res = await Future.wait([Aligner.known(b, guess), _askFriend(from, at, wide: true)]);
-          final wideLine = res[1];
-          if (wideLine == null || wideLine.isEmpty) {
-            Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
-          } else {
-            fit = Aligner.measure(res[0]!, guess, wideLine, at, speeds: back);
-          }
+          // The other player doesn't open here: the friend who plays it measures (it asks for the
+          // short ACDN line, cheap here, and searches its own player, fast there) and sends the
+          // result ("fit"). Asking it for a wide line too made its phone decode two long pieces
+          // at once, and neither came in time.
+          Diag.log('align', 'friend-measures', {'from': from.name});
         }
         got = fit?.inverse;
       } else {
@@ -450,7 +465,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     if (take == null) {
-      _measureFailed[k] = DateTime.now();
+      _measureFailed[k] = DateTime.now().add(got != null && got.likely ? const Duration(seconds: 20) : const Duration(minutes: 1));
+      _reportIfStuck();
       return null;
     }
     if (!mounted || ep != episode.id) return null;
@@ -458,7 +474,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _addFit(k, take);
     _addFit(_offKey(to, from), take.inverse);
     _unsure.remove(k);
+    // The friend on the other player takes it too (the same pair the other way round).
+    if (party.active) {
+      party.send('fit', {
+        'url': widget.media.url,
+        'ep': episode.id,
+        'from': from.name,
+        'to': to.name,
+        'x': take.x,
+        'y': take.y,
+        'speed': take.speed,
+        'r': take.r,
+        'next': take.next,
+      });
+    }
     return take;
+  }
+
+  /// No measure taken 6 minutes after the first try in a room: this device's log goes out by itself.
+  void _reportIfStuck() {
+    final since = _alignSince;
+    if (_alignReported || since == null || !party.active) return;
+    if (DateTime.now().difference(since) < const Duration(minutes: 6)) return;
+    _alignReported = true;
+    Diag.log('align', 'stuck', {'since': since.toIso8601String()});
+    FeedbackSender.send(
+      kind: FeedbackKind.bug,
+      message: 'Авто: комната не подогналась за 6 минут (${Platform.operatingSystem})',
+      attachDiagnostics: true,
+    ).catchError((Object e) => Diag.log('align', 'auto-report-failed', {'error': '$e'}));
   }
 
   /// After switching players at [at]: once the new one plays, move it to the same scene.

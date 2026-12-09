@@ -34,13 +34,16 @@ pkill -x Vzor 2>/dev/null || true
 step closed
 OUT=$(mktemp -d /tmp/vzdart.XXXXXX)
 cd app
-"$FLUTTER" pub get >/dev/null
+"$FLUTTER" pub get --offline >/dev/null 2>&1 || "$FLUTTER" pub get >/dev/null
+step "pub get"
+SDK=$(xcrun --sdk macosx --show-sdk-path)
+step sdk
 # pub get rewrites these the way this Flutter writes them (order, test_api); keep the checkout as it was.
 git checkout -- pubspec.lock macos/Flutter/GeneratedPluginRegistrant.swift linux/flutter windows/flutter 2>/dev/null || true
 # What Xcode's "Flutter Assemble" phase runs for a release build.
 "$FLUTTER" assemble --no-version-check --output="$OUT/" -dTargetPlatform=darwin \
   -dTargetFile=lib/main.dart -dBuildMode=release -dConfiguration=Release -dDarwinArchs=arm64 \
-  -dSdkRoot="$(xcrun --sdk macosx --show-sdk-path)" -dTreeShakeIcons=true -dAction=build \
+  -dSdkRoot="$SDK" -dTreeShakeIcons=true -dAction=build \
   release_macos_bundle_flutter_assets 2>&1 | grep -v -e inappwebview -e '^$' -e 'tree-shaken' || true
 [ -f "$OUT/App.framework/Versions/A/App" ] || { echo "Dart build failed" >&2; exit 1; }
 cd ..

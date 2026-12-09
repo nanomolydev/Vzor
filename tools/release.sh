@@ -68,7 +68,7 @@ sleep 2; pkill -x Vzor 2>/dev/null || true; sleep 1
 rm -rf /tmp/Vzor-old.app
 mv /Applications/Vzor.app /tmp/Vzor-old.app
 ditto "$NEW" /Applications/Vzor.app
-open -a /Applications/Vzor.app
+env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY -u NODE_USE_ENV_PROXY open -a /Applications/Vzor.app
 
 gh release upload flutter-latest -R "$REPO" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg" --clobber
 gh release download flutter-latest -R "$REPO" -p latest.json -O "$OUT/old.json" --clobber 2>/dev/null || echo '{}' > "$OUT/old.json"

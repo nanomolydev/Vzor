@@ -21,6 +21,19 @@ class MediaProxy {
     ..connectionTimeout = const Duration(seconds: 15)
     ..autoUncompress = false;
 
+  /// The same over IPv4 only, for KINOGO's (kinoton) servers: their IPv6 addresses often hang.
+  final _v4 = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 15)
+    ..autoUncompress = false
+    ..connectionFactory = (uri, proxyHost, proxyPort) async {
+      final addrs = await InternetAddress.lookup(uri.host, type: InternetAddressType.IPv4);
+      if (addrs.isEmpty) throw const SocketException('no IPv4 address');
+      final port = uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
+      final task = await Socket.startConnect(addrs.first, port);
+      if (uri.scheme != 'https') return task;
+      return ConnectionTask.fromSocket(task.socket.then((s) => SecureSocket.secure(s, host: uri.host)), task.cancel);
+    };
+
   /// The first requests after a start, logged with their timings; see [trace].
   int _traceLeft = 0;
   DateTime _traceFrom = DateTime(2000);
@@ -694,7 +707,9 @@ class MediaProxy {
     for (var attempt = 0; attempt < 4; attempt++) {
       if (attempt > 0) await Future.delayed(Duration(milliseconds: 500 * attempt));
       try {
-        final req = head ? await _client.headUrl(Uri.parse(url)) : await _client.getUrl(Uri.parse(url));
+        final u = Uri.parse(url);
+        final c = u.host.endsWith('kinoton.cc') ? _v4 : _client;
+        final req = head ? await c.headUrl(u) : await c.getUrl(u);
         headers.forEach(req.headers.set);
         req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
         if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);

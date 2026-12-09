@@ -386,9 +386,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The hidden player that measures goes through the app like the visible one: its own HTTPS
   /// breaks on CCDN's and ACDN's servers, and CCDN's DASH wants the headers on every piece.
-  /// Straight, it heard nothing (0 seconds of sound) and the room never lined up.
+  /// Straight, it heard nothing (0 seconds of sound) and the room never lined up; on the phone
+  /// KINOGO's file gave "no sound file" the same way.
   Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h) async {
-    if (p != Provider.collaps && p != Provider.veon && p != Provider.alloha) return AlignSource(url, h);
     return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {});
   }
 
@@ -1275,12 +1275,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A source that is plainly dead fails sooner through the player's error.
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     var headers = acdnHeaders ?? Net.headers(o.provider);
-    // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
-    // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
-    // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
-    if (!o.offline &&
-        !o.progressive &&
-        (o.provider == Provider.collaps || o.provider == Provider.veon || o.provider == Provider.alloha)) {
+    // Every player through the app: the player's own HTTPS hangs on CCDN's and ACDN's servers
+    // (ACDN's drop connections mid-piece, the player reconnects to the wrong place and waits
+    // minutes when one gets stuck), VEON's answers 500 now and then, KINOGO's file breaks off
+    // mid-episode ("ffurl_read") and the player opened it again. The app's proxy goes on from the
+    // same byte instead, unseen by the player (see MediaProxy).
+    if (!o.offline && !o.progressive) {
       // ACDN begins where the playlist says, not by the player's jump (see MediaProxy.wrap).
       if (o.provider == Provider.alloha) {
         url = await MediaProxy.shared.wrap(url, headers, gentle: true);

@@ -66,5 +66,8 @@ rm -rf /tmp/Vzor-old.app
 mv "$APP" /tmp/Vzor-old.app
 ditto "$NEW" "$APP"
 rm -rf "$OUT"
-open -a "$APP"
+# The app gets the environment of whoever starts it: a proxy set in this shell (an agent's sandbox
+# one answers "500 Unable to connect" to most video servers) broke CCDN and KINOGO here.
+env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY \
+  -u no_proxy -u NO_PROXY -u NODE_USE_ENV_PROXY open -a "$APP"
 echo "Installed and started in $(( $(date +%s) - T0 ))s ($(git log --oneline -1 | cut -c1-70))"

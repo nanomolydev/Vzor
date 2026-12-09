@@ -527,6 +527,54 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // ---- voice: film quieter while someone speaks, pause on long talks
   double _volume = 100;
+
+  /// The film's own volume set in the player (0-100), under the quieting while someone speaks.
+  /// During a call the iPhone's buttons set the call's volume, which never goes down to zero: the
+  /// film could not be made silent.
+  double _filmVolume = 100;
+  void _applyVolume() => player.setVolume(_volume * _filmVolume / 100);
+
+  void _volumeSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1E),
+      builder: (context) => StatefulBuilder(
+        builder: (context, set) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Громкость фильма', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              const Text('Голоса в звонке не меняются', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              Row(children: [
+                IconButton(
+                  tooltip: _filmVolume == 0 ? 'Включить звук' : 'Без звука',
+                  icon: Icon(_filmVolume == 0 ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill, color: Colors.white),
+                  onPressed: () {
+                    set(() => _filmVolume = _filmVolume == 0 ? 100 : 0);
+                    _applyVolume();
+                    if (mounted) setState(() {});
+                  },
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _filmVolume,
+                    max: 100,
+                    onChanged: (v) {
+                      set(() => _filmVolume = v);
+                      _applyVolume();
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
+                SizedBox(width: 40, child: Text('${_filmVolume.round()}', style: const TextStyle(color: Colors.white70))),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
   Timer? _fade, _talkTimer;
   bool _autoPaused = false;
   DateTime _lastTalk = DateTime(2000);
@@ -545,7 +593,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final step = target < _volume ? 10.0 : 3.0;
     _fade = Timer.periodic(const Duration(milliseconds: 30), (t) {
       _volume = _volume < target ? (_volume + step).clamp(0, target) : (_volume - step).clamp(target, 100);
-      player.setVolume(_volume);
+      _applyVolume();
       if (_volume == target) {
         t.cancel();
         _fade = null;
@@ -1744,6 +1792,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                 );
               },
+            ),
+          if (party.active && Voice.shared.on)
+            IconButton(
+              style: dense,
+              tooltip: 'Громкость фильма',
+              onPressed: _volumeSheet,
+              icon: Icon(_filmVolume == 0 ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill, color: Colors.white),
             ),
           if (party.active)
             IconButton(style: dense, 

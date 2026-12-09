@@ -308,17 +308,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Where this player began playing on after the last jump or opening.
   double? _playedFrom;
 
-  /// ACDN: the moment whose line [Aligner.known] can read without asking ACDN for anything: the
-  /// middle of the last minute played on without a jump (the proxy still holds those pieces).
-  /// ACDN gives the app only pieces near where its player is: a line from elsewhere (the asker
-  /// wanted 20-80 s while this one was at 13 s) got no sound at all. Null until a minute played.
+  /// ACDN: the moment whose line [Aligner.known] can read without asking ACDN for anything: 60 s
+  /// whose pieces the proxy holds already (played lately, a jump or not). ACDN gives the app only
+  /// pieces near where its player is: a line from elsewhere got no sound at all. Asking for a
+  /// minute played on without a jump never came while the room jumped about.
   double? _acdnPlayedMoment() {
-    final from = _playedFrom;
-    if (from == null || !started) return null;
+    if (!started) return null;
     final pos = player.state.position.inMilliseconds / 1000;
-    final at = pos - 2 - Aligner.half;
-    if (at - Aligner.half < from || at < Aligner.firstAt) return null;
-    return at;
+    return MediaProxy.shared.keptMoment(pos, Aligner.half, Aligner.firstAt);
   }
 
   /// Waits (up to [limit]) for [_acdnPlayedMoment].

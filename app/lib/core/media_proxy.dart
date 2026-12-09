@@ -421,6 +421,7 @@ class MediaProxy {
       if (variant != null) list = await _get(variant);
       final text = edlOf(list, _shorten);
       if (text == null) return null;
+      _acdnPieces = _piecesOf(list);
       final f = File('$dir/acdn-${address.hashCode & 0x7fffffff}.edl');
       await f.writeAsString(text);
       return f.path;
@@ -428,6 +429,55 @@ class MediaProxy {
       Diag.log('proxy', 'edl-failed', {'error': '$e'});
       return null;
     }
+  }
+
+  /// The pieces of the ACDN stream playing: where each begins and ends, and its source link (the
+  /// key of [_kept]).
+  List<(double, double, String)> _acdnPieces = const [];
+
+  List<(double, double, String)> _piecesOf(String list) {
+    final out = <(double, double, String)>[];
+    var t = 0.0;
+    double? len;
+    for (final l in const LineSplitter().convert(list)) {
+      final x = l.trim();
+      if (x.startsWith('#EXTINF:')) {
+        len = double.tryParse(x.substring(8).split(',').first.trim());
+      } else if (x.isNotEmpty && !x.startsWith('#') && len != null) {
+        final seg = Uri.tryParse(x)?.pathSegments ?? const [];
+        String? up;
+        if (seg.length >= 3 && seg[0] == 'm') {
+          try {
+            up = utf8.decode(base64Url.decode(seg[2]));
+          } catch (_) {}
+        }
+        out.add((t, t + len, up ?? x));
+        t += len;
+        len = null;
+      }
+    }
+    return out;
+  }
+
+  /// A moment of the playing ACDN stream whose [half] seconds on both sides are all held here
+  /// already, so the hidden measuring player reads them without asking ACDN for anything (it
+  /// gives the app only pieces near where its player is). The nearest before [pos], not earlier
+  /// than [notBefore]; null when there is none.
+  double? keptMoment(double pos, double half, double notBefore) {
+    bool held(double from, double to) {
+      var any = false;
+      for (final p in _acdnPieces) {
+        if (p.$2 <= from || p.$1 >= to) continue;
+        if (!_kept.containsKey(p.$3)) return false;
+        any = true;
+      }
+      return any;
+    }
+
+    for (var c = pos - half; c >= notBefore && c > pos - 600; c -= 2) {
+      if (held(c - half, c + half)) return c;
+    }
+    return null;
   }
 
   /// Short names for this server's addresses: ACDN's links are about 2.7 KB each, and an EDL of

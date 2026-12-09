@@ -304,6 +304,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // a moment, the one on B looks for it in its own. Nobody has to open the other's player (which
   // may not load on this device at all).
   final _fpWait = <String, Completer<(List<double>, double?)>>{};
+
+  /// Where this player began playing on after the last jump or opening.
+  double? _playedFrom;
+
+  /// ACDN: the moment whose line [Aligner.known] can read without asking ACDN for anything: the
+  /// middle of the last minute played on without a jump (the proxy still holds those pieces).
+  /// ACDN gives the app only pieces near where its player is: a line from elsewhere (the asker
+  /// wanted 20-80 s while this one was at 13 s) got no sound at all. Null until a minute played.
+  double? _acdnPlayedMoment() {
+    final from = _playedFrom;
+    if (from == null || !started) return null;
+    final pos = player.state.position.inMilliseconds / 1000;
+    final at = pos - 2 - Aligner.half;
+    if (at - Aligner.half < from || at < Aligner.firstAt) return null;
+    return at;
+  }
+
+  /// Waits (up to [limit]) for [_acdnPlayedMoment].
+  Future<double?> _acdnMoment({Duration limit = const Duration(seconds: 90)}) async {
+    final end = DateTime.now().add(limit);
+    while (mounted) {
+      final m = _acdnPlayedMoment();
+      if (m != null) return m;
+      if (DateTime.now().isAfter(end)) return null;
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return null;
+  }
   bool _fpBusy = false;
 
   void _onAlign(String event, String from, Map p) async {
@@ -332,13 +360,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       try {
         final id = player.state.track.audio.id;
         final me = AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id);
-        final line = await (wide ? Aligner.search(me, at) : Aligner.known(me, at))
+        // ACDN: not the asked moment but the minute just played (see _acdnPlayedMoment); the
+        // answer says where it begins and the asker looks for it there.
+        var moment = at;
+        if (_playingProv == Provider.alloha && !wide) {
+          final m = await _acdnMoment();
+          if (m == null) return refuse('ACDN ещё не проиграл минуту подряд');
+          moment = m;
+        }
+        final line = await (wide ? Aligner.search(me, moment) : Aligner.known(me, moment))
             .timeout(const Duration(seconds: 70), onTimeout: () => const <double>[]);
-        Diag.log('align', 'fp-sent', {'n': line.length, 'at': at.round(), 'wide': wide});
+        Diag.log('align', 'fp-sent', {'n': line.length, 'at': moment.round(), 'asked': at.round(), 'wide': wide});
         if (!party.active) return;
         if (line.length >= 150) {
           // Where the line begins, by this app's own lengths (the asker's version may differ).
-          final from = wide ? Aligner.searchFrom(at) : Aligner.knownFrom(at);
+          final from = wide ? Aligner.searchFrom(moment) : Aligner.knownFrom(moment);
           party.send('fp', {...base, 'lineFrom': from, 'v': [for (final x in line) (x * 10).round()]});
         } else {
           refuse('звук не снялся: ${line.length} из 400 (${Aligner.lastError ?? 'без ошибки'})');
@@ -383,7 +419,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final c = _fpWait[key] = Completer<(List<double>, double?)>();
     party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at, if (wide) 'wide': true});
     try {
-      return await c.future.timeout(Duration(seconds: wide ? 100 : 75));
+      // An ACDN friend may first wait to have played a minute on (see _acdnMoment).
+      return await c.future.timeout(Duration(seconds: wide ? 100 : 170));
     } on TimeoutException {
       Diag.log('align', 'fp-timeout', {'prov': from.name});
       return null;
@@ -460,7 +497,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final back = before == null ? null : [1 / before.speed];
         Fit? fit;
         if (a != null) {
-          fit = await Aligner.offset(b, a, guess, bAt: at, speeds: back);
+          // From ACDN only the minute just played (see _acdnPlayedMoment), the other player
+          // searched where it should be.
+          final m = _acdnPlayedMoment();
+          if (m == null) {
+            Diag.log('align', 'acdn-wait', {'from': _playedFrom?.round()});
+          } else {
+            final other = before?.inverse.map(m) ?? m;
+            fit = await Aligner.offset(b, a, m, bAt: other, speeds: back);
+          }
         } else {
           // The other player doesn't open here: the friend who plays it measures (it asks for the
           // short ACDN line, cheap here, and searches its own player, fast there) and sends the
@@ -474,13 +519,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (a != null) {
           got = await Aligner.offset(a, b, at, bAt: guess, speeds: speeds);
         } else {
-          // The other player doesn't open here: its line comes from a friend who plays it.
-          final res = await Future.wait([_askFriend(from, at), Aligner.search(b, guess)]);
-          final la = res[0] as (List<double>, double?)?;
+          // The other player doesn't open here: its line comes from a friend who plays it. Its
+          // moment may differ from the one asked (ACDN sends the minute it just played): this
+          // player is searched around where that one is.
+          final la = await _askFriend(from, at);
           if (la == null || la.$1.isEmpty) {
             Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
           } else {
-            got = Aligner.measure(la.$1, at, res[1] as List<double>, guess, speeds: speeds, aFrom: la.$2);
+            final aAt = la.$2 == null ? at : la.$2! + Aligner.half;
+            final aGuess = _fitAt(k, aAt)?.map(aAt) ?? aAt;
+            final lb = await Aligner.search(b, aGuess);
+            got = Aligner.measure(la.$1, aAt, lb, aGuess, speeds: speeds, aFrom: la.$2);
           }
         }
       }
@@ -883,6 +932,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _watchSeek(Duration p) {
     final now = DateTime.now();
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
+    if (jump > 2500 || _playedFrom == null) _playedFrom = p.inMilliseconds / 1000;
     _lastPos = p;
     _lastPosAt = now;
     final room = _roomPos();

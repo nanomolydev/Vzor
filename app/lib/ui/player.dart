@@ -663,34 +663,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  DateTime _acdnReopened = DateTime(2000);
-
-  /// Where the ACDN stream now open starts (its list leaves out the pieces before).
-  Duration _acdnFrom = Duration.zero;
-  int _acdnSeeking = 0;
   int _acdnTicks = 0;
 
-  /// ACDN, twice a second. A jump past what the player holds makes ffmpeg jump inside ACDN's
-  /// stream, where it reads the pieces with the earlier pieces' layout ("Invalid NAL unit size")
-  /// and stays "seeking" with no picture. So a jump that is still seeking after a second opens
-  /// the stream again from there, with a list that starts at that piece (MediaProxy.skipTo).
-  /// A jump inside what is loaded is over at once and is left alone.
   Future<void> _acdnWatch() async {
-    if (!mounted || !started || _opening || current?.provider != Provider.alloha) {
-      _acdnSeeking = 0;
-      return;
-    }
-    if (++_acdnTicks % 6 == 0) unawaited(_acdnState());
-    final seeking = await _prop('seeking') == 'yes';
-    _acdnSeeking = seeking ? _acdnSeeking + 1 : 0;
-    if (_acdnSeeking < 3 || DateTime.now().difference(_acdnReopened) < const Duration(seconds: 3)) return;
-    final to = double.tryParse(await _prop('time-pos') ?? '');
-    if (to == null || !mounted || _opening) return;
-    _acdnSeeking = 0;
-    _acdnReopened = DateTime.now();
-    final at = Duration(milliseconds: (to * 1000).round());
-    Diag.log('player', 'acdn-jump', {'to': at.inSeconds});
-    unawaited(_openOption(at: at, quiet: true, jump: true));
+    if (!mounted || !started || current?.provider != Provider.alloha) return;
+    if (++_acdnTicks % 6 == 0) await _acdnState();
   }
 
   /// ACDN: where the player is and what it holds (every 3 s), to see where it stands still.
@@ -708,15 +685,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _watchSeek(Duration p) {
     final now = DateTime.now();
     final jump = (p - _lastPos).inMilliseconds.abs() - now.difference(_lastPosAt).inMilliseconds;
-    // ACDN: a jump back before where the open stream starts has no pieces there (the player
-    // lands back on the start): it opens again from that place.
-    if (current?.provider == Provider.alloha && started && !_opening && jump > 2000 &&
-        p < _acdnFrom - const Duration(seconds: 2) &&
-        now.difference(_acdnReopened) > const Duration(seconds: 3)) {
-      _acdnReopened = now;
-      Diag.log('player', 'acdn-back', {'to': p.inSeconds, 'from': _acdnFrom.inSeconds});
-      unawaited(_openOption(at: p, quiet: true, jump: true));
-    }
     _lastPos = p;
     _lastPosAt = now;
     final room = _roomPos();
@@ -751,10 +719,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Rotation and the system bars are set by PlayerHost: full screen or the small window.
     _configureMpv();
     subs.add(player.stream.log.listen((l) {
-      // ACDN opened mid-episode: its list's first entry stands in for the pieces before the start
-      // and is answered "not found" on purpose (MediaProxy.skipTo).
-      final gap = current?.provider == Provider.alloha && _acdnFrom > Duration.zero && l.text.contains('Segment 1 of');
-      if (l.text.contains('failed too many times, skipping') && !gap) _onPieceSkipped();
+      if (l.text.contains('failed too many times, skipping')) _onPieceSkipped();
       if (_mpvLogLeft <= 0) return;
       _mpvLogLeft--;
       Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
@@ -1138,7 +1103,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at ?? (resume == null ? null : Duration(milliseconds: (resume * 1000).round())));
   }
 
-  Future<void> _openOption({Duration? at, bool quiet = false, bool jump = false}) async {
+  Future<void> _openOption({Duration? at, bool quiet = false}) async {
     final o = current;
     _placeNow = at ?? Duration.zero;
     started = false;
@@ -1159,10 +1124,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     setState(() {
       error = null;
-      status = jump ? 'Перематываю на ${_clock(at!.inMilliseconds / 1000)}…' : quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
+      status = quiet ? 'Связь пропала, подключаюсь снова…' : 'Загружаю ${o.label}…';
     });
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label, 'at': at?.inSeconds});
-    _acdnFrom = o.provider == Provider.alloha && !o.offline ? (at ?? Duration.zero) : Duration.zero;
     var url = o.url;
     Map<String, String>? acdnHeaders;
     if (o.lazy) {
@@ -1208,7 +1172,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A source that is plainly dead fails sooner through the player's error.
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     var headers = acdnHeaders ?? Net.headers(o.provider);
-    var startInList = false;
     // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
     // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
     // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
@@ -1217,8 +1180,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         (o.provider == Provider.collaps || o.provider == Provider.veon || o.provider == Provider.alloha)) {
       // ACDN begins where the playlist says, not by the player's jump (see MediaProxy.wrap).
       if (o.provider == Provider.alloha) {
-        url = await MediaProxy.shared.wrap(url, headers, gentle: true, start: at);
-        startInList = at != null && at > Duration.zero;
+        url = await MediaProxy.shared.wrap(url, headers, gentle: true);
         // Route ACDN playlist (.m3u8) requests through the live WebView so they use the same
         // network path as the ACDN iframe (avoids 403 when Dart's HttpClient differs).
         MediaProxy.shared.acdnPlaylistFetch = AllohaClient.fetchPlaylistViaWebView;
@@ -1226,6 +1188,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         MediaProxy.shared.acdnFetch = AllohaClient.fetchViaPlayer;
         AllohaClient.position = () => player.state.position;
         AllohaClient.startReports();
+        // Its pieces one by one (MediaProxy.edl): jumps then stay in the same file.
+        url = await MediaProxy.shared.edl(url, Directory.systemTemp.path) ?? url;
       } else {
         // Switching away from ACDN: release the WebView.
         MediaProxy.shared.acdnPlaylistFetch = null;
@@ -1253,15 +1217,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ('cache-secs', gentle ? '20' : '120'),
         ('demuxer-readahead-secs', gentle ? '20' : '1'),
         ('demuxer-max-bytes', gentle ? '${12 << 20}' : '${96 << 20}'),
-        // ACDN's later start (MediaProxy.skipTo) keeps the episode's own times: no moving to 0.
-        ('rebase-start-time', gentle ? 'no' : 'yes'),
       ]) {
         try {
           await np.setProperty(k, v);
         } catch (_) {}
       }
     }
-    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: startInList ? null : at));
+    await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
     } finally {
       if (current == o) _opening = false;
     }

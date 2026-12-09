@@ -38,7 +38,6 @@ class MediaProxy {
   Future<String?> Function(String url)? acdnPlaylistFetch;
 
   /// Where the playlists of a key say to begin.
-  final _starts = <String, Duration>{};
 
   /// Keys of [wrap]'s gentle sources.
   final _gentle = <String>{};
@@ -102,25 +101,14 @@ class MediaProxy {
   /// The address the player opens instead of [url], or [url] when the server isn't up.
   /// [gentle]: a source that punishes many requests at once (ACDN refuses the address and browser
   /// name for a while): requests spaced out, nothing fetched ahead.
-  ///
-  /// [start]: the playlists say to begin there (#EXT-X-START), so the player starts at that piece
-  /// instead of reading the first ones and jumping (its jump in ACDN's pieces broke the picture and
-  /// it never got there).
-  Future<String> wrap(String url, Map<String, String> headers, {bool gentle = false, Duration? start}) async {
+  Future<String> wrap(String url, Map<String, String> headers, {bool gentle = false}) async {
     try {
       await ensure();
     } catch (e) {
       Diag.log('proxy', 'start-failed', {'error': '$e'});
       return url;
     }
-    var key = _keyOf(headers);
-    if (start != null && start > Duration.zero) {
-      // A key of its own: the same source opened later from elsewhere must not start here.
-      final k = '$key.${start.inSeconds}';
-      _headers[k] = _headers[key]!;
-      _starts[k] = start;
-      key = k;
-    }
+    final key = _keyOf(headers);
     if (gentle) _gentle.add(key);
     // A DASH manifest by a path that keeps the source's own: its pieces' links are relative to it
     // or templates ("…/seg-$Number$.m4s") that only work as paths.
@@ -179,10 +167,6 @@ class MediaProxy {
       } catch (_) {}
     }
     if (url == null || headers == null) {
-      res.statusCode = HttpStatus.notFound;
-      return res.close();
-    }
-    if (url.endsWith('/$gapName')) {
       res.statusCode = HttpStatus.notFound;
       return res.close();
     }
@@ -401,8 +385,6 @@ class MediaProxy {
     }
     // A list of pieces without its end mark counts as a live stream, where the player can't jump.
     // All sources here are whole films and episodes.
-    final start = _starts[key];
-    if (start != null && text.contains('#EXTINF')) text = skipTo(text, start);
     if (text.contains('#EXTINF') && !text.contains('#EXT-X-ENDLIST')) {
       text = '${text.trimRight()}\n#EXT-X-ENDLIST\n';
       Diag.log('proxy', 'endlist-added', {'host': base.host, 'file': base.pathSegments.lastOrNull});
@@ -410,60 +392,60 @@ class MediaProxy {
     return utf8.encode(rewrite(text, base, (u) => _address(key, u)));
   }
 
-  /// The name of the stand-in for the pieces before a start (see [skipTo]); answered here with
-  /// "not found", which ffmpeg passes over at once.
-  static const gapName = 'vzor-gap.m4s';
+  /// ACDN for mpv as an EDL list of its pieces ("!mp4_dash"), written to a file; null when the
+  /// lists can't be read (the player then opens [address], the HLS list, as before).
+  ///
+  /// mpv opens each piece by itself with the init piece in front, as it does for YouTube's DASH.
+  /// Through ffmpeg's HLS a jump inside ACDN's pieces read them with the earlier pieces' layout
+  /// ("Invalid NAL unit size") and found no picture; from a list each jump just opens that piece,
+  /// in the same file: no restart, the bar and the picture stay.
+  Future<String?> edl(String address, String dir) async {
+    try {
+      var list = await _get(address);
+      final variant = RegExp(r'#EXT-X-STREAM-INF[^\n]*\n\s*(\S+)').firstMatch(list)?.group(1);
+      if (variant != null) list = await _get(variant);
+      final text = edlOf(list);
+      if (text == null) return null;
+      final f = File('$dir/acdn-${address.hashCode & 0x7fffffff}.edl');
+      await f.writeAsString(text);
+      return f.path;
+    } catch (e) {
+      Diag.log('proxy', 'edl-failed', {'error': '$e'});
+      return null;
+    }
+  }
 
-  /// A list of pieces that starts at the piece holding [start]: the pieces before it become one
-  /// stand-in entry as long as they are, so the timeline and the length stay the episode's.
-  /// ffmpeg's own jump inside ACDN's pieces reads them with the earlier pieces' layout
-  /// ("Invalid NAL unit size") and never finds a picture; starting on a piece is clean.
-  /// This ffmpeg also ignores #EXT-X-START.
+  Future<String> _get(String url) async {
+    final c = HttpClient()..findProxy = (_) => 'DIRECT';
+    try {
+      final r = await (await c.getUrl(Uri.parse(url))).close().timeout(const Duration(seconds: 40));
+      if (r.statusCode != 200) throw HttpException('${r.statusCode}', uri: Uri.parse(url));
+      return await r.transform(utf8.decoder).join();
+    } finally {
+      c.close();
+    }
+  }
+
+  /// An HLS list of fMP4 pieces (its links already this server's) as an mpv EDL; null when it
+  /// isn't one (no init piece, a piece without its length).
   @visibleForTesting
-  static String skipTo(String text, Duration start) {
-    final lines = const LineSplitter().convert(text);
-    final head = <String>[];
-    final pieces = <(double, List<String>)>[];
-    final tail = <String>[];
-    var entry = <String>[];
-    double? len;
-    var inPieces = false;
-    for (final l in lines) {
-      if (l.startsWith('#EXTINF:')) {
-        inPieces = true;
-        len = double.tryParse(l.substring(8).split(',').first.trim());
-      }
-      if (!inPieces) {
-        head.add(l);
-        continue;
-      }
-      if (l.startsWith('#EXT-X-ENDLIST')) {
-        tail.add(l);
-        continue;
-      }
-      entry.add(l);
-      if (l.isNotEmpty && !l.startsWith('#')) {
-        pieces.add((len ?? 0, entry));
-        entry = <String>[];
+  static String? edlOf(String list) {
+    String esc(String u) => '%${utf8.encode(u).length}%$u';
+    final init = RegExp(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"').firstMatch(list)?.group(1);
+    if (init == null) return null;
+    final out = ['# mpv EDL v0', '!mp4_dash,init=${esc(init)}'];
+    String? len;
+    for (final l in const LineSplitter().convert(list)) {
+      final t = l.trim();
+      if (t.startsWith('#EXTINF:')) {
+        len = t.substring(8).split(',').first.trim();
+      } else if (t.isNotEmpty && !t.startsWith('#')) {
+        if (len == null || double.tryParse(len) == null) return null;
+        out.add('${esc(t)},length=$len');
         len = null;
       }
     }
-    tail.insertAll(0, entry);
-    final at = start.inMilliseconds / 1000;
-    var before = 0.0;
-    var first = 0;
-    while (first < pieces.length - 1 && before + pieces[first].$1 <= at) {
-      before += pieces[first].$1;
-      first++;
-    }
-    if (first == 0) return text;
-    return [
-      ...head,
-      '#EXTINF:${before.toStringAsFixed(3)},',
-      gapName,
-      for (final p in pieces.skip(first)) ...p.$2,
-      ...tail,
-    ].join('\n');
+    return out.length > 2 ? '${out.join('\n')}\n' : null;
   }
 
   int _inspected = 0;

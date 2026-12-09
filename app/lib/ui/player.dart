@@ -261,7 +261,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Not measured near here yet: the last measure (or 0) for now, measure in the background.
     final near = _fits[k]?.any((f) => (pos - f.x - Aligner.half).abs() < _remeasureEvery) ?? false;
     if (started && !near) _measure(from, me, pos);
+    if (fit != null) _resendFit(from, me, fit);
     return fit?.shiftAt(pos) ?? 0;
+  }
+
+  /// A pair with a fit only here: say it again now and then. A friend that missed the first "fit"
+  /// (its room connection came and went) followed this device with no shift while this one followed
+  /// it with one: both jumped after each other, 13 s every time.
+  final _fitSent = <String, DateTime>{};
+  void _resendFit(Provider from, Provider to, Fit f) {
+    if (!party.active) return;
+    final k = _offKey(from, to);
+    final last = _fitSent[k];
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 15)) return;
+    _fitSent[k] = DateTime.now();
+    _sendFit(from, to, f);
+  }
+
+  void _sendFit(Provider from, Provider to, Fit f) => party.send('fit', {
+        'url': widget.media.url,
+        'ep': episode.id,
+        'from': from.name,
+        'to': to.name,
+        'x': f.x,
+        'y': f.y,
+        'speed': f.speed,
+        'r': f.r,
+        'next': f.next,
+      });
+
+  /// Whether positions from player [fromName] can be lined up here: the same player, or a fit for
+  /// the pair is known.
+  bool _canMap(String? fromName) {
+    final me = _myProv;
+    if (fromName == null || me == null || fromName == me.name) return true;
+    final from = Provider.values.where((p) => p.name == fromName).firstOrNull;
+    return from == null || (_fits[_offKey(from, me)]?.isNotEmpty ?? false);
   }
 
   // Friends on different players: the one on player A sends the loudness line of its video around
@@ -392,6 +427,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Straight, it heard nothing (0 seconds of sound) and the room never lined up; on the phone
   /// KINOGO's file gave "no sound file" the same way.
   Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h) async {
+    if (p == Provider.kinoton) return AlignSource(url, h); // see _openOption: 404 through the app
     return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {});
   }
 
@@ -481,17 +517,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _unsure.remove(k);
     // The friend on the other player takes it too (the same pair the other way round).
     if (party.active) {
-      party.send('fit', {
-        'url': widget.media.url,
-        'ep': episode.id,
-        'from': from.name,
-        'to': to.name,
-        'x': take.x,
-        'y': take.y,
-        'speed': take.speed,
-        'r': take.r,
-        'next': take.next,
-      });
+      _fitSent[k] = DateTime.now();
+      _sendFit(from, to, take);
     }
     return take;
   }
@@ -689,6 +716,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (explicit && s.playing) _autoPaused = false;
     final want = s.playing && !hold;
     if (want != player.state.playing) want ? player.play() : player.pause();
+    // Another player and no fit for it here yet: its clock is not this one's. Only what someone
+    // did (a pause, a jump) is followed; keeping up is left to whoever knows the fit, or both
+    // chase each other.
+    if (!explicit && !_canMap(s.prov)) return;
     if (!s.playing) {
       // Paused: the same frame as the one who paused.
       if (diff.abs() > 0.04) player.seek(Duration(milliseconds: (target * 1000).round()));
@@ -1328,12 +1359,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A source that is plainly dead fails sooner through the player's error.
     startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
     var headers = acdnHeaders ?? Net.headers(o.provider);
-    // Every player through the app: the player's own HTTPS hangs on CCDN's and ACDN's servers
-    // (ACDN's drop connections mid-piece, the player reconnects to the wrong place and waits
-    // minutes when one gets stuck), VEON's answers 500 now and then, KINOGO's file breaks off
-    // mid-episode ("ffurl_read") and the player opened it again. The app's proxy goes on from the
-    // same byte instead, unseen by the player (see MediaProxy).
-    if (!o.offline && !o.progressive) {
+    // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
+    // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
+    // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
+    // Not KINOGO: through the app its storage answered 404 to every file the player opened fine.
+    if (!o.offline && !o.progressive && o.provider != Provider.kinoton) {
       // ACDN begins where the playlist says, not by the player's jump (see MediaProxy.wrap).
       if (o.provider == Provider.alloha) {
         url = await MediaProxy.shared.wrap(url, headers, gentle: true);

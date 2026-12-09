@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.20",
-          "buildVersion": "28.20",
+          "version": "2.9.16-beta.21",
+          "buildVersion": "28.21",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.20 (28.20): Room: one leader, followers at the pair's speed, no waiting for each other for good [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.21 (28.21): Room: betas send their log by themselves; the self-check leaves a Vzor in use alone [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24514369,
+          "size": 24514828,
           "minOSVersion": "15.0"
         }
       ]

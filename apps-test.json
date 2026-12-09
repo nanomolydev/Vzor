@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.13",
-          "buildVersion": "28.13",
+          "version": "2.9.16-beta.14",
+          "buildVersion": "28.14",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.13 (28.13): ACDN downloads wait while ACDN plays [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.14 (28.14): Room sync with ACDN: any minute the proxy holds, not only one played without a jump [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24491143,
+          "size": 24487735,
           "minOSVersion": "15.0"
         }
       ]

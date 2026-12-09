@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../core/autotest.dart';
 import '../core/diag.dart';
 import '../core/models.dart';
 import '../core/net.dart';
@@ -60,6 +61,44 @@ class PlayerScreen extends StatefulWidget {
 
   /// Joined a room: start where the room is, not where this device stopped.
   final PartyState? party;
+
+  /// The self-check (AutoTest) works the player on screen through these.
+  static _PlayerScreenState? _test;
+  static void wireAutoTest() {
+    AutoTest.makeRoom = () async {
+      final t = _test;
+      if (t == null || !t.mounted) return null;
+      return WatchParty.shared.create(t._snapshot());
+    };
+    AutoTest.seek = (secs) => _test?.player.seek(Duration(milliseconds: (secs * 1000).round()));
+    AutoTest.episode = (ep, at) {
+      final t = _test;
+      if (t == null) return;
+      final i = t.widget.episodes.indexWhere((e) => e.id == ep);
+      if (i >= 0) t._go(i, at: Duration(milliseconds: (at * 1000).round()));
+    };
+    AutoTest.where = () {
+      final t = _test;
+      if (t == null || !t.mounted) return null;
+      final me = t._myProv;
+      final from = t.party.state?.prov;
+      final other = Provider.values.where((p) => p.name == from).firstOrNull;
+      final pos = t.player.state.position.inMilliseconds / 1000;
+      final fit = other == null || me == null || other == me ? null : t._fitAt(t._offKey(other, me), pos);
+      return {
+        'started': t.started,
+        'ep': t.episode.id,
+        'pos': (pos * 100).round() / 100,
+        'prov': me?.name,
+        'playing': t.player.state.playing,
+        'roomProv': from,
+        'roomEp': t.party.state?.episode,
+        'roomPos': t._roomPos() == null ? null : (t._roomPos()! * 100).round() / 100,
+        'fit': fit?.toString(),
+        'url': t._playing?.url,
+      };
+    };
+  }
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -943,11 +982,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    if (AutoTest.on) {
+      PlayerScreen._test = this;
+      _filmVolume = 0; // two copies side by side: silent
+      _applyVolume();
+    }
     final saved = Settings.shared.choiceFor(widget.media.url);
     if (saved != null) {
       preferred = saved.provider ?? preferred;
       savedDub = saved.dub;
     }
+    if (AutoTest.provider != null) preferred = AutoTest.provider;
     // Streams with several voices in one file (CCDN): switch to the remembered one when it shows up.
     subs.add(player.stream.tracks.listen((_) {
       final want = savedDub;

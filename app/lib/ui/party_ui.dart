@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaDeviceInfo;
 import 'package:share_plus/share_plus.dart';
 
+import '../core/diag.dart';
 import '../core/links.dart';
 import '../core/models.dart';
 import '../core/party.dart';
@@ -101,6 +102,7 @@ class _PartyLoaderState extends State<PartyLoader> {
         builder: (_) => PlayerScreen(media: media, episodes: eps, start: i < 0 ? 0 : i, party: s),
       ));
     } catch (e) {
+      Diag.log('party', 'load-failed', {'error': '$e'});
       if (mounted) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
     }
   }

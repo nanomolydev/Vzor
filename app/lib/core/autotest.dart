@@ -1,0 +1,110 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+import 'diag.dart';
+import 'models.dart';
+
+/// A room check run by the app itself, two copies on one computer: VZOR_AUTOTEST holds JSON
+/// such as {"role":"host","prov":"alloha","url":"https://…","title":"…","ep":"1-8","at":120,
+/// "script":[[180,"seek",600],[300,"episode","1-7",100],[480,"quit"]]}.
+///
+/// The host opens the film on its player and makes a room, its code goes to a file; the guest
+/// waits for the file and joins on its own player. Both write where they are every 2 s
+/// ("autotest" "pos") to their own log (events-host.jsonl, events-guest.jsonl), and the host runs
+/// the script: seconds from when its video started, what to do. Normal starts never see this.
+class AutoTest {
+  static final Map<String, dynamic>? cfg = () {
+    final raw = Platform.environment['VZOR_AUTOTEST'];
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }();
+
+  static bool get on => cfg != null;
+  static String get role => '${cfg?['role'] ?? 'host'}';
+  static bool get host => role == 'host';
+
+  /// The player this copy plays (overrides the remembered choice).
+  static Provider? get provider => Provider.values.where((p) => p.name == cfg?['prov']).firstOrNull;
+
+  static Future<File> codeFile() async => File('${(await getApplicationSupportDirectory()).path}/autotest-code.txt');
+
+  /// Set by the app: what it can do for the test (open the film, make or join a room, jump,
+  /// switch episodes, say where it is). Kept here so this file needs nothing from the UI.
+  static late Future<void> Function(String url, String title, String ep, double at) openFilm;
+  static late Future<void> Function(String code) joinRoom;
+  static late Future<String?> Function() makeRoom;
+  static late void Function(double secs) seek;
+  static late void Function(String ep, double at) episode;
+  static late Map<String, Object?>? Function() where;
+
+  static Future<void> run() async {
+    final c = cfg!;
+    Diag.log('autotest', 'start', {'role': role, 'prov': c['prov']});
+    await Future<void>.delayed(const Duration(seconds: 4));
+    final f = await codeFile();
+    if (host) {
+      if (f.existsSync()) f.deleteSync();
+      // Until the video plays; the film is opened again every 60 s (the site sometimes answers
+      // with another page).
+      final began = DateTime.now();
+      var opened = DateTime(0);
+      while (where()?['started'] != true) {
+        if (DateTime.now().difference(began) > const Duration(minutes: 4)) return _quit('host video never started');
+        if (DateTime.now().difference(opened) > const Duration(seconds: 60)) {
+          opened = DateTime.now();
+          await openFilm('${c['url']}', '${c['title'] ?? ''}', '${c['ep']}', (c['at'] as num?)?.toDouble() ?? 0);
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      final code = await makeRoom();
+      if (code == null) return _quit('no room');
+      f.writeAsStringSync(code);
+      Diag.log('autotest', 'room', {'code': code});
+    } else {
+      final began = DateTime.now();
+      while (!f.existsSync()) {
+        if (DateTime.now().difference(began) > const Duration(minutes: 4)) return _quit('no room code');
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      await joinRoom(f.readAsStringSync().trim());
+    }
+    final t0 = DateTime.now();
+    Timer.periodic(const Duration(seconds: 2), (_) {
+      final w = where();
+      if (w != null) Diag.log('autotest', 'pos', {'role': role, 'wall': DateTime.now().millisecondsSinceEpoch, ...w});
+    });
+    final script = [for (final s in (c['script'] as List?) ?? const []) s as List];
+    final quitAt = (c['quit'] as num?)?.toDouble() ?? 600;
+    if (!host) {
+      await Future<void>.delayed(Duration(milliseconds: (quitAt * 1000).round()));
+      return _quit('done');
+    }
+    for (final s in script) {
+      final at = (s[0] as num).toDouble();
+      final wait = Duration(milliseconds: (at * 1000).round()) - DateTime.now().difference(t0);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+      Diag.log('autotest', 'step', {'at': at, 'do': s.skip(1).join(' ')});
+      switch (s[1]) {
+        case 'seek':
+          seek((s[2] as num).toDouble());
+        case 'episode':
+          episode('${s[2]}', s.length > 3 ? (s[3] as num).toDouble() : 0);
+        case 'quit':
+          return _quit('done');
+      }
+    }
+  }
+
+  static Future<void> _quit(String why) async {
+    Diag.log('autotest', 'quit', {'role': role, 'why': why});
+    await Future<void>.delayed(const Duration(seconds: 1));
+    exit(0);
+  }
+}

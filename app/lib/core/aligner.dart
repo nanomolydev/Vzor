@@ -95,6 +95,9 @@ class Aligner {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/vzor-align-${DateTime.now().microsecondsSinceEpoch}-${_n++}.wav');
     final done = Completer<void>();
+    final began = DateTime.now();
+    var timedOut = false;
+    final errors = <String>[];
     _active.add(done);
     StreamSubscription<bool>? sub;
     try {
@@ -116,12 +119,15 @@ class Aligner {
         await np.setProperty(k, v);
       }
       lastError = null;
-      p.stream.error.listen((e) => lastError = e);
+      p.stream.error.listen((e) {
+        lastError = e;
+        if (errors.length < 4) errors.add(e.length > 120 ? e.substring(0, 120) : e);
+      });
       sub = p.stream.completed.listen((c) {
         if (c && !done.isCompleted) done.complete();
       });
       await p.open(Media(s.url, httpHeaders: s.headers, start: Duration(milliseconds: (from * 1000).round())));
-      await done.future.timeout(const Duration(seconds: 45), onTimeout: () {});
+      await done.future.timeout(const Duration(seconds: 45), onTimeout: () => timedOut = true);
     } catch (e) {
       lastError = '$e';
       Diag.log('align', 'probe-failed', {'error': '$e'});
@@ -133,11 +139,23 @@ class Aligner {
     }
     try {
       if (!file.existsSync()) {
+        Diag.log('align', 'probe', {'from': from.round(), 'secs': secs.round(), 'got': 0, 'ms': Diag.ms(began), 'nofile': true, if (timedOut) 'timeout': true, if (errors.isNotEmpty) 'errors': errors});
         lastError = 'файл звука не создан';
         return const [];
       }
       final bytes = file.readAsBytesSync();
-      return AlignMath.fromWav(bytes);
+      final line = AlignMath.fromWav(bytes);
+      Diag.log('align', 'probe', {
+        'host': Uri.tryParse(s.url)?.host,
+        'file': Uri.tryParse(s.url)?.pathSegments.lastOrNull,
+        'from': from.round(),
+        'secs': secs.round(),
+        'got': line.length / 10,
+        'ms': Diag.ms(began),
+        if (timedOut) 'timeout': true,
+        if (errors.isNotEmpty) 'errors': errors,
+      });
+      return line;
     } catch (e) {
       Diag.log('align', 'read-failed', {'error': '$e'});
       return const [];

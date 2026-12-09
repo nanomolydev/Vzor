@@ -11,7 +11,9 @@ class Diag {
   static Future<void> start() async {
     try {
       final dir = await getApplicationSupportDirectory();
-      _file = File('${dir.path}/events.jsonl');
+      // A self-check copy (see AutoTest) writes its own log: two copies run side by side.
+      final role = Platform.environment['VZOR_AUTOTEST'] == null ? null : RegExp(r'"role"\s*:\s*"(\w+)"').firstMatch(Platform.environment['VZOR_AUTOTEST']!)?.group(1);
+      _file = File('${dir.path}/events${role == null ? '' : '-$role'}.jsonl');
       if (await _file!.exists() && await _file!.length() > 4 << 20) await _file!.writeAsString('');
     } catch (_) {}
   }

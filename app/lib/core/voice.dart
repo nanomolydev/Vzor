@@ -31,7 +31,7 @@ class Voice extends ChangeNotifier {
     party.addListener(() {
       if (!party.active && on) stop();
       // Just got into a room: voice first, the video can load while you talk.
-      if (party.active && !_wasActive && Settings.shared.voiceOnJoin) start();
+      if (party.active && !_wasActive && Settings.shared.voiceOnJoin && Platform.environment['VZOR_AUTOTEST'] == null) start();
       _wasActive = party.active;
     });
   }

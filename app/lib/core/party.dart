@@ -215,8 +215,12 @@ class WatchParty extends ChangeNotifier {
     state = null;
     await _open(c);
     final w = _waiting = Completer<PartyState?>();
+    // Said until someone answers: one said before the server let us in is lost (it is said again
+    // as soon as it does, see [_open]), and so is one when the connection drops.
     _broadcast('hello', {'ask': true});
-    final s = await w.future.timeout(const Duration(seconds: 8), onTimeout: () => null);
+    final again = Timer.periodic(const Duration(seconds: 2), (_) => _broadcast('hello', {'ask': true}));
+    final s = await w.future.timeout(const Duration(seconds: 12), onTimeout: () => null);
+    again.cancel();
     _waiting = null;
     if (s == null) {
       leave();
@@ -284,6 +288,7 @@ class WatchParty extends ChangeNotifier {
     _socket = _Socket('realtime:vzor-party-$c', _handle, (ok) {
       connected = ok;
       if (ok) _announce();
+      if (ok && _waiting != null) _broadcast('hello', {'ask': true});
       notifyListeners();
     });
     await _socket!.connect();

@@ -5,7 +5,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'core/autotest.dart';
 import 'core/voice.dart';
+import 'ui/player.dart' show PlayerScreen;
 import 'core/links.dart';
 import 'ui/float_window.dart';
 import 'ui/player_host.dart';
@@ -63,6 +65,13 @@ Future<void> main(List<String> args) async {
   });
   Orientation2.app();
   runApp(const VzorApp());
+  if (AutoTest.on) {
+    AutoTest.openFilm = (url, title, ep, at) async => PlayerHost.open(PartyLoader(
+        state: PartyState(url: url, title: title, poster: '', episode: ep, pos: at, playing: true, at: DateTime.now().millisecondsSinceEpoch)));
+    AutoTest.joinRoom = (code) async => PlayerHost.open(PartyLoader(code: code));
+    PlayerScreen.wireAutoTest();
+    WidgetsBinding.instance.addPostFrameCallback((_) => AutoTest.run());
+  }
 }
 
 final navKey = GlobalKey<NavigatorState>();

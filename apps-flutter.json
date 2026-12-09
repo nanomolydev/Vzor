@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16",
-          "date": "2026-12-09",
-          "localizedDescription": "Совместный просмотр выравнивается, даже когда звук двух плееров совпадает лишь примерно; 2.9.16",
+          "version": "2.9.17",
+          "date": "2026-12-10",
+          "localizedDescription": "Merge main (beta entries of apps-test.json) [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 24457461,
+          "size": 24516306,
           "minOSVersion": "15.0"
         }
       ]

@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.17",
-          "buildVersion": "28.17",
+          "version": "2.9.16-beta.18",
+          "buildVersion": "28.18",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.17 (28.17): Room after an episode switch: a guessed shift at once, no answer held by the old episode [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.18 (28.18): KINOGO: fresh links before opening and once more on a refusal [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24504483,
+          "size": 24509285,
           "minOSVersion": "15.0"
         }
       ]

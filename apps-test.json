@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.22",
-          "buildVersion": "28.22",
+          "version": "2.9.16-beta.23",
+          "buildVersion": "28.23",
           "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.22 (28.22): ACDN no longer closes the player when it refuses a piece [skip ci]",
+          "localizedDescription": "Бета 2.9.16-beta.23 (28.23): Room: a seek before where this version begins waits at 0:00, not at the end [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24515719,
+          "size": 24516368,
           "minOSVersion": "15.0"
         }
       ]

@@ -76,14 +76,15 @@ jobs:
           cat > /tmp/app.sh <<'SH'
           pkg/Vzor-linux-x86_64.AppImage > smoke/app.out 2>&1 &
           P=$!
-          sleep 40
+          sleep 60
           import -window root smoke/app.png || true
           pkill -P $P; kill $P 2>/dev/null; sleep 2
           SH
           xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/app.sh || true
           cp ~/.local/share/com.nanomolydev.vzor/events.jsonl smoke/ 2>/dev/null || true
           grep -E '"c":"(app|site|linuxweb)"' smoke/events.jsonl | cut -c1-220 | head -20 || true
-          ls -la ~/.local/share/com.nanomolydev.vzor ~/.local/share/com.nanomolydev.vzor/Vzor ~/.local/share/com.kinogo.kinogo 2>&1 | tee smoke/old-id.txt || true
+          { ls -la ~/.local/share; find ~ -name 'events*.jsonl' -o -name shared_preferences.json -o -name '.moved-from-old-id' 2>/dev/null; } 2>&1 | tee smoke/old-id.txt || true
+          f=$(find ~ -name events.jsonl 2>/dev/null | head -1); [ -n "$f" ] && cp "$f" smoke/events.jsonl || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: linux-smoke, path: smoke/ }

@@ -53,6 +53,11 @@ NEW="$OUT/Vzor.app"
 ditto "$APP" "$NEW"
 codesign -d --entitlements - --xml "$NEW" > "$OUT/entitlements.plist" 2>/dev/null
 plutil -p "$OUT/entitlements.plist" | grep -q app-sandbox || { echo "installed app has no sandbox rights" >&2; exit 1; }
+# The app's id from 2.9.18 on, and its right to move the old id's data over (lib/core/old_id.dart);
+# the same as the Xcode project now says, for an installed app built before.
+plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$NEW/Contents/Info.plist"
+plutil -replace 'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-write' \
+  -json '["/Library/Containers/com.kinogo.kinogo/"]' "$OUT/entitlements.plist"
 rm -rf "$NEW/Contents/Frameworks/App.framework"
 ditto "$OUT/App.framework" "$NEW/Contents/Frameworks/App.framework"
 # Signed again as Xcode does (ad hoc), with the app's rights: without its sandbox it would look for

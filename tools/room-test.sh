@@ -4,7 +4,7 @@
 # Usage: tools/room-test.sh HOST_PROVIDER GUEST_PROVIDER [SCRIPT_JSON] [QUIT_SECS]
 # Providers: alloha (ACDN), kinoton (KINOGO), collaps (CCDN). Logs: events-host/guest.jsonl.
 APP=/Applications/Vzor.app/Contents/MacOS/Vzor
-DIR="/Users/$(id -un)/Library/Containers/com.kinogo.kinogo/Data/Library/Application Support/com.kinogo.kinogo"
+DIR="/Users/$(id -un)/Library/Containers/com.nanomolydev.vzor/Data/Library/Application Support/com.nanomolydev.vzor"
 URL=${URL:-https://kinogo-films.vip/43309-pacany.html}
 EP=${EP:-1-8}
 AT=${AT:-120}

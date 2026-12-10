@@ -5,7 +5,7 @@
   "apps": [
     {
       "name": "Vzor",
-      "bundleIdentifier": "com.kinogo.kinogo",
+      "bundleIdentifier": "com.nanomolydev.vzor",
       "developerName": "Vzor",
       "subtitle": "Фильмы и сериалы: неофициальный клиент kinogo-films.vip",
       "localizedDescription": "Vzor — неофициальный клиент сайта kinogo-films.vip: каталог, поиск, плеер mpv с выбором озвучки и качества, «Моё» и история с синхронизацией, загрузки и передача видео между своими устройствами. Видео не хранится и не раздаётся приложением: всё загружается с сайта и его плееров.",

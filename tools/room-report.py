@@ -6,7 +6,7 @@ between them when playing), mapped to the guest's player by the guest's fit when
 differ, minus where the guest was. Prints a line every 10 s plus the steps and align events."""
 import json, os, re, sys
 
-D = '/Users/' + __import__('pwd').getpwuid(os.getuid()).pw_name + '/Library/Containers/com.kinogo.kinogo/Data/Library/Application Support/com.kinogo.kinogo'
+D = '/Users/' + __import__('pwd').getpwuid(os.getuid()).pw_name + '/Library/Containers/com.nanomolydev.vzor/Data/Library/Application Support/com.nanomolydev.vzor'
 
 def load(role):
     out = []

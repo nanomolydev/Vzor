@@ -72,6 +72,7 @@ if [ -n "${IPA_OUT:-}" ]; then
   APP="$OUT/Payload/Vzor.app"
   rm -rf "$APP/Frameworks/App.framework"
   ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
+  plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$APP/Info.plist"  # see lib/core/old_id.dart
   plutil -replace CFBundleShortVersionString -string "$IPA_VERSION" "$APP/Info.plist"
   plutil -replace CFBundleVersion -string "$IPA_BUILD" "$APP/Info.plist"
   rm -f "$IPA_OUT"
@@ -101,6 +102,7 @@ PY
 APP="$OUT/Payload/Vzor.app"
 rm -rf "$APP/Frameworks/App.framework"
 ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
+plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$APP/Info.plist"  # see lib/core/old_id.dart
 plutil -replace CFBundleShortVersionString -string "$ver" "$APP/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$APP/Info.plist"
 (cd "$OUT" && zip -qry Vzor-beta-ios.ipa Payload)
@@ -122,6 +124,7 @@ v.update({
     'size': int(os.environ['SIZE']),
 })
 src['apps'][0]['versions'] = [v]
+src['apps'][0]['bundleIdentifier'] = 'com.nanomolydev.vzor'  # the app's id from 2.9.18 on
 json.dump(src, open(p, 'w'), ensure_ascii=False, indent=2)
 open(p, 'a').write('\n')
 PY

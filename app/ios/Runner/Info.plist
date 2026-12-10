@@ -6,7 +6,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.kinogo.vzor.join</string>
+			<string>com.nanomolydev.vzor.join</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>vzor</string>

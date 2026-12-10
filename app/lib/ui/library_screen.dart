@@ -437,8 +437,7 @@ class _AccountScreenState extends State<AccountScreen> {
               OutlinedButton(onPressed: a.signOut, child: const Text('Выйти')),
               const SizedBox(height: 16),
               const Text(
-                '«Моё», история и отметки серий синхронизируются между всеми устройствами с этим аккаунтом, '
-                'в том числе со старой KinoGo.',
+                '«Моё», история и отметки серий синхронизируются между всеми устройствами с этим аккаунтом.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.secondary, fontSize: 13),
               ),

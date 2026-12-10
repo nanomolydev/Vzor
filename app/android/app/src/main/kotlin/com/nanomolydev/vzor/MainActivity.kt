@@ -1,4 +1,4 @@
-package com.kinogo.kinogo
+package com.nanomolydev.vzor
 
 import android.app.AlarmManager
 import android.app.PendingIntent

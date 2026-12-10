@@ -92,6 +92,7 @@ VER="$ver" NOTES="$notes" SIZE=$(stat -f%z "$OUT/Vzor-ios-unsigned.ipa") F="$OUT
 import json, os, datetime
 p = os.environ['F']
 src = json.load(open(p))
+src['apps'][0]['bundleIdentifier'] = 'com.nanomolydev.vzor'  # the app's id from 2.9.18 on
 v = src['apps'][0]['versions'][0]
 v.update(version=os.environ['VER'], size=int(os.environ['SIZE']), date=datetime.date.today().isoformat(),
          localizedDescription=os.environ['NOTES'] or v['localizedDescription'])

@@ -21,12 +21,13 @@ pkill -x Vzor; sleep 2
 # The Mac stays awake with its screen on while the copies play: asleep, they stood still.
 caffeinate -dimsu -w $$ &
 rm -f "$DIR/events-host.jsonl" "$DIR/events-guest.jsonl" "$DIR/autotest-code.txt"
-cfg() { printf '{"role":"%s","prov":"%s","url":"%s","title":"Пацаны","ep":"%s","at":%s,"script":%s,"quit":%s}' "$1" "$2" "$URL" "$EP" "$AT" "$SCRIPT" "$QUIT"; }
+# HOST_BOUNDS / GUEST_BOUNDS='[x,y,w,h]' place the windows (bigger ones to film a demo).
+cfg() { printf '{"role":"%s","prov":"%s","url":"%s","title":"Пацаны","ep":"%s","at":%s,"script":%s,"quit":%s,"bounds":%s}' "$1" "$2" "$URL" "$EP" "$AT" "$SCRIPT" "$QUIT" "${3:-null}"; }
 E="env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY -u NODE_USE_ENV_PROXY"
-$E open -n -W -a /Applications/Vzor.app --env VZOR_AUTOTEST="$(cfg host "$1")" &
+$E open -n -W -a /Applications/Vzor.app --env VZOR_AUTOTEST="$(cfg host "$1" "$HOST_BOUNDS")" &
 H=$!
 sleep 5
-$E open -n -W -a /Applications/Vzor.app --env VZOR_AUTOTEST="$(cfg guest "$2")" &
+$E open -n -W -a /Applications/Vzor.app --env VZOR_AUTOTEST="$(cfg guest "$2" "$GUEST_BOUNDS")" &
 G=$!
 # A safety stop for this run only: the one of a run before is called off first (it closed the
 # copies of the next run midway).

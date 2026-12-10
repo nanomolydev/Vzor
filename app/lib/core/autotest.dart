@@ -59,7 +59,11 @@ class AutoTest {
     try {
       await windowManager.setAlwaysOnTop(true);
       await windowManager.setMinimumSize(const Size(240, 135));
-      await windowManager.setBounds(Rect.fromLTWH(1150, host ? 40 : 220, 300, 170));
+      // "bounds": [x, y, w, h] puts the window elsewhere (bigger windows to film a demo).
+      final b = (c['bounds'] as List?)?.map((v) => (v as num).toDouble()).toList();
+      await windowManager.setBounds(b != null && b.length == 4
+          ? Rect.fromLTWH(b[0], b[1], b[2], b[3])
+          : Rect.fromLTWH(1150, host ? 40 : 220, 300, 170));
     } catch (_) {}
     await Future<void>.delayed(const Duration(seconds: 4));
     final f = await codeFile();

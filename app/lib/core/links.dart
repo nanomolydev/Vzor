@@ -7,10 +7,10 @@ import 'package:flutter/widgets.dart';
 import 'diag.dart';
 import 'party.dart';
 
-/// Invite links: https://nanomolydev.github.io/vzor/join/?c=CODE (a page that opens the app) and
+/// Invite links: https://nanomolydev.github.io/Vzor/join/?c=CODE (a page that opens the app) and
 /// vzor://join/CODE (the app itself). Opening one joins the room.
 class Links {
-  static const site = 'https://nanomolydev.github.io/vzor/join/';
+  static const site = 'https://nanomolydev.github.io/Vzor/join/';
 
   static String invite(String code) => '$site?c=$code';
 

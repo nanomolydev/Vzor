@@ -71,6 +71,7 @@ class PlayerScreen extends StatefulWidget {
       return WatchParty.shared.create(t._snapshot());
     };
     AutoTest.seek = (secs) => _test?.player.seek(Duration(milliseconds: (secs * 1000).round()));
+    AutoTest.playPause = (play) => play ? _test?.player.play() : _test?.player.pause();
     AutoTest.episode = (ep, at) {
       final t = _test;
       if (t == null) return;

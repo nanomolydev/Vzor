@@ -44,6 +44,7 @@ class AutoTest {
   static late Future<void> Function(String code) joinRoom;
   static late Future<String?> Function() makeRoom;
   static late void Function(double secs) seek;
+  static late void Function(bool play) playPause;
   static late void Function(String ep, double at) episode;
   /// Measures the playing link against the one the hidden players read (KINOGO: its lowest
   /// quality), to see that both have the same timeline.
@@ -65,6 +66,8 @@ class AutoTest {
           ? Rect.fromLTWH(b[0], b[1], b[2], b[3])
           : Rect.fromLTWH(1150, host ? 40 : 220, 300, 170));
     } catch (_) {}
+    // "shot": only the window is placed, the app is left as it is (pictures of its screens).
+    if (role == 'shot') return;
     await Future<void>.delayed(const Duration(seconds: 4));
     final f = await codeFile();
     if (host) {
@@ -112,6 +115,10 @@ class AutoTest {
       switch (s[1]) {
         case 'seek':
           seek((s[2] as num).toDouble());
+        case 'pause':
+          playPause(false);
+        case 'play':
+          playPause(true);
         case 'episode':
           episode('${s[2]}', s.length > 3 ? (s[3] as num).toDouble() : 0);
         case 'check':

@@ -148,6 +148,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return p > Duration.zero ? p : _placeNow;
   }
   bool buffering = false;
+  /// When a piece of the stream was refused last, and the place reached by plain playing (not a
+  /// jump) before that: a refused piece can carry the player to "the end" (see [_ended]).
+  DateTime _brokeAt = DateTime(2000);
+  Duration _steadyPos = Duration.zero, _prevPos = Duration.zero;
+  Timer? _endTimer;
   Timer? _loadedTimer;
   Timer? startTimer;
 
@@ -1362,11 +1367,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _configureMpv();
     subs.add(player.stream.log.listen((l) {
       if (l.text.contains('failed too many times, skipping')) _onPieceSkipped();
+      if (l.text.contains('failed to load segment') || l.text.contains('Failed to open')) _brokeAt = DateTime.now();
       if (_mpvLogLeft <= 0) return;
       _mpvLogLeft--;
       Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
     }));
     subs.add(player.stream.error.listen((e) {
+      if (e.contains('Failed to open')) _brokeAt = DateTime.now();
       if (_inPlayer != current) {
         Diag.log('player', 'error-stale', {'from': _inPlayer?.label, 'error': e});
         return;
@@ -1384,6 +1391,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     subs.add(player.stream.position.listen((p) {
       if (_opening) return;
       if (p > Duration.zero) _placeNow = p;
+      final step = p - _prevPos;
+      _prevPos = p;
+      if (step.abs() < const Duration(seconds: 2) && DateTime.now().difference(_brokeAt) > const Duration(seconds: 3)) _steadyPos = p;
       _watchSeek(p);
       _skipInsert(p);
       if (!started && p > Duration.zero) {
@@ -1457,6 +1467,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _loadedTimer?.cancel();
     _startTimer?.cancel();
     _resyncTimer?.cancel();
+    _endTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
     StreamResolver.late.removeListener(_lateSources);
     VeonClient.probed.removeListener(_lateSources);
@@ -1959,6 +1970,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _ended() {
+    // A refused piece (ACDN's 403) can make the player skip all the rest at once and report the
+    // end: on 11.12 a guest in a room was 15 min into an episode, a refused piece took it to "the
+    // end" and it switched itself to the next episode while the room stayed. The error may come
+    // a moment after the end, so this waits a little before deciding.
+    _endTimer?.cancel();
+    _endTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) _endedNow();
+    });
+  }
+
+  void _endedNow() {
+    if (DateTime.now().difference(_brokeAt) < const Duration(seconds: 12)) {
+      final room = party.active && !party.leader ? _roomPos() : null;
+      final at = room != null ? Duration(milliseconds: (room * 1000).round()) : _steadyPos;
+      Diag.log('player', 'early-end', {'why': 'refused piece', 'at': at.inSeconds, 'room': room != null, 'option': current?.label});
+      if (_recoveries < 3) {
+        _recoveries++;
+        _openOption(at: at > Duration.zero ? at : null, quiet: true);
+      } else if (optionIndex + 1 < options.length) {
+        _recoveries = 0;
+        optionIndex++;
+        _openOption(at: at > Duration.zero ? at : null);
+      }
+      return;
+    }
     // "The end" far from the end: the stream broke off (a piece it could not get). Opened again
     // where it stopped instead of closing the player.
     final dur = player.state.duration, pos = player.state.position;

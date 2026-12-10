@@ -25,7 +25,15 @@ class PartyState {
     this.from,
     this.received,
     this.prov,
+    this.held = false,
   });
+
+  /// Playing, but standing still now: the room waits for someone loading. [pos] does not move on
+  /// with time then (a state from the wait, taken as going on, put one 1.6 s ahead, 9.12).
+  final bool held;
+
+  /// Seconds the position went on since it was read ([age] by [Party.ageOf]).
+  double ran(double age) => playing && !held ? age : 0;
 
   /// The player whose timeline [pos] is in (versions differ by sewn-in ads or intros; receivers on
   /// another player convert it, see Aligner). Null from older versions.
@@ -54,6 +62,7 @@ class PartyState {
         'playing': playing,
         'at': at ?? DateTime.now().millisecondsSinceEpoch,
         if (prov != null) 'prov': prov,
+        if (held) 'held': true,
       };
 
   static PartyState? fromJson(Object? j) {
@@ -69,6 +78,7 @@ class PartyState {
       from: j['from'] as String?,
       received: DateTime.now().millisecondsSinceEpoch,
       prov: j['prov'] as String?,
+      held: j['held'] == true,
     );
   }
 }

@@ -34,7 +34,8 @@ class FeedbackSender {
     final info = await PackageInfo.fromPlatform();
     String? diag;
     if (attachDiagnostics) {
-      final all = await Diag.export();
+      // Lines written before the log cut long texts (see Diag.short), cut here too.
+      final all = (await Diag.export()).split('\n').map((l) => Diag.short(l, 2000) as String).join('\n');
       // Newest events matter most: keep the tail.
       diag = all.length > _maxDiag ? all.substring(all.length - _maxDiag) : all;
     }

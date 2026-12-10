@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import 'diag.dart';
+import 'net.dart';
 
 /// The player's requests for some sources go through the app: the player's own HTTPS (ffmpeg with
 /// mbedtls) hangs on CCDN's servers that curl and the app open fine, and VEON's server answers 500
@@ -19,20 +20,14 @@ class MediaProxy {
   HttpServer? _server;
   final _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..autoUncompress = false;
+    ..autoUncompress = false
+    ..connectionFactory = Dns.connect;
 
   /// The same over IPv4 only, for KINOGO's (kinoton) servers: their IPv6 addresses often hang.
   final _v4 = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
     ..autoUncompress = false
-    ..connectionFactory = (uri, proxyHost, proxyPort) async {
-      final addrs = await InternetAddress.lookup(uri.host, type: InternetAddressType.IPv4);
-      if (addrs.isEmpty) throw const SocketException('no IPv4 address');
-      final port = uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
-      final task = await Socket.startConnect(addrs.first, port);
-      if (uri.scheme != 'https') return task;
-      return ConnectionTask.fromSocket(task.socket.then((s) => SecureSocket.secure(s, host: uri.host)), task.cancel);
-    };
+    ..connectionFactory = Dns.connectV4;
 
   /// The first requests after a start, logged with their timings; see [trace].
   int _traceLeft = 0;

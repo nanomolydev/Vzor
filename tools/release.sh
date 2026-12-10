@@ -71,6 +71,7 @@ ditto "$NEW" /Applications/Vzor.app
 env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY -u NODE_USE_ENV_PROXY open -a /Applications/Vzor.app
 
 gh release upload flutter-latest -R "$REPO" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg" --clobber
+tools/release-numbered.sh "$ver" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg"
 gh release download flutter-latest -R "$REPO" -p latest.json -O "$OUT/old.json" --clobber 2>/dev/null || echo '{}' > "$OUT/old.json"
 VER="$ver" NOTES="$notes" O="$OUT" python3 - <<'PY'
 import json, os
@@ -82,7 +83,7 @@ json.dump({'version': old.get('version', os.environ['VER']), 'notes': os.environ
           open(o + '/latest.json', 'w'), ensure_ascii=False)
 PY
 gh release upload flutter-latest -R "$REPO" "$OUT/latest.json" --clobber
-gh release edit flutter-latest -R "$REPO" --title "Vzor $ver" >/dev/null
+gh release edit flutter-latest -R "$REPO" --title "Обновления Vzor (сейчас $ver)" --latest=false >/dev/null
 
 # The LiveContainer source, on main through the API (this checkout stays on beta).
 gh api "repos/$REPO/contents/apps-flutter.json?ref=main" -q .content | base64 -d > "$OUT/apps-flutter.json"

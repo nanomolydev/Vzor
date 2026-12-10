@@ -221,7 +221,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       player.pause();
     } else if (!waiting && _held) {
       _held = false;
-      if (party.state?.playing ?? true) player.play();
+      if (party.state?.playing ?? true) {
+        player.play();
+        // Where it goes on from, at once: the last tick said it stood (see PartyState.held).
+        if (party.leader) party.tick(_snapshot(playing: true));
+      }
     }
     setState(() {});
   }
@@ -234,6 +238,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         episode: episode.id,
         pos: player.state.position.inMilliseconds / 1000,
         playing: playing ?? (player.state.playing || _held),
+        held: _held && playing == null,
         at: DateTime.now().millisecondsSinceEpoch,
         prov: _myProv?.name,
       );
@@ -246,7 +251,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double? _roomPos() {
     final s = party.state;
     if (s == null || s.url != widget.media.url || s.episode != episode.id) return null;
-    final at = s.pos + (s.playing ? party.ageOf(s) : 0);
+    final at = s.pos + s.ran(party.ageOf(s));
     return at + _shiftFrom(s.prov, at);
   }
 
@@ -464,13 +469,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (src == null || !started) return refuse('видео ещё не идёт');
       if (_fpBusy == episode.id) return refuse('занят прошлым замером');
       final busy = _fpBusy = episode.id;
-      party.send('fp-stage', {...base, 'stage': 'замеряю'});
+      // The dub asked for if this player has it; ACDN and KINOGO only the one shown (see _fixedDub).
+      final askedKey = p['key'] is String ? p['key'] as String : null;
+      final prov = _playingProv!;
+      final useKey = !_fixedDub(prov) && askedKey != null && _dubIndex(prov, askedKey) >= 0 ? askedKey : _playingKey();
+      party.send('fp-stage', {...base, 'stage': 'замеряю', if (useKey != null) 'key': useKey});
       // "wide": the asker has only a short piece of its own (ACDN) and looks for it in a wide line
       // of this player.
       final wide = p['wide'] == true;
       try {
         final id = player.state.track.audio.id;
-        final me = (_playingProv == Provider.kinoton ? _kinotonLow() : null) ??
+        final me = (prov == Provider.alloha ? null : await _sourceOf(prov, key: useKey)) ??
             AlignSource(src.url, src.headers, audio: id == 'auto' || id == 'no' ? null : id);
         // ACDN: not the asked moment but the minute just played (see _acdnPlayedMoment); the
         // answer says where it begins and the asker looks for it there.
@@ -509,7 +518,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _addFit(_offKey(f, t), fit);
       _addFit(_offKey(t, f), fit.inverse);
     } else if (event == 'fp-stage') {
-      Diag.log('align', 'fp-stage', {'stage': '${p['stage']}'});
+      Diag.log('align', 'fp-stage', {'stage': '${p['stage']}', 'key': p['key']});
+      final c = _fpStage['${p['prov']}|${at.round()}'];
+      if (c != null && !c.isCompleted) c.complete(p['key'] is String ? p['key'] as String : null);
     } else {
       final w = _fpWait['${p['prov']}|${at.round()}${p['wide'] == true ? '|w' : ''}'];
       if (w == null || w.isCompleted) return;
@@ -526,11 +537,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The loudness line of player [from] around [at], from a friend in the room who plays it.
   /// [wide]: the long line to search in (see [Aligner.search]) instead of the 40 s around [at].
   /// With it, where the friend's line begins (null from versions that don't say).
-  Future<(List<double>, double?)?> _askFriend(Provider from, double at, {bool wide = false}) async {
+  Future<(List<double>, double?)?> _askFriend(Provider from, double at, {bool wide = false, String? dub}) async {
     if (!party.active) return null;
     final key = '${from.name}|${at.round()}${wide ? '|w' : ''}';
     final c = _fpWait[key] = Completer<(List<double>, double?)>();
-    party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at, if (wide) 'wide': true});
+    party.send('fp-ask', {'url': widget.media.url, 'ep': episode.id, 'prov': from.name, 'at': at, if (wide) 'wide': true, if (dub != null) 'key': dub});
     try {
       // An ACDN friend may first wait to have played a minute on (see _acdnMoment).
       return await c.future.timeout(Duration(seconds: wide ? 100 : 170));
@@ -559,7 +570,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// KINOGO's lowest quality of the dub watched, to measure by: the sound is the same in every
   /// quality, and three hidden players reading 1080p took 45 s and more (one heard nothing), the
   /// room stayed apart, and on the phone they took the line from the film itself ("связь пропала").
-  AlignSource? _kinotonLow() {
+  AlignSource? _kinotonLow({String? key}) {
     // From the episode, not [options]: a refresh puts new sources there while the options in the
     // player keep the old ones.
     final o = options.where((x) => x.provider == Provider.kinoton && !x.offline && !x.progressive).firstOrNull;
@@ -567,13 +578,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o == null || src == null) return null;
     final ds = src.dubs;
     if (ds.isEmpty) return null;
-    final d = (current?.provider == Provider.kinoton ? current!.dub : o.dub).clamp(0, ds.length - 1);
+    final named = key == null ? -1 : ds.indexWhere((x) => _dubKey(x.name) == key);
+    final d = (named >= 0 ? named : current?.provider == Provider.kinoton ? current!.dub : o.dub).clamp(0, ds.length - 1);
     final vs = [...ds[d].variants]..sort((a, b) => a.height.compareTo(b.height));
     final url = vs.where((v) => v.mp4 != null).firstOrNull?.mp4 ?? vs.firstOrNull?.hls;
     return url == null ? null : AlignSource(url, Net.headers(Provider.kinoton));
   }
 
-  Future<AlignSource?> _sourceOf(Provider p) async {
+  Future<AlignSource?> _sourceOf(Provider p, {String? key}) async {
     if (p == Provider.kinoton) {
       // Links of a while ago are refused (see _openOption): a friend's app that never opened
       // KINOGO measured with those and heard nothing.
@@ -588,21 +600,64 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
         }
       }
-      final low = _kinotonLow();
+      final low = _kinotonLow(key: key);
       if (low != null) return low;
     }
+    // CCDN: every dub is a track of the same file; the one asked for by its number.
+    final ti = p == Provider.collaps ? _dubIndex(p, key) : -1;
+    final track = ti >= 0 ? '${ti + 1}' : null;
     // While another player is being opened [current] already names it but the old link still plays.
     if (_playingProv == p && _playing != null) {
       final id = player.state.track.audio.id;
-      return AlignSource(_playing!.url, _playing!.headers, audio: id == 'auto' || id == 'no' ? null : id);
+      return AlignSource(_playing!.url, _playing!.headers, audio: track ?? (id == 'auto' || id == 'no' ? null : id));
     }
     // ACDN only by the links the visible player had: the proxy still keeps their pieces, so the
     // measuring reads nothing new from ACDN. Without them a friend who plays it sends the line.
     if (p == Provider.alloha) return _acdnSeen?.$1 == episode.id ? _acdnSeen!.$2 : null;
     final o = options.where((x) => x.provider == p && !x.offline && !x.progressive && !x.source.failed).firstOrNull;
     if (o == null || o.lazy) return null;
-    return _proxied(p, o.url, Net.headers(p));
+    return _proxied(p, o.url, Net.headers(p), audio: track);
   }
+
+  final _fpStage = <String, Completer<String?>>{};
+
+  /// One name for a dub across players: "Кубик в кубе (18+)", "Кубик в Кубе · WEB-DL" and "Кубик в
+  /// Кубе (Проф.двухголосый)" are one; every original is "orig".
+  static String _dubKey(String name) {
+    final n = name.toLowerCase();
+    if (RegExp(r'orig|ориг|англ|english').hasMatch(n)) return 'orig';
+    return n.split(RegExp(r'[(·]')).first.replaceAll(RegExp(r'[^a-zа-яё0-9]'), '');
+  }
+
+  List<String> _dubNames(Provider p) {
+    final src = episode.sources.where((x) => x.provider == p && !x.failed).firstOrNull;
+    if (src == null) return const [];
+    return src.dubs.isNotEmpty ? [for (final d in src.dubs) d.name] : src.audioNames;
+  }
+
+  int _dubIndex(Provider p, String? key) => key == null ? -1 : _dubNames(p).indexWhere((n) => _dubKey(n) == key);
+
+  /// The dub playing here.
+  String? _playingKey() {
+    final o = current;
+    if (o == null) return null;
+    final names = _dubNames(o.provider);
+    if (o.provider == Provider.collaps) {
+      final id = int.tryParse(player.state.track.audio.id);
+      final i = (id ?? 1) - 1;
+      return i >= 0 && i < names.length ? _dubKey(names[i]) : null;
+    }
+    return o.dub >= 0 && o.dub < names.length ? _dubKey(names[o.dub]) : null;
+  }
+
+  /// ACDN and KINOGO keep each dub in a file of its own, and the files are not cut alike (KINOGO's
+  /// LostFilm was 3.4 s off its HDrezka, 9.12): measured only by the dub shown. CCDN has every dub
+  /// as a track of one file: any of them is its timeline, so it takes the other one's dub.
+  static bool _fixedDub(Provider p) => p != Provider.collaps;
+
+  /// The dub a measure here goes by: the one shown here when this player keeps dubs apart, else
+  /// [friend]'s (the dub a friend's ACDN or KINOGO said it plays), else the one shown here.
+  String? _measureKey(Provider mine, String? friend) => _fixedDub(mine) || friend == null ? _playingKey() : friend;
 
   /// The last ACDN link played in this episode.
   (String, AlignSource)? _acdnSeen;
@@ -611,9 +666,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// breaks on CCDN's and ACDN's servers, and CCDN's DASH wants the headers on every piece.
   /// Straight, it heard nothing (0 seconds of sound) and the room never lined up; on the phone
   /// KINOGO's file gave "no sound file" the same way.
-  Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h) async {
-    if (p == Provider.kinoton) return AlignSource(url, h); // see _openOption: 404 through the app
-    return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {});
+  Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h, {String? audio}) async {
+    if (p == Provider.kinoton) return AlignSource(url, h, audio: audio); // see _openOption: 404 through the app
+    return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {}, audio: audio);
   }
 
   /// Measures where [from]'s scene at [at] is in [to], remembers it both ways and returns it. With
@@ -632,12 +687,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (before == null && at < Aligner.firstAt) at = Aligner.firstAt;
     final guess = near?.map(at) ?? at;
     Fit? got;
+    // Both lines from the same dub where it can be (see _fixedDub): measured on each one's own, two studios'
+    // voices put the scenes 1.5 s apart on screen while the sound lines agreed (9.12).
+    final dub = _measureKey(to, null);
     try {
-      final b = await _sourceOf(to);
+      final b = await _sourceOf(to, key: dub);
       AlignSource? a;
-      try {
-        a = await _sourceOf(from);
-      } catch (_) {}
+      // A friend's KINOGO is read by the friend: which dub (which file) it shows is known there only.
+      if (from != Provider.kinoton) {
+        try {
+          a = await _sourceOf(from, key: dub);
+        } catch (_) {}
+      }
       if (b == null) {
         Diag.log('align', 'no-source', {'to': to.name});
       } else if (to == Provider.alloha) {
@@ -673,9 +734,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // player is searched around where that one is.
           // This player is read meanwhile: the answer took some 50 s (an ACDN friend plays a
           // minute on first) and only then 25 s more went on reading KINOGO here.
-          final pre = Aligner.searchAround(b, _fitAt(k, at)?.map(at) ?? at)
+          // The friend says which dub its line is of (ACDN: the one it plays); this side reads the same.
+          final stage = _fpStage['${from.name}|${at.round()}'] = Completer<String?>();
+          final asked = _askFriend(from, at, dub: _fixedDub(to) ? dub : null);
+          final said = await stage.future.timeout(const Duration(seconds: 8), onTimeout: () => null);
+          _fpStage.remove('${from.name}|${at.round()}');
+          final use = _measureKey(to, said);
+          final mine = (use == null ? null : await _sourceOf(to, key: use)) ?? b;
+          Diag.log('align', 'dub', {'here': use, 'friend': said, 'same': use == said});
+          final pre = Aligner.searchAround(mine, _fitAt(k, at)?.map(at) ?? at)
               .then<(double, List<double>)?>((x) => x, onError: (_) => null);
-          final la = await _askFriend(from, at);
+          final la = await asked;
           if (la == null || la.$1.isEmpty) {
             Diag.log('align', 'no-source', {'from': from.name, 'to': to.name});
           } else {
@@ -685,7 +754,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final wide = await pre;
             final cut = wide == null ? null : Aligner.cut(wide, aGuess);
             Diag.log('align', 'read-before', {'had': cut != null, 'from': wide?.$1.round(), 'secs': (wide?.$2.length ?? 0) ~/ 10, 'need': aGuess.round()});
-            final lb = cut ?? await Aligner.search(b, aGuess);
+            final lb = cut ?? await Aligner.search(mine, aGuess);
             got = Aligner.measure(la.$1, aAt, lb, aGuess, speeds: speeds, aFrom: la.$2);
           }
         }
@@ -940,7 +1009,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// a few hundredths of a second.
   void _applyRemote(PartyState s, {required bool explicit}) {
     final here = player.state.position.inMilliseconds / 1000;
-    final roomAt = s.pos + (s.playing ? party.ageOf(s) : 0);
+    final roomAt = s.pos + s.ran(party.ageOf(s));
     final target = roomAt + _shiftFrom(s.prov, roomAt);
     // The room is before where this player's version begins (the other's intro is longer: its
     // 0:00 is 13 s before ours). A negative position is counted from the end by mpv: jumped to the
@@ -997,19 +1066,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _hush(4000);
         player.seek(Duration(milliseconds: (target * 1000).round()));
       }
-    } else if (diff.abs() > (explicit ? 0.35 : 1.0)) {
-      // A jump lands short by the time the stream takes to load there (2-3 s on KINOGO; the room
-      // went on meanwhile: 5.2, 3.3, 1.8 s behind after three jumps, 9.12): it aims that much ahead.
-      // Not said to the room as a jump of this one's own (the other then jumped after it, back and
-      // forth, 9.12).
-      _hush(4000);
-      player.seek(Duration(milliseconds: ((target + _seekLead * _baseRate).clamp(0.0, double.infinity) * 1000).round()));
-      _seekedAt = DateTime.now();
-      _seekWasLoading = false;
-      Diag.log('party', 'catch-up', {'diff': (diff * 100).round() / 100, 'lead': (_seekLead * 100).round() / 100});
+    } else if (diff.abs() > (explicit ? 0.35 : 1.0) &&
+        (explicit || DateTime.now().difference(_resyncAt) > const Duration(seconds: 20) || diff.abs() > 6)) {
+      // Everyone stops, this one jumps to the very spot, all go on together when it has loaded.
+      // Aimed ahead by a guessed load time instead, the room going on or waiting by turns, it
+      // landed 1 to 5 s off (9.12). Not said to the room as a jump of this one's own (the other
+      // then jumped after it, back and forth, 9.12). At most every 20 s, the rest by speed below.
+      _resync(target, diff);
     } else if (diff.abs() > 0.1) {
       // Small drift: catch up by playing a touch faster or slower instead of a jumpy seek.
-      final speed = (diff.abs() * 0.5).clamp(0.03, 0.15);
+      final speed = (diff.abs() * 0.5).clamp(0.03, diff.abs() > 1 ? 0.25 : 0.15);
       _rateTimer?.cancel();
       player.setRate(_baseRate * (1 + (diff > 0 ? speed : -speed)));
       _rateTimer = Timer(Duration(milliseconds: (diff.abs() / speed * 1000).round().clamp(200, 8000)), () => player.setRate(_baseRate));
@@ -1020,8 +1086,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _baseRate = 1.0;
   /// Starts this player when the room reaches where its version begins (see [_applyRemote]).
   Timer? _startTimer;
-  /// How far ahead of the room a jump to catch up aims (the load time there), and when the last was.
-  double _seekLead = 1.0;
+  /// When the last catch-up jump was (see [_resync]).
   /// Since when this player plays on without a jump (see [_shiftFrom]).
   DateTime _steadySince = DateTime.now();
   DateTime? _seekedAt;
@@ -1030,7 +1095,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// A catch-up jump still loading (up to 10 s).
   bool get _catchingUp => _seekedAt != null && DateTime.now().difference(_seekedAt!) < const Duration(seconds: 10);
 
-  /// After a catch-up jump: how long it loaded, for the next one's lead.
+  DateTime _resyncAt = DateTime(2000);
+  Timer? _resyncTimer;
+
+  /// The room on hold (this one "loading" at once, not after the usual grace) while this player
+  /// jumps to [target]; released as soon as it plays there (see [_applyRemote]).
+  void _resync(double target, double diff) {
+    final t0 = DateTime.now();
+    _resyncAt = t0;
+    _hush(4000);
+    party.setLoading(true);
+    player.seek(Duration(milliseconds: (target * 1000).round()));
+    _seekedAt = t0;
+    _seekWasLoading = false;
+    Diag.log('party', 'resync', {'diff': (diff * 100).round() / 100, 'to': (target * 10).round() / 10});
+    _resyncTimer?.cancel();
+    _resyncTimer = Timer.periodic(const Duration(milliseconds: 250), (t) {
+      final ms = DateTime.now().difference(t0).inMilliseconds;
+      final ahead = player.state.position.inMilliseconds / 1000 - target;
+      if (!mounted) return t.cancel();
+      // Loaded there: it had to load and is done, or it plays on from there already (the position
+      // says the target at once, before loading begins). Or given up after 20 s: then the usual
+      // loading report goes on.
+      final loaded = !buffering && ahead > -0.5 && ahead < 3 && ((_seekWasLoading && ms > 300) || ahead > 0.15);
+      if (loaded || ms > 20000) {
+        t.cancel();
+        Diag.log('party', 'resync-done', {'took': ms / 1000, 'buffering': buffering});
+        _reportLoading();
+      }
+    });
+  }
+
+  /// After a catch-up jump: how long it loaded (logged).
   void _seekLoaded(bool buffering) {
     final at = _seekedAt;
     if (at == null) return;
@@ -1045,8 +1141,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (!_seekWasLoading && took < 0.3) return; // the jump not begun yet
     _seekedAt = null;
-    _seekLead = (_seekLead * 0.5 + took * 0.5).clamp(0.0, 3.0);
-    Diag.log('party', 'catch-up-loaded', {'took': took, 'lead': (_seekLead * 100).round() / 100});
+    Diag.log('party', 'catch-up-loaded', {'took': took});
   }
   DateTime _followSaid = DateTime(2000);
 
@@ -1301,6 +1396,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         startTimer?.cancel();
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label, 'pos': p.inSeconds});
+        Timer(const Duration(seconds: 3), () {
+          if (!mounted) return;
+          final tr = _audioTracks;
+          Diag.log('player', 'dubs', {
+            for (final src in episode.sources)
+              src.provider.name: src.dubs.isNotEmpty ? [for (final d in src.dubs) d.name] : src.audioNames,
+            'track': player.state.track.audio.id,
+            'tracks': [for (final (i, t) in tr.indexed) '${t.id}:${_audioName(t, i, tr)}'],
+            'dub': current?.dub,
+          });
+        });
         _drops = 0;
         _decoderDrops = 0;
         Timer(const Duration(seconds: 2), _logVideo);
@@ -1349,6 +1455,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _talkTimer?.cancel();
     _loadedTimer?.cancel();
     _startTimer?.cancel();
+    _resyncTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
     StreamResolver.late.removeListener(_lateSources);
     VeonClient.probed.removeListener(_lateSources);

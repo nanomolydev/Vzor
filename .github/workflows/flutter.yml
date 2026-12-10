@@ -227,7 +227,7 @@ jobs:
             gh release create flutter-latest --title "Vzor" --notes "Сборки для всех устройств"
           gh release upload flutter-latest out/Vzor-ios-unsigned.ipa --clobber
           ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//; s/+.*//')
-          gh release edit flutter-latest --title "Vzor $ver" --prerelease=false --latest
+          gh release edit flutter-latest --title "Обновления Vzor (сейчас $ver)" --prerelease=false --latest=false
           python3 - <<'PY'
           import json, os, re, datetime
           ver = re.search(r'^version:\s*([0-9.]+)', open('app/pubspec.yaml').read(), re.M).group(1)
@@ -382,3 +382,5 @@ jobs:
           print(new)
           PY
           gh release upload flutter-latest latest.json --clobber
+          # A release of its own for this version, the version in the file names (see the script).
+          bash tools/release-numbered.sh "$ver" files/*

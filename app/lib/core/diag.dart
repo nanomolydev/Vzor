@@ -21,13 +21,20 @@ class Diag {
   static int ms(DateTime since) => DateTime.now().difference(since).inMilliseconds;
 
   static void log(String c, String m, [Map<String, dynamic> data = const {}]) {
-    final e = {'t': DateTime.now().toUtc().toIso8601String(), 'c': c, 'm': m, ...data};
+    final e = {'t': DateTime.now().toUtc().toIso8601String(), 'c': c, 'm': m, for (final k in data.keys) k: short(data[k])};
     _recent.add(e);
     if (_recent.length > 300) _recent.removeAt(0);
     final line = jsonEncode(e, toEncodable: (o) => '$o');
     try {
       _file?.writeAsStringSync('$line\n', mode: FileMode.append);
     } catch (_) {}
+  }
+
+  /// A long text cut in the middle: mpv's warnings carry ACDN's whole list of pieces, 100 KB a line;
+  /// a few of them were all a report's 300 KB held, the last minute of a Linux log (10.12).
+  static Object? short(Object? v, [int max = 600]) {
+    if (v is! String || v.length <= max) return v;
+    return '${v.substring(0, max * 2 ~/ 3)} …(${v.length})… ${v.substring(v.length - max ~/ 3)}';
   }
 
   static List<Map<String, dynamic>> get recent => List.unmodifiable(_recent);

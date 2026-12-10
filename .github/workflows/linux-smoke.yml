@@ -69,6 +69,10 @@ jobs:
       - name: the whole app
         env: { APPIMAGE_EXTRACT_AND_RUN: 1 }
         run: |
+          # Data under the app's old id (up to 2.9.17): moved over on the first start (old_id.dart).
+          mkdir -p ~/.local/share/com.kinogo.kinogo/Vzor
+          echo '[]' > ~/.local/share/com.kinogo.kinogo/Vzor/library.json
+          echo '{"flutter.transfer.name":"smoke"}' > ~/.local/share/com.kinogo.kinogo/shared_preferences.json
           cat > /tmp/app.sh <<'SH'
           pkg/Vzor-linux-x86_64.AppImage > smoke/app.out 2>&1 &
           P=$!
@@ -79,6 +83,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/app.sh || true
           cp ~/.local/share/com.nanomolydev.vzor/events.jsonl smoke/ 2>/dev/null || true
           grep -E '"c":"(app|site|linuxweb)"' smoke/events.jsonl | cut -c1-220 | head -20 || true
+          ls -la ~/.local/share/com.nanomolydev.vzor ~/.local/share/com.nanomolydev.vzor/Vzor ~/.local/share/com.kinogo.kinogo 2>&1 | tee smoke/old-id.txt || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: linux-smoke, path: smoke/ }

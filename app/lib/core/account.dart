@@ -159,7 +159,10 @@ class SyncPayload {
   static SyncPayload local() => SyncPayload(
         history: List.of(WatchHistory.shared.entries),
         progress: Map.of(WatchHistory.shared.progress),
-        library: Map.of(Library.shared.entries),
+        // Copies, not the entries themselves: Library.set changes an entry in place, and a shared
+        // object made an edit during a sync invisible to the "edited while we waited" check, so
+        // the cloud's older status came back over it (status changes in Моё did not stick).
+        library: {for (final e in Library.shared.entries.entries) e.key: LibraryEntry.fromJson(e.value.toJson())!},
         tombstones: Map.of(Tombstones.all),
       );
 
@@ -593,6 +596,65 @@ class Account extends ChangeNotifier {
       throw AccountError(r.status, '${msg ?? ''}');
     }
     return j;
+  }
+
+  /// The public link to this account's "Моё" (supabase/share.sql): its code and the name shown
+  /// on the page, or null when there is none. Only on the shared server: the page reads that one.
+  static const sharePage = 'https://nanomolydev.github.io/Vzor/u/';
+  static String shareLink(String code) => '$sharePage?c=$code';
+
+  Future<({String code, String name})?> share() async {
+    final s = session;
+    if (s == null) throw AccountError(-1, 'Ты не вошёл в аккаунт');
+    final token = await _validToken();
+    final r = await _raw('/rest/v1/shares?select=code,name&user_id=eq.${s.userID}', 'GET', null, token);
+    if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
+    final rows = jsonDecode(r.body);
+    if (rows is! List || rows.isEmpty) return null;
+    final row = rows.first as Map;
+    return (code: '${row['code']}', name: '${row['name'] ?? ''}');
+  }
+
+  /// Makes the link (or gives the one there is). Syncs first, so the page shows what is here now.
+  Future<({String code, String name})> startSharing(String name) async {
+    final s = session;
+    if (s == null) throw AccountError(-1, 'Ты не вошёл в аккаунт');
+    final have = await share();
+    if (have != null) return have;
+    await syncNow(force: true);
+    final token = await _validToken();
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rnd = Random.secure();
+    for (var i = 0; i < 3; i++) {
+      final code = List.generate(8, (_) => abc[rnd.nextInt(abc.length)]).join();
+      final r = await _raw('/rest/v1/shares', 'POST', {'code': code, 'user_id': s.userID, 'name': name}, token,
+          {'Prefer': 'return=minimal'});
+      if (r.status >= 200 && r.status < 300) {
+        Diag.log('account', 'share-on', {});
+        return (code: code, name: name);
+      }
+      // Someone else's code (a clash) is tried again; anything else is the answer.
+      if (r.status != 409) throw AccountError(r.status, r.body);
+    }
+    throw AccountError(-1, 'Не удалось создать ссылку, попробуй ещё раз');
+  }
+
+  Future<void> renameShare(String name) async {
+    final s = session;
+    if (s == null) return;
+    final token = await _validToken();
+    final r = await _raw('/rest/v1/shares?user_id=eq.${s.userID}', 'PATCH', {'name': name}, token, {'Prefer': 'return=minimal'});
+    if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
+  }
+
+  /// The link stops working; a new one (another code) can be made later.
+  Future<void> stopSharing() async {
+    final s = session;
+    if (s == null) return;
+    final token = await _validToken();
+    final r = await _raw('/rest/v1/shares?user_id=eq.${s.userID}', 'DELETE', null, token, {'Prefer': 'return=minimal'});
+    if (r.status < 200 || r.status >= 300) throw AccountError(r.status, r.body);
+    Diag.log('account', 'share-off', {});
   }
 
   Future<({int status, String body})> _raw(String path, String method, Object? body, String? token,

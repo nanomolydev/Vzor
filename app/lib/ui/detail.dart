@@ -253,9 +253,13 @@ class _DetailScreenState extends State<DetailScreen> {
     ]);
   }
 
+  static const _remove = 'remove';
+
   Widget _statusMenu() {
     final s = Library.shared.status(url);
-    return PopupMenuButton<WatchStatus?>(
+    // "Убрать" is a value of its own: a null pick is taken by PopupMenuButton for a dismissed
+    // menu, so removing from the list did nothing.
+    return PopupMenuButton<Object>(
       color: AppColors.card,
       itemBuilder: (_) => [
         for (final v in WatchStatus.values)
@@ -263,9 +267,9 @@ class _DetailScreenState extends State<DetailScreen> {
               value: v,
               child: Row(children: [Icon(v.icon, color: v.color, size: 20), const SizedBox(width: 10), Text(v.title)])),
         if (s != null)
-          const PopupMenuItem(value: null, child: Text('Убрать из списка', style: TextStyle(color: Colors.redAccent))),
+          const PopupMenuItem(value: _remove, child: Text('Убрать из списка', style: TextStyle(color: Colors.redAccent))),
       ],
-      onSelected: (v) => Library.shared.set(media, v),
+      onSelected: (v) => Library.shared.set(media, v is WatchStatus ? v : null),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 13),
         decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),

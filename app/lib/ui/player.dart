@@ -2495,6 +2495,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
       bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
+      // The pointer goes away with the controls (3 s without moving) and comes back on a move.
+      hideMouseOnControlsRemoval: true,
     );
     return Scaffold(
       backgroundColor: Colors.black,

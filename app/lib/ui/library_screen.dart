@@ -7,6 +7,7 @@ import '../core/library.dart';
 import '../core/party.dart';
 import 'diagnostics.dart';
 import 'settings_screen.dart' show editNick;
+import 'share_library.dart';
 import '../core/updater.dart';
 import 'widgets.dart';
 
@@ -94,6 +95,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   searching = !searching;
                   if (!searching) query = '';
                 }),
+              ),
+              IconButton(
+                tooltip: 'Поделиться',
+                icon: const Icon(CupertinoIcons.share),
+                onPressed: () => showShareLibrary(context),
               ),
               IconButton(
                 tooltip: 'История',

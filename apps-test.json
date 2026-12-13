@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.16-beta.24",
-          "buildVersion": "28.24",
-          "date": "2026-12-09",
-          "localizedDescription": "Бета 2.9.16-beta.24 (28.24): Player on iPhone: buttons and notices kept clear of the notch and the home bar [skip ci]",
+          "version": "2.9.17",
+          "buildVersion": "29.10",
+          "date": "2026-12-13",
+          "localizedDescription": "Тестовая сборка 29.10: Моё: share a link to a page with your lists and recent watching [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24516307,
+          "size": 24539199,
           "minOSVersion": "15.0"
         }
       ]

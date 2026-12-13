@@ -5,7 +5,7 @@
   "apps": [
     {
       "name": "Vzor",
-      "bundleIdentifier": "com.kinogo.kinogo",
+      "bundleIdentifier": "com.nanomolydev.vzor",
       "developerName": "Vzor",
       "subtitle": "Бета: самые свежие правки",
       "localizedDescription": "Vzor — неофициальный клиент сайта kinogo-films.vip: каталог, поиск, плеер mpv с выбором озвучки и качества, «Моё» и история с синхронизацией, загрузки и передача видео между своими устройствами. Видео не хранится и не раздаётся приложением: всё загружается с сайта и его плееров.",
@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17",
-          "buildVersion": "29.10",
+          "version": "2.9.17-beta.11",
+          "buildVersion": "29.11",
           "date": "2026-12-13",
-          "localizedDescription": "Тестовая сборка 29.10: Моё: share a link to a page with your lists and recent watching [skip ci]",
+          "localizedDescription": "Бета 2.9.17-beta.11 (29.11): Моё: share a link to a page with your lists and recent watching [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24539199,
+          "size": 24539073,
           "minOSVersion": "15.0"
         }
       ]

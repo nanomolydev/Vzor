@@ -9,6 +9,7 @@ import 'account.dart';
 import 'chime.dart';
 import 'diag.dart';
 import 'models.dart';
+import 'profile.dart';
 import 'settings.dart';
 import 'transfer.dart';
 
@@ -100,6 +101,12 @@ class PartyMember {
 
   bool voice = false;
   bool muted = false;
+
+  /// Their profile picture and account (for a photo), as in comments.
+  String avatar = '', uid = '';
+
+  /// What they watch with: player, voice, quality ('' when not told).
+  String player = '', dub = '', quality = '';
 }
 
 class PartyMessage {
@@ -313,7 +320,25 @@ class WatchParty extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _announce() => _broadcast('here', {'joined': _joinedAt, 'loading': _loading, 'ver': appVersion});
+  void _announce() => _broadcast('here', {
+        'joined': _joinedAt,
+        'loading': _loading,
+        'ver': appVersion,
+        'av': Profile.shared.avatar,
+        'uid': Account.shared.session?.userID ?? '',
+        if (_watching.isNotEmpty) 'watch': _watching,
+      });
+
+  /// Player, voice and quality this device plays with, told to the room (each member's circle in
+  /// the player menu shows them).
+  Map<String, String> _watching = const {};
+
+  void watching(String player, String dub, String quality) {
+    final w = {'player': player, 'dub': dub, 'quality': quality};
+    if (mapEquals(w, _watching)) return;
+    _watching = w;
+    if (active) _announce();
+  }
 
   /// This app's version, told to the room (the log then shows who runs what). Set at start.
   static String appVersion = '';
@@ -377,6 +402,14 @@ class WatchParty extends ChangeNotifier {
       }
     }
     final m = members[from]!;
+    if (p['av'] is String) m.avatar = p['av'] as String;
+    if (p['uid'] is String) m.uid = p['uid'] as String;
+    final w = p['watch'];
+    if (w is Map) {
+      m.player = '${w['player'] ?? ''}';
+      m.dub = '${w['dub'] ?? ''}';
+      m.quality = '${w['quality'] ?? ''}';
+    }
     if (p['ver'] is String && m.version != p['ver']) {
       m.version = p['ver'] as String;
       Diag.log('party', 'member', {'id': from.length > 8 ? from.substring(0, 8) : from, 'ver': m.version});

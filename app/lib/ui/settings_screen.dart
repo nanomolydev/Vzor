@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/account.dart';
 import '../core/profile.dart';
+import '../core/torrents.dart';
 import 'age_gate.dart';
 import 'avatar.dart';
 import '../core/models.dart';
@@ -170,12 +171,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 trailing: DropdownButton<Provider?>(
                   value: st.provider,
                   underline: const SizedBox.shrink(),
-                  items: const [
-                    DropdownMenuItem(value: null, child: Text('Авто')),
-                    DropdownMenuItem(value: Provider.collaps, child: Text('CCDN')),
-                    DropdownMenuItem(value: Provider.alloha, child: Text('ACDN')),
-                    DropdownMenuItem(value: Provider.kinoton, child: Text('KINOGO')),
-                    DropdownMenuItem(value: Provider.veon, child: Text('VEON')),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('Авто')),
+                    const DropdownMenuItem(value: Provider.collaps, child: Text('CCDN')),
+                    const DropdownMenuItem(value: Provider.alloha, child: Text('ACDN')),
+                    const DropdownMenuItem(value: Provider.kinoton, child: Text('KINOGO')),
+                    const DropdownMenuItem(value: Provider.veon, child: Text('VEON')),
+                    if (Torrents.supported) const DropdownMenuItem(value: Provider.torrent, child: Text('TORRENT')),
                   ],
                   onChanged: st.setProvider,
                 ),

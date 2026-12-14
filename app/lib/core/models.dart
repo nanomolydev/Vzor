@@ -185,7 +185,9 @@ enum Provider {
   kinoton('KINOGO', 'https://player.kinoton.cc/'),
   // Its host changes; requests take the origin from the embed link (AllohaClient.headers).
   alloha('ACDN', ''),
-  veon('VEON', 'https://player.shortener2.link/');
+  veon('VEON', 'https://player.shortener2.link/'),
+  // Not a site player: a release on the trackers, found by the app itself (TorrentAuto).
+  torrent('TORRENT', '');
 
   const Provider(this.title, this.referer);
   final String title;
@@ -219,10 +221,17 @@ class EpisodeSource {
     this.dubs = const [],
     this.files = const [],
     this.failed = false,
+    this.missing = false,
   });
 
   /// The site has this player but it didn't load (yet): shown in the menu, loaded again when picked.
   final bool failed;
+
+  /// The player loaded, but this episode isn't in it: still shown in the menu, as "no such episode".
+  final bool missing;
+
+  /// Stands in the menu without a video of its own.
+  bool get placeholder => failed || missing;
   final Provider provider;
   final String embed;
   final String? hls;

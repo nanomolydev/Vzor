@@ -17,6 +17,7 @@ import '../core/party.dart';
 import '../core/voice.dart';
 import '../core/settings.dart';
 import '../core/streams.dart';
+import '../core/torrents.dart';
 import 'feedback_screen.dart';
 import 'party_ui.dart';
 import 'float_window.dart';
@@ -25,6 +26,7 @@ import '../core/aligner.dart';
 import '../core/alloha.dart';
 import '../core/feedback.dart';
 import '../core/progressive.dart';
+import 'avatar.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
@@ -250,7 +252,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
 
   void _publish(String action) {
+    _tellWatching();
     if (party.active && started && !_quiet) party.publish(_snapshot(), action: action);
+  }
+
+  /// Player, voice and quality playing here, for the others' menus (see Party.watching).
+  void _tellWatching() {
+    if (!party.active || !mounted) return;
+    final o = current;
+    if (o == null) return;
+    final player = o.offline ? 'Скачано (${_dl?.provider.title ?? ''})' : o.provider.title;
+    var dub = '';
+    if ((o.provider == Provider.kinoton || o.provider == Provider.alloha) && o.source.dubs.isNotEmpty && !o.offline) {
+      dub = o.source.dubs[o.dub.clamp(0, o.source.dubs.length - 1)].name;
+    } else {
+      final tr = _audioTracks;
+      final i = tr.indexWhere((t) => t.id == this.player.state.track.audio.id);
+      if (i >= 0 && tr.length > 1) dub = _audioName(tr[i], i, tr);
+    }
+    final h = o.provider == Provider.alloha ? _acdnHeight : o.height;
+    final w = this.player.state.width ?? 0, vh = this.player.state.height ?? 0;
+    final quality = h != null ? '${h}p' : vh > 0 ? '${HLS.nominalHeight(w, vh)}p' : '';
+    party.watching(player, dub, quality);
   }
 
   /// Where the room is right now, by the last state anyone sent; null if it's another film or episode.
@@ -580,7 +603,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // From the episode, not [options]: a refresh puts new sources there while the options in the
     // player keep the old ones.
     final o = options.where((x) => x.provider == Provider.kinoton && !x.offline && !x.progressive).firstOrNull;
-    final src = episode.sources.where((x) => x.provider == Provider.kinoton && !x.failed).firstOrNull;
+    final src = episode.sources.where((x) => x.provider == Provider.kinoton && !x.placeholder).firstOrNull;
     if (o == null || src == null) return null;
     final ds = src.dubs;
     if (ds.isEmpty) return null;
@@ -620,7 +643,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // ACDN only by the links the visible player had: the proxy still keeps their pieces, so the
     // measuring reads nothing new from ACDN. Without them a friend who plays it sends the line.
     if (p == Provider.alloha) return _acdnSeen?.$1 == episode.id ? _acdnSeen!.$2 : null;
-    final o = options.where((x) => x.provider == p && !x.offline && !x.progressive && !x.source.failed).firstOrNull;
+    final o = options.where((x) => x.provider == p && !x.offline && !x.progressive && !x.source.placeholder).firstOrNull;
     if (o == null || o.lazy) return null;
     return _proxied(p, o.url, Net.headers(p), audio: track);
   }
@@ -636,7 +659,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   List<String> _dubNames(Provider p) {
-    final src = episode.sources.where((x) => x.provider == p && !x.failed).firstOrNull;
+    final src = episode.sources.where((x) => x.provider == p && !x.placeholder).firstOrNull;
     if (src == null) return const [];
     return src.dubs.isNotEmpty ? [for (final d in src.dubs) d.name] : src.audioNames;
   }
@@ -1409,6 +1432,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label, 'pos': p.inSeconds});
         Timer(const Duration(seconds: 3), () {
           if (!mounted) return;
+          _tellWatching();
           final tr = _audioTracks;
           Diag.log('player', 'dubs', {
             for (final src in episode.sources)
@@ -1449,6 +1473,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
     // The player closes: queued ACDN downloads may start (a microtask: no notifying while the
@@ -1640,7 +1665,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (++_piecesSkipped != 3) return;
     Diag.log('player', 'pieces-missing', {'option': o.label});
     // The next option of another player: the same player's other qualities come from the same server.
-    final next = options.indexWhere((x) => x.provider != o.provider && !x.offline && !x.source.failed, optionIndex + 1);
+    final next = options.indexWhere((x) => x.provider != o.provider && !x.offline && !x.source.placeholder, optionIndex + 1);
     final at = _here;
     if (next < 0) {
       _notice('${o.provider.title} не отдаёт части серии (так бывает через VPN), а другого плеера нет');
@@ -1689,6 +1714,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  /// The torrent stream playing now (TorrentAuto), let go when another source or episode opens.
+  ({String url, int stream, String hash})? _torrent;
+
+  void _closeTorrent() {
+    final t = _torrent;
+    _torrent = null;
+    if (t != null) TorrentAuto.close(t);
+  }
+
   List<_Option> _optionsFor(Episode e) {
     final out = <_Option>[];
     final local = DownloadCenter.shared.localFile(widget.media.url, e.id);
@@ -1712,9 +1746,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
         out.add(_Option(source: s, label: '${s.provider.title} (не загрузился, попробовать снова)', url: ''));
         continue;
       }
+      if (s.missing) {
+        out.add(_Option(source: s, label: '${s.provider.title} (нет этой серии)', url: ''));
+        continue;
+      }
       switch (s.provider) {
+        case Provider.torrent:
+          out.add(_Option(source: s, label: 'TORRENT', url: ''));
         case Provider.alloha:
-          if (s.dubs.isEmpty) continue;
+          if (s.dubs.isEmpty) {
+            out.add(_Option(source: EpisodeSource(provider: s.provider, embed: s.embed, missing: true), label: 'ACDN (нет этой серии)', url: ''));
+            continue;
+          }
           final named = savedDub == null || preferred != Provider.alloha ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
           final di = (named >= 0 ? named : preferredAcdnDub).clamp(0, s.dubs.length - 1);
           out.add(_Option(source: s, label: 'ACDN', url: '', dub: di, height: preferredHeight));
@@ -1789,6 +1832,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _openOption({Duration? at, bool quiet = false}) async {
     final o = current;
+    if (o?.provider != Provider.torrent) _closeTorrent();
     _placeNow = at ?? Duration.zero;
     started = false;
     _opening = true;
@@ -1833,17 +1877,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (o.lazy) {
       final ep = episode;
+      if (o.source.missing) {
+        Diag.log('player', 'missing', {'option': o.label, 'episode': ep.id});
+        if (mounted && current == o) {
+          _notice('В ${o.provider.title} этой серии нет, включаю другой плеер');
+          _fallback('${o.provider.title}: нет этой серии');
+        }
+        return;
+      }
       try {
         if (o.source.failed) {
           // Load this player again; if it comes, open its first option in place of this one.
           await StreamResolver.retry(o.provider, o.source.embed, widget.episodes);
           if (!mounted || ep != episode || current != o) return;
           options = _optionsFor(ep);
-          final i = options.indexWhere((x) => x.provider == o.provider && !x.source.failed);
+          var i = options.indexWhere((x) => x.provider == o.provider && !x.source.placeholder);
+          // Loaded, without this episode: said so (and another player goes on).
+          if (i < 0) i = options.indexWhere((x) => x.provider == o.provider && x.source.missing);
           if (i < 0) throw SiteError.noStream;
           optionIndex = i;
           return await _openOption(at: at, quiet: quiet);
         }
+        if (o.provider == Provider.torrent) {
+          // The release of this title and the file of this episode, found by the app.
+          _closeTorrent();
+          if (!quiet) _notice('Ищу раздачу и серию в ней…');
+          final t = await TorrentAuto.open(widget.media, ep.season, ep.number);
+          if (!mounted || ep != episode || current != o) {
+            TorrentAuto.close(t);
+            return;
+          }
+          _torrent = t;
+          url = t.url;
+        } else {
         // ACDN: the link for this dub and quality, from its player.
         final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: !quiet);
         if (!mounted || ep != episode || current != o) return;
@@ -1857,13 +1923,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _acdnHeight = h;
         _skips = AllohaClient.skipRanges;
         _skipped.clear();
+        }
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
         if (mounted && current == o) {
-          _notice(e == SiteError.refused || e == SiteError.blocked
-              ? '${o.provider.title} отклонил запрос; возможно, мешает VPN. Включаю другой плеер'
-              : '${o.provider.title} сейчас не отдаёт видео, включаю другой плеер');
-          _fallback('${o.provider.title} не отдаёт ссылку на видео');
+          // The torrent says what went wrong itself (no release, no peers, the search not answering).
+          final why = o.provider == Provider.torrent ? '$e'.replaceFirst('Exception: ', '') : null;
+          _notice(why != null
+              ? 'TORRENT: $why. Включаю другой плеер'
+              : e == SiteError.refused || e == SiteError.blocked
+                  ? '${o.provider.title} отклонил запрос; возможно, мешает VPN. Включаю другой плеер'
+                  : '${o.provider.title} сейчас не отдаёт видео, включаю другой плеер');
+          _fallback(why != null ? 'TORRENT: $why' : '${o.provider.title} не отдаёт ссылку на видео');
         }
         return;
       }
@@ -2054,7 +2125,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     preferred = Provider.alloha;
     final at = _here;
     options = _optionsFor(episode);
-    optionIndex = options.indexWhere((o) => o.provider == Provider.alloha && !o.source.failed).clamp(0, options.length - 1);
+    optionIndex = options.indexWhere((o) => o.provider == Provider.alloha && !o.source.placeholder).clamp(0, options.length - 1);
     _openOption(at: at > Duration.zero ? at : null);
   }
 
@@ -2099,16 +2170,47 @@ class _PlayerScreenState extends State<PlayerScreen> {
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
               child: Text(t, style: const TextStyle(color: AppColors.secondary, fontSize: 13, fontWeight: FontWeight.w600)),
             );
-        Widget item(String label, bool on, VoidCallback tap) => ListTile(
+        final friends = party.active ? party.members.values.toList() : <PartyMember>[];
+        Widget circle(PartyMember m, double size) => Tooltip(
+              message: [m.name, m.player, m.dub, m.quality].where((x) => x.isNotEmpty).join(' · '),
+              child: Container(
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: AppColors.card, width: 2)),
+                child: Avatar(avatar: m.avatar, nick: m.name, uid: m.uid, size: size),
+              ),
+            );
+        // The friends watching with [player] (its title): their circles by the row.
+        Widget? who(String player, bool on) {
+          final here = friends.where((m) => m.player == player).toList();
+          if (here.isEmpty) return on ? const Icon(CupertinoIcons.checkmark, color: AppColors.accent, size: 20) : null;
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final m in here.take(4)) Padding(padding: const EdgeInsets.only(left: 2), child: circle(m, 22)),
+            if (on) const Padding(padding: EdgeInsets.only(left: 8), child: Icon(CupertinoIcons.checkmark, color: AppColors.accent, size: 20)),
+          ]);
+        }
+
+        Widget item(String label, bool on, VoidCallback tap, {String? player}) => ListTile(
               dense: true,
               title: Text(label),
-              trailing: on ? const Icon(CupertinoIcons.checkmark, color: AppColors.accent, size: 20) : null,
+              trailing: player != null ? who(player, on) : on ? const Icon(CupertinoIcons.checkmark, color: AppColors.accent, size: 20) : null,
               onTap: () {
                 Navigator.pop(c);
                 tap();
               },
             );
         final children = <Widget>[];
+        if (friends.isNotEmpty) {
+          children.add(title('В КОМНАТЕ'));
+          for (final m in friends) {
+            final what = [m.player, m.dub, m.quality].where((x) => x.isNotEmpty).join(' · ');
+            children.add(ListTile(
+              dense: true,
+              leading: circle(m, 34),
+              title: Text(m.name),
+              subtitle: Text(what.isEmpty ? 'ещё не включил видео' : what,
+                  style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+            ));
+          }
+        }
         final d = _dl;
         if (o != null && !o.offline) {
           children.add(ListTile(
@@ -2181,10 +2283,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 : x.source.failed
                     ? '${x.provider.title} (повторить)'
                     : x.provider.title;
-            children.add(item(label, x == o, () => _choose(x)));
+            children.add(item(label, x == o, () => _choose(x), player: x.offline || x.progressive ? null : x.provider.title));
           }
         }
-        if (o != null && o.provider == Provider.alloha && !o.offline && !o.source.failed) {
+        if (o != null && o.provider == Provider.alloha && !o.offline && !o.source.placeholder) {
           final dubs = o.source.dubs;
           if (dubs.length > 1) {
             children.add(title('ОЗВУЧКА'));
@@ -2226,14 +2328,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
             children.add(title('ОЗВУЧКА'));
             for (var i = 0; i < audio.length; i++) {
               children.add(item(_audioName(audio[i], i, audio), audio[i].id == sel.id, () {
-                player.setAudioTrack(audio[i]);
+                player.setAudioTrack(audio[i]).then((_) => _tellWatching());
                 _remember(current?.provider ?? Provider.collaps, _audioName(audio[i], i, audio));
               }));
             }
           }
           final sourceVariants = o == null || o.offline || o.progressive
               ? <_Option>[]
-              : options.where((x) => x.provider == o.provider && !x.progressive && !x.source.failed && x.height != null).toList();
+              : options.where((x) => x.provider == o.provider && !x.progressive && !x.source.placeholder && x.height != null).toList();
           if (o != null && o.provider != Provider.alloha && sourceVariants.map((x) => x.height).toSet().length > 1) {
             children.add(title('КАЧЕСТВО'));
             final seenHeights = <int>{};

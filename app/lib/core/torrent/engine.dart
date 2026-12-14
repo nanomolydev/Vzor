@@ -14,6 +14,7 @@ import 'dart:math';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../diag.dart';
 import 'bindings.dart';
 import 'models.dart';
 
@@ -432,6 +433,16 @@ class LibtorrentFlutter {
   /// Set download speed limit in bytes/sec (0 = unlimited).
   void setDownloadLimit(int bps) => _b.setDownloadLimit(_session, bps);
 
+  /// Vzor: listen and go out on [ifaces] ("10.20.0.1:0"; '' for every address).
+  void setListen(String ifaces) {
+    final p = (ifaces.isEmpty ? '0.0.0.0:0' : ifaces).toNativeUtf8();
+    try {
+      _b.setListen(_session, p);
+    } finally {
+      calloc.free(p);
+    }
+  }
+
   /// Set upload speed limit in bytes/sec (0 = unlimited).
   void setUploadLimit(int bps) => _b.setUploadLimit(_session, bps);
 
@@ -530,11 +541,18 @@ class LibtorrentFlutter {
     Pointer<Utf8> message,
     Pointer<Void> userData,
   ) {
-    // Silently consume alerts : users can listen to torrentUpdates for state changes.
-    // Uncomment for debugging:
+    // Vzor: what says why peers don't come (trackers, DHT, the listen port, errors) goes to the
+    // journal, a limited number per run.
+    if (_alertsLogged >= 300) return;
     final msg = message.toDartString();
-    print('LibtorrentFlutter Alert: [T$torrentId] $msg');
+    final low = msg.toLowerCase();
+    if (!_alertWords.any(low.contains)) return;
+    _alertsLogged++;
+    Diag.log('torrent', 'alert', {'type': type, 'tid': torrentId, 'msg': msg.length > 300 ? msg.substring(0, 300) : msg});
   }
+
+  static int _alertsLogged = 0;
+  static const _alertWords = ['error', 'fail', 'listen', 'bootstrap', 'received', 'peers', 'warning', 'blocked', 'timed out', 'refused'];
 
   void _pollTorrents() {
     final count = _b.getTorrentCount(_session);

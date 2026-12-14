@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -56,7 +57,16 @@ class AllohaClient {
         }
       }
     }
-    Diag.log('alloha', 'parsed', {'episodes': eps.length, 'movie': eps.firstOrNull?.isMovie});
+    // Per season, how many episodes and from which to which (a missing one is seen at once).
+    final bySeason = <int, List<int>>{};
+    for (final e in eps) {
+      bySeason.putIfAbsent(e.season, () => []).add(int.tryParse(e.number) ?? -1);
+    }
+    Diag.log('alloha', 'parsed', {
+      'episodes': eps.length,
+      'movie': eps.firstOrNull?.isMovie,
+      'seasons': {for (final s in bySeason.entries) '${s.key}': '${s.value.length}: ${s.value.reduce(min)}-${s.value.reduce(max)}'},
+    });
     return eps;
   }
 

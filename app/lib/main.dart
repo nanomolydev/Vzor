@@ -43,14 +43,16 @@ Future<void> main(List<String> args) async {
   final smoke = Platform.environment['VZOR_SMOKE_VIDEO'];
   if (smoke != null) return runApp(SmokePlayer(smoke));
   await OldId.move(); // first: the data of the app's old id (see OldId)
-  await FloatWindow.init();
-  await Diag.start();
-  // The torrent engine checked with no window (see TorrentSelfCheck), then quit.
+  // The torrent engine checked with no window (see TorrentSelfCheck), then quit: before the
+  // window is set up (that waits for a window to show).
   final torrentTest = Platform.environment['VZOR_TORRENTTEST'];
   if (torrentTest != null) {
+    await Diag.start();
     await TorrentSelfCheck.run(torrentTest);
     exit(0);
   }
+  await FloatWindow.init();
+  await Diag.start();
   if (OldId.result != null) Diag.log('app', 'old-id', OldId.result!);
   // Errors nobody caught go to the log too: a screen that failed to build was only a blank one.
   final shown = FlutterError.onError;

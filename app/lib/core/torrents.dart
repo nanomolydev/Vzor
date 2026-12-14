@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'diag.dart';
+import 'models.dart';
 import 'torrent/engine.dart';
 import 'torrent/models.dart';
 
@@ -16,6 +17,8 @@ export 'torrent/models.dart' show FileInfo, TorrentInfo, StreamInfo, TorrentStat
 class TorrentRelease {
   TorrentRelease.fromJson(Map<String, dynamic> j)
       : title = _unescape('${j['title'] ?? ''}'),
+        name = _unescape('${j['name'] ?? ''}'),
+        originalName = _unescape('${j['originalname'] ?? ''}'),
         tracker = '${j['tracker'] ?? ''}',
         page = '${j['url'] ?? ''}',
         magnet = '${j['magnet'] ?? ''}',
@@ -28,7 +31,7 @@ class TorrentRelease {
         seasons = _list(j['seasons']).map(int.tryParse).whereType<int>().toList(),
         types = _list(j['types']);
 
-  final String title, tracker, page, magnet, year;
+  final String title, name, originalName, tracker, page, magnet, year;
   final int size, seeds, peers, quality;
   final List<String> voices, types;
   final List<int> seasons;
@@ -36,7 +39,33 @@ class TorrentRelease {
   /// The info hash, lower case (the same release from two trackers has the same one).
   String get hash => RegExp(r'btih:([0-9a-zA-Z]+)').firstMatch(magnet)?.group(1)?.toLowerCase() ?? '';
 
-  bool get isSeries => types.any((t) => t.contains('serial')) || seasons.isNotEmpty;
+  bool get isSeries => types.any((t) => t.contains('serial')) || allSeasons.isNotEmpty;
+
+  /// The seasons from jacred, and from the title where it left them out ("[04x01-08 из 08]",
+  /// "[S01-03]", "2 сезон", "Сезон: 1-4").
+  late final Set<int> allSeasons = () {
+    final out = {...seasons};
+    void range(String a, String? b) {
+      final x = int.parse(a), y = b == null ? x : int.parse(b);
+      if (x > 0 && y >= x && y - x < 40) out.addAll([for (var i = x; i <= y; i++) i]);
+    }
+    for (final m in RegExp(r'\[S(\d{1,2})(?:-S?(\d{1,2}))?\]', caseSensitive: false).allMatches(title)) {
+      range(m.group(1)!, m.group(2));
+    }
+    for (final m in RegExp(r'\[(\d{1,2})x\d').allMatches(title)) {
+      range(m.group(1)!, null);
+    }
+    for (final m in RegExp(r'Сезон:? (\d{1,2})(?:-(\d{1,2}))?').allMatches(title)) {
+      range(m.group(1)!, m.group(2));
+    }
+    for (final m in RegExp(r'(\d{1,2})(?:-(\d{1,2}))? сезон').allMatches(title)) {
+      range(m.group(1)!, m.group(2));
+    }
+    return out;
+  }();
+
+  /// The original name without what trackers add to it ("The Boys [S05]" → "The Boys").
+  String get originalBase => originalName.replaceAll(RegExp(r'\s*[\[(].*$'), '').trim();
 
   // jacred writes lists as text like "['a', 'b']" or as real lists.
   static List<String> _list(Object? v) {
@@ -94,17 +123,36 @@ class Torrents extends ChangeNotifier {
 
   static bool isVideo(String path) => _videoRe.hasMatch(path);
 
+  /// This build has the engine (so far the Mac, from app/native/torrent).
+  static bool get supported {
+    try {
+      if (!Platform.isMacOS) return false;
+      final exe = File(Platform.resolvedExecutable).parent.parent.path;
+      return File('$exe/Frameworks/libvzortorrent.dylib').existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Starts the engine once; false (with [startError]) when this build has no engine.
   Future<bool> start() async {
     if (_engine != null) return true;
     try {
       _dir = '${(await getApplicationSupportDirectory()).path}/torrents';
-      await Directory(_dir).create(recursive: true);
-      await LibtorrentFlutter.init(defaultSavePath: _dir);
+      // Only a cache for what is watched now (downloads keep their files in Downloads): what's
+      // left from before goes, so nothing downloads on unseen.
+      final d = Directory(_dir);
+      if (await d.exists()) await d.delete(recursive: true);
+      await d.create(recursive: true);
+      // On the address the system goes out by. Left to itself, the engine sent from the network
+      // card's address even when a VPN takes all traffic, and nothing came back: every tracker
+      // "timed out", no peers.
+      final out = await _outAddress();
+      await LibtorrentFlutter.init(defaultSavePath: _dir, listenInterface: out == null ? '' : '$out:0');
+      _listen = out;
       _engine = LibtorrentFlutter.instance;
-      Diag.log('torrent', 'engine', {'version': _engine!.libraryVersion});
+      Diag.log('torrent', 'engine', {'version': _engine!.libraryVersion, 'listen': out});
       _updates = _engine!.torrentUpdates.listen((_) => notifyListeners());
-      await _loadJobs();
       return true;
     } catch (e) {
       startError = '$e';
@@ -114,7 +162,45 @@ class Torrents extends ChangeNotifier {
   }
 
   /// Releases for a title, the best seeded first. [year] narrows to that year (±1) when given.
+  String? _listen;
+
+  /// The network changed since the engine started (a VPN on or off): it goes out by the new way.
+  Future<void> followNetwork() async {
+    final e = _engine;
+    if (e == null) return;
+    final out = await _outAddress();
+    if (out == null || out == _listen) return;
+    Diag.log('torrent', 'listen', {'was': _listen, 'now': out});
+    _listen = out;
+    e.setListen('$out:0');
+  }
+
+  /// The local address of a connection out to the internet (the VPN's when one is on).
+  static Future<String?> _outAddress() async {
+    for (final host in ['jr.maxvol.pro', 'one.one.one.one']) {
+      try {
+        final s = await Socket.connect(host, 443, timeout: const Duration(seconds: 8));
+        final a = s.address;
+        s.destroy();
+        if (a.type == InternetAddressType.IPv4) return a.address;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Answers of the last half hour: the next episode doesn't search again.
+  final _found = <String, (DateTime, List<TorrentRelease>)>{};
+
   Future<List<TorrentRelease>> search(String title, {String year = ''}) async {
+    final key = '$title|$year';
+    final hit = _found[key];
+    if (hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 30)) return hit.$2;
+    final out = await _search(title, year: year);
+    _found[key] = (DateTime.now(), out);
+    return out;
+  }
+
+  Future<List<TorrentRelease>> _search(String title, {String year = ''}) async {
     Object? last;
     for (final host in _hosts) {
       try {
@@ -148,7 +234,9 @@ class Torrents extends ChangeNotifier {
         Diag.log('torrent', 'search-failed', {'host': host, 'error': '$e'});
       }
     }
-    throw Exception('Поиск раздач не ответил: $last');
+    throw Exception(last is SocketException || last is TimeoutException
+        ? 'сервер поиска раздач не ответил (нет связи, возможно мешает VPN)'
+        : 'поиск раздач не удался');
   }
 
   /// Adds the release (or finds it, when already added) and waits for its file list.
@@ -171,8 +259,13 @@ class Torrents extends ChangeNotifier {
         return files;
       }
       await Future.delayed(const Duration(milliseconds: 500));
+      // Not one peer in 20 s: the network doesn't let torrents through (a VPN cutting trackers);
+      // waiting longer gives nothing.
+      if (DateTime.now().isAfter(until.subtract(timeout - const Duration(seconds: 20))) && (e.torrents[id]?.numPeers ?? 0) == 0) break;
     }
     Diag.log('torrent', 'no-metadata', {'hash': r.hash, 'peers': e.torrents[id]?.numPeers});
+    // Not left fetching in the background.
+    if (!_jobs.containsKey(r.hash)) remove(r.hash);
     throw TimeoutException('Раздача не ответила: никто не раздаёт или сеть не пускает');
   }
 
@@ -262,5 +355,194 @@ class Torrents extends ChangeNotifier {
   void dispose() {
     _updates?.cancel();
     super.dispose();
+  }
+}
+
+
+/// The torrent as one more player: finds the release of this very title (by its name, the year
+/// for a film, the season for a series), picks the file of the episode in it, and gives the
+/// engine's local address for it. Nothing to search by hand.
+class TorrentAuto {
+  /// The release that worked, per title and season, so the next episode doesn't search again.
+  static final _picked = <String, TorrentRelease>{};
+  static final _files = <String, List<FileInfo>>{};
+
+  /// Streams open per release; a release nobody watches is let go after a while.
+  static final _users = <String, int>{};
+
+  static String _norm(String s) =>
+      s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[^a-zа-я0-9]+'), '');
+
+  /// 1080p first, then 720p, then 4K (heavy), then the rest.
+  static int _qualityRank(int q) => switch (q) { 1080 => 0, 720 => 1, 2160 => 2, 480 => 3, _ => 4 };
+
+  /// Releases of this title (not of one with a similar name), the likeliest first.
+  static Future<List<TorrentRelease>> candidates(String title, String year, int season) async {
+    final y = season == 0 ? year : '';
+    final found = await Torrents.shared.search(title, year: y);
+    // Older releases are often named by the original title only: search by it too, taken from
+    // the releases of exactly this title.
+    final want = _norm(title);
+    final originals = <String, int>{};
+    for (final r in found) {
+      if (_norm(r.name) == want && r.originalBase.isNotEmpty && _norm(r.originalBase) != want) {
+        originals.update(r.originalBase, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final original = originals.isEmpty ? '' : (originals.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+    var all = found;
+    if (original.isNotEmpty) {
+      try {
+        final more = await Torrents.shared.search(original, year: y);
+        final seen = {for (final r in found) r.hash};
+        all = [...found, ...more.where((r) => seen.add(r.hash))];
+      } catch (_) {}
+    }
+    final out = pick(all, title, season, original: original);
+    Diag.log('torrent', 'candidates', {'title': title, 'original': original, 'season': season, 'found': all.length, 'kept': out.length});
+    return out;
+  }
+
+  /// Of [found], the releases of exactly this title (and season), the likeliest first: a release
+  /// of just this season before a pack of many, then 1080p / 720p / 4K / the rest, then seeds.
+  static List<TorrentRelease> pick(List<TorrentRelease> found, String title, int season, {String original = ''}) {
+    final movie = season == 0;
+    final want = _norm(title), orig = _norm(original);
+    return found.where((r) {
+      final byName = [r.name, r.title.split(RegExp(r' [/(\[]')).first].any((n) => _norm(n) == want);
+      final byOriginal = orig.isNotEmpty && _norm(r.originalBase) == orig && (_norm(r.name) == want || r.name.isEmpty);
+      if (!byName && !byOriginal) return false;
+      if (movie) return r.allSeasons.isEmpty && !r.types.any((t) => t.contains('serial'));
+      return r.allSeasons.contains(season) || (r.allSeasons.isEmpty && r.isSeries);
+    }).where((r) => r.seeds >= 2).toList()
+      ..sort((a, b) {
+        final pa = a.allSeasons.length == 1 ? 0 : 1, pb = b.allSeasons.length == 1 ? 0 : 1;
+        if (pa != pb) return pa.compareTo(pb);
+        final qa = _qualityRank(a.quality), qb = _qualityRank(b.quality);
+        if (qa != qb) return qa.compareTo(qb);
+        return b.seeds.compareTo(a.seeds);
+      });
+  }
+
+  /// The file of episode [number] of [season] among a release's files; for a film the biggest video.
+  static FileInfo? fileFor(List<FileInfo> files, int season, String number, {bool seasonPack = false}) {
+    final videos = files.where((f) => Torrents.isVideo(f.path)).toList()..sort((a, b) => a.path.compareTo(b.path));
+    if (videos.isEmpty) return null;
+    if (season == 0) return (List.of(videos)..sort((a, b) => b.size.compareTo(a.size))).first;
+    final ep = int.tryParse(RegExp(r'\d+').firstMatch(number)?.group(0) ?? '');
+    if (ep == null) return null;
+    (int?, int?) parse(String path) {
+      final n = path.split('/').last;
+      final full = RegExp(r'[Ss](\d{1,2})[ ._-]?[EeЕе](\d{1,3})').firstMatch(n) ??
+          RegExp(r'(?<![0-9])(\d{1,2})[xх](\d{1,3})(?![0-9])').firstMatch(n);
+      if (full != null) return (int.parse(full.group(1)!), int.parse(full.group(2)!));
+      final only = RegExp(r'(?:[EeЕе]|[Ss]erie|[Ee]p|[Сс]ерия)[ ._-]?(\d{1,3})(?![0-9])').firstMatch(n) ??
+          RegExp(r'^(\d{1,3})(?![0-9])').firstMatch(n);
+      return (null, only == null ? null : int.parse(only.group(1)!));
+    }
+    // Season from the folder when the name has none ("Season 5/03.mkv").
+    int? folderSeason(String path) {
+      final parts = path.split('/');
+      for (final p in parts.take(parts.length - 1).toList().reversed) {
+        final m = RegExp(r'(?:[Ss]eason|[Сс]езон|^[Ss])[ ._-]?(\d{1,2})').firstMatch(p);
+        if (m != null) return int.parse(m.group(1)!);
+      }
+      return null;
+    }
+
+    for (final f in videos) {
+      final (s, e) = parse(f.path);
+      final fs = s ?? folderSeason(f.path);
+      if (e == ep && (fs == season || (fs == null && seasonPack))) return f;
+    }
+    // A pack of one season with names that say nothing: by order.
+    if (seasonPack && videos.length >= ep && videos.every((f) => parse(f.path).$2 == null)) return videos[ep - 1];
+    return null;
+  }
+
+  /// A local address that plays episode [number] of [season] ([season] 0: the film).
+  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number) async {
+    if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
+    await Torrents.shared.followNetwork();
+    final key = '${media.url}|$season';
+    final tried = <String>{};
+    Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
+      tried.add(r.hash);
+      try {
+        final files = _files[r.hash] ?? await Torrents.shared.open(r, timeout: const Duration(seconds: 40));
+        _files[r.hash] = files;
+        final f = fileFor(files, season, number, seasonPack: r.allSeasons.length == 1);
+        if (f == null) {
+          Diag.log('torrent', 'no-file', {'release': r.title, 'season': season, 'episode': number});
+          return null;
+        }
+        final s = Torrents.shared.watch(r.hash, f.index);
+        _users[r.hash] = (_users[r.hash] ?? 0) + 1;
+        Diag.log('torrent', 'picked', {'release': r.title, 'file': f.path, 'seeds': r.seeds});
+        return (url: s.url, stream: s.id, hash: r.hash);
+      } catch (e) {
+        Diag.log('torrent', 'release-failed', {'release': r.title, 'error': '$e'});
+        return null;
+      }
+    }
+
+    final known = _picked[key];
+    if (known != null) {
+      final got = await tryRelease(known);
+      if (got != null) return got;
+    }
+    final list = (await candidates(media.title, media.year, season)).where((r) => !tried.contains(r.hash)).take(6).toList();
+    // Three at once, the first that gives its files wins; the likeliest is first in the list, so
+    // among those that answered the earliest in the list is taken.
+    for (var i = 0; i < list.length; i += 3) {
+      final group = list.skip(i).take(3).toList();
+      final results = <int, ({String url, int stream, String hash})?>{};
+      final done = Completer<void>();
+      for (var k = 0; k < group.length; k++) {
+        tryRelease(group[k]).then((got) {
+          results[k] = got;
+          if (done.isCompleted) {
+            if (got != null) close(got);
+            return;
+          }
+          // The best answered, or all did.
+          final best = [for (var j = 0; j < group.length; j++) j].firstWhere((j) => results[j] != null || !results.containsKey(j), orElse: () => -1);
+          if ((best >= 0 && results[best] != null) || results.length == group.length) done.complete();
+        });
+      }
+      await done.future;
+      ({String url, int stream, String hash})? win;
+      for (var k = 0; k < group.length; k++) {
+        final got = results[k];
+        if (got == null) continue;
+        if (win == null) {
+          win = got;
+        } else {
+          close(got);
+        }
+      }
+      if (win != null) {
+        _picked[key] = group.firstWhere((r) => r.hash == win!.hash);
+        return win;
+      }
+    }
+    throw Exception(list.isEmpty ? 'раздачи этого ${season == 0 ? 'фильма' : 'сезона'} не нашлось'
+        : 'ни одного пира у раздач: сеть не пускает торрент (часто это VPN режет трекеры, попробуй без него)');
+  }
+
+  /// The stream is no longer needed; the release goes some minutes after its last stream.
+  static void close(({String url, int stream, String hash}) s) {
+    Torrents.shared.stopWatching(StreamInfo(
+        id: s.stream, torrentId: 0, fileIndex: 0, url: s.url, fileSize: 0, readHead: 0,
+        streamState: StreamState.idle, bufferSeconds: 0, bufferPieces: 0, readaheadWindow: 0, activePeers: 0, downloadRate: 0));
+    final n = (_users[s.hash] ?? 1) - 1;
+    _users[s.hash] = n;
+    if (n > 0) return;
+    Timer(const Duration(minutes: 10), () {
+      if ((_users[s.hash] ?? 0) > 0 || Torrents.shared.jobs.containsKey(s.hash)) return;
+      _users.remove(s.hash);
+      _files.remove(s.hash);
+      Torrents.shared.remove(s.hash);
+    });
   }
 }

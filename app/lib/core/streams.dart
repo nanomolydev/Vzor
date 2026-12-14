@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'alloha.dart';
 import 'diag.dart';
+import 'torrents.dart';
 import 'models.dart';
 import 'net.dart';
 
@@ -461,6 +462,8 @@ class StreamResolver {
         Provider.kinoton => () => KinotonClient.load(embed),
         Provider.alloha => () => AllohaClient.load(embed),
         Provider.veon => () => VeonClient.load(embed),
+        // Not loaded with the page: every episode has it, found when picked (TorrentAuto).
+        Provider.torrent => () async => const <Episode>[],
       };
 
   /// One player's episodes again (it failed before), with its links merged into [episodes].
@@ -492,10 +495,21 @@ class StreamResolver {
     for (final ep in more) {
       final ex = into[ep.id];
       if (ex == null) continue;
-      if (ex.sources.any((x) => x.provider == p && !x.failed)) continue;
-      ex.sources.removeWhere((x) => x.provider == p && x.failed);
-      ex.sources.addAll(ep.sources.where((x) => x.provider == p));
+      if (ex.sources.any((x) => x.provider == p && !x.placeholder)) continue;
+      final at = ex.sources.indexWhere((x) => x.provider == p && x.placeholder);
+      ex.sources.removeWhere((x) => x.provider == p && x.placeholder);
+      // In the place the placeholder had: the menu keeps its order.
+      ex.sources.insertAll(at < 0 ? ex.sources.length : at, ep.sources.where((x) => x.provider == p));
       added++;
+    }
+    // It loaded: an episode it hasn't is "no such episode" now, not "didn't load".
+    if (more.isNotEmpty) {
+      for (final ex in into.values) {
+        for (var i = 0; i < ex.sources.length; i++) {
+          final x = ex.sources[i];
+          if (x.provider == p && x.failed) ex.sources[i] = EpisodeSource(provider: p, embed: x.embed, missing: true);
+        }
+      }
     }
     return added;
   }
@@ -549,6 +563,19 @@ class StreamResolver {
       for (final ep in all) {
         ep.sources.add(EpisodeSource(provider: p, embed: embed, failed: true));
       }
+    }
+    // Every player stays in every episode's menu: one that loaded but hasn't this episode is
+    // there as "no such episode", and the menu keeps the site's order of players.
+    for (final (p, embed) in players) {
+      for (final ep in all) {
+        if (!ep.sources.any((x) => x.provider == p)) ep.sources.add(EpisodeSource(provider: p, embed: embed, missing: true));
+      }
+    }
+    final order = [for (final (p, _) in players) p];
+    for (final ep in all) {
+      ep.sources.sort((a, b) => order.indexOf(a.provider).compareTo(order.indexOf(b.provider)));
+      // The trackers, last: the release and the file of this episode are found when it's picked.
+      if (Torrents.supported) ep.sources.add(EpisodeSource(provider: Provider.torrent, embed: ''));
     }
     if (failed.isNotEmpty) {
       () async {

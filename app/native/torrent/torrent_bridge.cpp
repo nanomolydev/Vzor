@@ -2769,6 +2769,14 @@ TORRENT_API void lt_set_download_limit(lt_session_t session, int bps) {
     to_sw(session)->session.apply_settings(sp);
 }
 
+// Vzor: the address to listen and go out on, changed when the network changes (a VPN on or off).
+TORRENT_API void lt_set_listen_interfaces(lt_session_t session, const char* ifaces) {
+    if (!session || !ifaces) return;
+    lt::settings_pack sp;
+    sp.set_str(lt::settings_pack::listen_interfaces, ifaces);
+    to_sw(session)->session.apply_settings(sp);
+}
+
 TORRENT_API void lt_set_upload_limit(lt_session_t session, int bps) {
     if (!session) return;
     lt::settings_pack sp;

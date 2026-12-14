@@ -184,6 +184,7 @@ TORRENT_API void lt_set_cache_settings(lt_session_t session, lt_stream_id id,
 
 /* speed limits */
 TORRENT_API void lt_set_download_limit(lt_session_t session, int bytes_per_sec);
+TORRENT_API void lt_set_listen_interfaces(lt_session_t session, const char* ifaces);
 TORRENT_API void lt_set_upload_limit(lt_session_t session, int bytes_per_sec);
 
 /* utility */

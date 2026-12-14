@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import 'alloha.dart';
+import 'torrents.dart';
 import 'diag.dart';
 import 'library.dart';
 import 'models.dart';
@@ -313,8 +314,22 @@ class DownloadCenter extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Torrent streams downloads read from, by download id; let go when the download ends.
+  final _torrents = <String, ({String url, int stream, String hash})>{};
+
   Future<_Link?> _resolve(DownloadItem i) async {
     if (i.transferURL != null) return _Link(i.transferURL!, const {});
+    if (i.provider == Provider.torrent) {
+      // The engine's local address for this episode's file; reading it through downloads it.
+      try {
+        final t = await TorrentAuto.open(i.media, i.episode.season, i.episode.number);
+        _torrents[i.id] = t;
+        return _Link(t.url, const {});
+      } catch (e) {
+        Diag.log('download', 'resolve-failed', {'provider': 'torrent', 'error': '$e'});
+        return null;
+      }
+    }
     try {
       final eps = await StreamResolver.loader(i.provider, i.embed)().timeout(const Duration(seconds: 60));
       final ep = eps.where((e) => e.id == i.episode.id).firstOrNull ?? (eps.length == 1 ? eps.first : null);
@@ -397,6 +412,8 @@ class DownloadCenter extends ChangeNotifier {
       if (!job.cancelled) _fail(i, 'Не скачалось: ${_say(e)}');
     } finally {
       client.close(force: true);
+      final t = _torrents.remove(i.id);
+      if (t != null) TorrentAuto.close(t);
       if (_running[i.id] == job) _running.remove(i.id);
       if (!job.cancelled) {
         _save(force: true);

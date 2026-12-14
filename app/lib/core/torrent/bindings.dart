@@ -290,6 +290,8 @@ typedef LtGetActiveStreams = int Function(Pointer<LtSessionOpaque>);
 
 // ─── Settings ────────────────────────────────────────────────────────────────
 typedef _SetDownloadLimitN = Void Function(Pointer<LtSessionOpaque>, Int32);
+typedef _SetListenN = Void Function(Pointer<LtSessionOpaque>, Pointer<Utf8>);
+typedef LtSetListen = void Function(Pointer<LtSessionOpaque>, Pointer<Utf8>);
 typedef LtSetDownloadLimit = void Function(Pointer<LtSessionOpaque>, int);
 
 typedef _SetUploadLimitN = Void Function(Pointer<LtSessionOpaque>, Int32);
@@ -360,6 +362,7 @@ class TorrentBridgeBindings {
   late final LtGetStreamStatus getStreamStatus;
   late final LtGetAllStreamStatuses getAllStreamStatuses;
   late final LtSetDownloadLimit setDownloadLimit;
+  late final LtSetListen setListen;
   late final LtSetUploadLimit setUploadLimit;
   late final LtPreloadStream preloadStream;
   late final LtSetCacheSettings setCacheSettings;
@@ -436,6 +439,7 @@ class TorrentBridgeBindings {
     setDownloadLimit = _lib
         .lookup<NativeFunction<_SetDownloadLimitN>>('lt_set_download_limit')
         .asFunction<LtSetDownloadLimit>();
+    setListen = _lib.lookup<NativeFunction<_SetListenN>>('lt_set_listen_interfaces').asFunction<LtSetListen>();
     setUploadLimit = _lib
         .lookup<NativeFunction<_SetUploadLimitN>>('lt_set_upload_limit')
         .asFunction<LtSetUploadLimit>();

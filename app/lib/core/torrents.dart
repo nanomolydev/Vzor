@@ -182,7 +182,13 @@ class Torrents extends ChangeNotifier {
         final s = await Socket.connect(host, 443, timeout: const Duration(seconds: 8));
         final a = s.address;
         s.destroy();
-        if (a.type == InternetAddressType.IPv4) return a.address;
+        if (a.type != InternetAddressType.IPv4) continue;
+        // A VPN may show an address no interface has (198.20.x.x): the engine can't listen on
+        // it, so then it's left to choose itself.
+        final mine = await NetworkInterface.list(type: InternetAddressType.IPv4);
+        if (mine.any((i) => i.addresses.any((x) => x.address == a.address))) return a.address;
+        Diag.log('torrent', 'out-address-foreign', {'address': a.address});
+        return null;
       } catch (_) {}
     }
     return null;

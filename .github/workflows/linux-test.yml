@@ -35,6 +35,12 @@ jobs:
         with: { ref: '${{ github.event.inputs.ref }}' }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-linux-2.0.11-v1 }
+      - name: Torrent engine
+        run: |
+          sudo apt-get install -y -q libboost-dev ninja-build >/dev/null
+          bash native/torrent/build-linux.sh
       # The packed app (AppDir: the program, its libraries, mpv) from the last full build with the
       # same native parts: then only the Dart code is compiled and put into it.
       - name: Last app with the same native parts

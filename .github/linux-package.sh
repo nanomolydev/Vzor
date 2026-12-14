@@ -42,6 +42,8 @@ rm -f AppDir/AppRun
 printf '#!/bin/sh\nhere="$(dirname "$(readlink -f "$0")")"\nexport LD_LIBRARY_PATH="$here/usr/bin/lib:$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$here/usr/bin/vzor" "$@"\n' > AppDir/AppRun
 chmod +x AppDir/AppRun
 fi
+# The torrent engine (native/torrent/build-linux.sh), when built: next to Flutter's libraries.
+if [ -f native/torrent/out/linux/libvzortorrent.so ]; then cp native/torrent/out/linux/libvzortorrent.so AppDir/usr/bin/lib/; fi
 ARCH=x86_64 /tmp/appimagetool AppDir "$out/Vzor-linux-x86_64.AppImage"
 
 # The archive: the same libraries next to the program (built on Ubuntu 22.04 it wants

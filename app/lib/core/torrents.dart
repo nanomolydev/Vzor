@@ -155,12 +155,13 @@ class Torrents extends ChangeNotifier {
 
   static bool isVideo(String path) => _videoRe.hasMatch(path);
 
-  /// This build has the engine (app/native/torrent: the Mac, the iPhone and Android so far).
+  /// This build has the engine (app/native/torrent: Mac, iPhone, Android, Linux so far).
   static bool get supported => _supported ??= () {
         try {
           final exe = File(Platform.resolvedExecutable).parent.path;
           if (Platform.isMacOS) return File('${File(exe).parent.path}/Frameworks/libvzortorrent.dylib').existsSync();
           if (Platform.isIOS) return File('$exe/Frameworks/libvzortorrent.dylib').existsSync();
+          if (Platform.isLinux) return File('$exe/lib/libvzortorrent.so').existsSync();
           if (Platform.isAndroid) {
             // In the APK's own libraries (native/torrent/build-android.sh): only opening tells.
             DynamicLibrary.open('libvzortorrent.so');

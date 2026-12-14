@@ -370,6 +370,9 @@ class Torrents extends ChangeNotifier {
 /// Not one peer came for a release: the network (often a VPN) doesn't let torrents through.
 class NoPeers implements Exception {
   const NoPeers();
+
+  @override
+  String toString() => 'ни одного пира';
 }
 
 /// The torrent as one more player: finds the release of this very title (by its name, the year

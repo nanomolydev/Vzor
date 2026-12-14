@@ -101,6 +101,7 @@ void main() {
   test('series detail', () {
     final d = SiteParser.parse(fx('t_series.html'), 'https://kinogo-films.vip/43440-mentalist.html').detail!;
     print('series ${d.title} players=${d.players.map((e) => e.source).join(',')}');
+    expect(d.age, 18); // the page says "Возраст: 18+"
   });
 
   test('collaps series', () {

@@ -3,14 +3,18 @@
 
 -- Profiles ------------------------------------------------------------------------------------
 
--- avatar: '' (letters of the nick), 'p:<icon>:<color>' (one of the app's pictures) or
--- 'photo:<n>' (avatars/<user id>.png in Storage, n changes with every new photo).
+-- avatar: '' (letters of the nick), 'l:<color>' (letters on a chosen colour), 'p:<icon>:<color>'
+-- (one of the app's pictures) or 'photo:<n>' (avatars/<user id>.png in Storage, n changes with
+-- every new photo).
 create table if not exists public.profiles (
   user_id    uuid primary key references auth.users (id) on delete cascade,
   nick       text not null default '' check (char_length(nick) <= 32),
-  avatar     text not null default '' check (avatar ~ '^(|p:[0-9]{1,2}:[0-9]{1,2}|photo:[0-9]{1,13})$'),
+  avatar     text not null default '',
   updated_at timestamptz not null default now()
 );
+alter table public.profiles drop constraint if exists profiles_avatar_check;
+alter table public.profiles add constraint profiles_avatar_check
+  check (avatar ~ '^(|l:[0-9]{1,2}|p:[0-9]{1,2}:[0-9]{1,2}|photo:[0-9]{1,13})$');
 
 alter table public.profiles enable row level security;
 
@@ -61,7 +65,13 @@ create table if not exists public.comments (
   abuse_votes   int not null default 0,
   created_at    timestamptz not null default now()
 );
+-- parent_id: the comment this one answers (always a top-level one: answers to answers go to the
+-- same thread). replies and reactions ({"👍": 3, ...}) are kept by the server.
+alter table public.comments add column if not exists parent_id bigint references public.comments (id) on delete cascade;
+alter table public.comments add column if not exists replies int not null default 0;
+alter table public.comments add column if not exists reactions jsonb not null default '{}'::jsonb;
 create index if not exists comments_media on public.comments (media, id desc);
+create index if not exists comments_parent on public.comments (parent_id, id) where parent_id is not null;
 create index if not exists comments_user on public.comments (user_id, created_at desc);
 
 alter table public.comments enable row level security;
@@ -75,20 +85,67 @@ create policy "comments: own delete" on public.comments for delete to authentica
 
 revoke all on public.comments from anon, authenticated;
 grant select on public.comments to anon, authenticated;
-grant insert (media, body, spoiler, season, episode) on public.comments to authenticated;
+grant insert (media, body, spoiler, season, episode, parent_id) on public.comments to authenticated;
+
+-- Words and phrases of ads, scams and porn sites; checked on every new comment (regular
+-- expressions, any case). Not readable from the app; add rows here to block more.
+create table if not exists public.comment_stopwords (pattern text primary key);
+alter table public.comment_stopwords enable row level security;
+revoke all on public.comment_stopwords from anon, authenticated;
+insert into public.comment_stopwords (pattern) values
+  ('pornhub'), ('порнхаб'), ('xvideos'), ('xhamster'), ('onlyfans'), ('онлифанс'), ('вебкам'), ('webcam'),
+  ('эскорт'), ('интим[- ]*услуг'), ('секс[- ]*знакомств'), ('знакомств[а-я]* для взрослых'),
+  ('проститутк'), ('шлюх'),
+  ('онлайн[- ]*казино'), ('казино (вулкан|азино|онлайн)'), ('(^|[^а-яё])азино'), ('(^|[^a-z])azino'), ('1xbet'), ('1хбет'),
+  ('букмекер'), ('ставк[аиуе] на спорт'), ('промокод'), ('фрибет'),
+  ('заработ[а-я]* (в интернете|онлайн|без вложений|в телеграм)'), ('пассивн[а-я]* доход'),
+  ('криптовалют'), ('инвестиц[а-я]* от'), ('раскрутк[а-я]* (канал|аккаунт)'),
+  ('подпис[а-я]* на (мой|наш) (канал|тг|телеграм|ютуб|паблик)'), ('пиши(те)? (мне )?в (лс|личку|тг|телеграм|вк)'),
+  ('(тг|телеграм|telegram)[- ]*канал'), ('наркот'), ('закладк'), ('кладмен'), ('мефедрон'), ('гашиш'),
+  ('(\+7|8)[ (-]*9[0-9]{2}[ )-]*[0-9]{3}[ -]*[0-9]{2}[ -]*[0-9]{2}')
+on conflict do nothing;
+delete from public.comment_stopwords where pattern in ('азино', 'azino');
+
+-- Any link, also written around the filter ("site . ru", "site точка ру", t.me/...).
+create or replace function public.comment_has_link(b text) returns boolean language sql immutable as $$
+  select b ~* '(https?://|www\.|t\.me/|telegram\.me|wa\.me|vk\.(com|cc|me)/|bit\.ly|clck\.ru|[a-zа-яё0-9-]{2,}[ ]*(\.|\(dot\)|\[dot\]|[ ]точка[ ])[ ]*(ru|ру|рф|com|ком|net|org|su|io|me|cc|tv|xyz|top|online|site|club|shop|pro|info|biz|link|live|fun|app|store|vip|bet|casino|porn|sex|xxx|ly|gg|to|ws|ua|kz|by|uz)\M)'
+$$;
 grant delete on public.comments to authenticated;
 
 -- Against floods: 3 a minute and 100 a day per account; the counters start at zero.
 create or replace function public.comments_before_insert() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare
+  parent_media text;
+  root bigint;
 begin
   new.user_id := auth.uid();
   new.spoiler_votes := 0;
   new.abuse_votes := 0;
+  new.replies := 0;
+  new.reactions := '{}'::jsonb;
   new.created_at := now();
   new.body := btrim(new.body);
   if new.user_id is null then
     raise exception 'Войди в аккаунт, чтобы писать комментарии';
+  end if;
+  if new.parent_id is not null then
+    select media, coalesce(parent_id, id) into parent_media, root from public.comments where id = new.parent_id;
+    if root is null then
+      raise exception 'Комментарий, на который ты отвечаешь, удалён';
+    end if;
+    new.media := parent_media;
+    new.parent_id := root;
+  end if;
+  if public.comment_has_link(new.body) then
+    raise exception 'Ссылки в комментариях нельзя';
+  end if;
+  if exists (select 1 from public.comment_stopwords w where new.body ~* w.pattern) then
+    raise exception 'Похоже на рекламу: такой комментарий не пропустим';
+  end if;
+  if exists (select 1 from public.comments where user_id = new.user_id and body = new.body
+             and created_at > now() - interval '1 day') then
+    raise exception 'Такой комментарий ты уже писал';
   end if;
   if (select count(*) from public.comments where user_id = new.user_id and created_at > now() - interval '1 minute') >= 3 then
     raise exception 'Слишком часто: подожди минуту';
@@ -161,28 +218,109 @@ drop trigger if exists comment_flags_count on public.comment_flags;
 create trigger comment_flags_count after insert or delete on public.comment_flags
   for each row execute function public.comment_flags_count();
 
--- One page of a title's comments, newest first, with the authors' nicks and pictures and what
--- this viewer marked. before: the last id of the previous page.
+-- Keeps the number of answers on the thread's first comment.
+create or replace function public.comments_count_replies() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  p bigint := coalesce(new.parent_id, old.parent_id);
+begin
+  if p is not null then
+    update public.comments set replies = (select count(*) from public.comments where parent_id = p) where id = p;
+  end if;
+  return null;
+end $$;
+drop trigger if exists comments_count_replies on public.comments;
+create trigger comments_count_replies after insert or delete on public.comments
+  for each row execute function public.comments_count_replies();
+
+-- Reactions: one emoji per viewer per comment, changed or taken back through comment_react().
+create table if not exists public.comment_reactions (
+  comment_id bigint not null references public.comments (id) on delete cascade,
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  emoji      text not null check (emoji in ('👍', '👎', '❤️', '😂', '😮', '😢', '🔥')),
+  created_at timestamptz not null default now(),
+  primary key (comment_id, user_id)
+);
+create index if not exists comment_reactions_user on public.comment_reactions (user_id, created_at desc);
+alter table public.comment_reactions enable row level security;
+drop policy if exists "reactions: own read" on public.comment_reactions;
+create policy "reactions: own read" on public.comment_reactions for select to authenticated using (user_id = auth.uid());
+revoke all on public.comment_reactions from anon, authenticated;
+grant select on public.comment_reactions to anon, authenticated;
+
+-- p_emoji null or '': takes the reaction back. Returns the comment's new counts.
+create or replace function public.comment_react(p_comment bigint, p_emoji text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  r jsonb;
+begin
+  if me is null then
+    raise exception 'Войди в аккаунт';
+  end if;
+  if not exists (select 1 from public.comments where id = p_comment) then
+    raise exception 'Комментарий удалён';
+  end if;
+  if (select count(*) from public.comment_reactions where user_id = me and created_at > now() - interval '1 minute') >= 30 then
+    raise exception 'Слишком часто: подожди минуту';
+  end if;
+  if coalesce(p_emoji, '') = '' then
+    delete from public.comment_reactions where comment_id = p_comment and user_id = me;
+  else
+    insert into public.comment_reactions (comment_id, user_id, emoji) values (p_comment, me, p_emoji)
+    on conflict (comment_id, user_id) do update set emoji = excluded.emoji, created_at = now();
+  end if;
+  update public.comments set reactions = coalesce(
+    (select jsonb_object_agg(emoji, n) from
+      (select emoji, count(*) n from public.comment_reactions where comment_id = p_comment group by emoji) x),
+    '{}'::jsonb)
+  where id = p_comment returning reactions into r;
+  return r;
+end $$;
+revoke execute on function public.comment_react(bigint, text) from public, anon;
+grant execute on function public.comment_react(bigint, text) to authenticated;
+
+-- One comment as the app shows it: the author's nick and picture, what this viewer marked and
+-- reacted. A photo of an author whose comments were folded by complaints isn't shown.
+create or replace function public.comment_json(c public.comments) returns jsonb
+language sql stable set search_path = public as $$
+  select jsonb_build_object(
+    'id', c.id, 'user', c.user_id, 'body', c.body, 'spoiler', c.spoiler,
+    'season', c.season, 'episode', c.episode, 'parent', c.parent_id,
+    'spoiler_votes', c.spoiler_votes, 'abuse_votes', c.abuse_votes,
+    'replies', c.replies, 'reactions', c.reactions,
+    'created', extract(epoch from c.created_at)::bigint,
+    'nick', coalesce(p.nick, ''),
+    'avatar', case when p.avatar like 'photo:%' and exists
+                     (select 1 from public.comments x where x.user_id = c.user_id and x.abuse_votes >= 3)
+                   then '' else coalesce(p.avatar, '') end,
+    'mine', c.user_id = auth.uid(),
+    'my_reaction', (select r.emoji from public.comment_reactions r where r.comment_id = c.id and r.user_id = auth.uid()),
+    'flags', coalesce((select jsonb_agg(f.kind) from public.comment_flags f
+                       where f.comment_id = c.id and f.user_id = auth.uid()), '[]'::jsonb))
+  from (select 1) one left join public.profiles p on p.user_id = c.user_id
+$$;
+grant execute on function public.comment_json(public.comments) to anon, authenticated;
+
+-- One page of a title's comments (threads), newest first. total counts answers too.
+-- before: the last id of the previous page.
 create or replace function public.comments_page(p_media text, p_before bigint default null, p_limit int default 20)
 returns jsonb language sql stable set search_path = public as $$
   select jsonb_build_object(
     'total', (select count(*) from public.comments where media = p_media),
-    'items', coalesce(jsonb_agg(row order by (row->>'id')::bigint desc), '[]'::jsonb))
-  from (
-    select jsonb_build_object(
-      'id', c.id, 'user', c.user_id, 'body', c.body, 'spoiler', c.spoiler,
-      'season', c.season, 'episode', c.episode,
-      'spoiler_votes', c.spoiler_votes, 'abuse_votes', c.abuse_votes,
-      'created', extract(epoch from c.created_at)::bigint,
-      'nick', coalesce(p.nick, ''), 'avatar', coalesce(p.avatar, ''),
-      'mine', c.user_id = auth.uid(),
-      'flags', coalesce((select jsonb_agg(f.kind) from public.comment_flags f
-                         where f.comment_id = c.id and f.user_id = auth.uid()), '[]'::jsonb)) as row
-    from public.comments c
-    left join public.profiles p on p.user_id = c.user_id
-    where c.media = p_media and (p_before is null or c.id < p_before)
-    order by c.id desc
-    limit least(greatest(p_limit, 1), 50)
-  ) page;
+    'items', coalesce((select jsonb_agg(public.comment_json(c) order by c.id desc) from (
+      select * from public.comments
+      where media = p_media and parent_id is null and (p_before is null or id < p_before)
+      order by id desc limit least(greatest(p_limit, 1), 50)) c), '[]'::jsonb));
 $$;
 grant execute on function public.comments_page(text, bigint, int) to anon, authenticated;
+
+-- Answers in a thread, oldest first. after: the last id already shown.
+create or replace function public.comment_replies(p_parent bigint, p_after bigint default null, p_limit int default 20)
+returns jsonb language sql stable set search_path = public as $$
+  select coalesce((select jsonb_agg(public.comment_json(c) order by c.id) from (
+    select * from public.comments
+    where parent_id = p_parent and (p_after is null or id > p_after)
+    order by id limit least(greatest(p_limit, 1), 50)) c), '[]'::jsonb);
+$$;
+grant execute on function public.comment_replies(bigint, bigint, int) to anon, authenticated;

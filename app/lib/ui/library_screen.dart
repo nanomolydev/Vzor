@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/account.dart';
+import '../core/settings.dart';
 import '../core/library.dart';
 import 'diagnostics.dart';
+import 'age_gate.dart';
 import 'avatar.dart';
 import 'share_library.dart';
 import '../core/updater.dart';
@@ -353,7 +355,26 @@ class _AccountScreenState extends State<AccountScreen> {
   final email = TextEditingController();
   final password = TextEditingController();
   final code = TextEditingController();
+  final year = TextEditingController();
   bool busy = false;
+
+  /// The form for a new account (with the birth year), not the sign-in one.
+  bool creating = false;
+  bool accepted = false;
+
+  int? get _year {
+    final y = int.tryParse(year.text.trim());
+    final now = DateTime.now().year;
+    return y != null && y > now - 110 && y <= now - 3 ? y : null;
+  }
+
+  /// The highest mark (18 / 16 / 0) the new viewer's age allows, whose warning they accept.
+  int get _mark {
+    final y = _year;
+    if (y == null) return 0;
+    final age = DateTime.now().year - y;
+    return age >= 18 ? 18 : age >= 16 ? 16 : 0;
+  }
 
   Future<void> _verify() async {
     if (code.text.trim().length < 6) return;
@@ -374,6 +395,19 @@ class _AccountScreenState extends State<AccountScreen> {
       a.error = 'Пароль: минимум 6 символов';
       setState(() {});
       return;
+    }
+    if (signUp) {
+      if (_year == null) {
+        a.error = 'Укажи год рождения';
+        setState(() {});
+        return;
+      }
+      if (_mark > 0 && !accepted) {
+        a.error = 'Отметь, что понимаешь предупреждение о возрасте';
+        setState(() {});
+        return;
+      }
+      Settings.shared.setBirthYear(_year!, accepted: _mark);
     }
     setState(() => busy = true);
     signUp ? await a.signUp(mail, password.text) : await a.signIn(mail, password.text);
@@ -477,17 +511,51 @@ class _AccountScreenState extends State<AccountScreen> {
                 controller: password,
                 obscureText: true,
                 decoration: const InputDecoration(labelText: 'Пароль', border: OutlineInputBorder()),
-                onSubmitted: (_) => _go(false),
+                onSubmitted: (_) => _go(creating),
               ),
+              if (creating) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: year,
+                  keyboardType: TextInputType.number,
+                  maxLength: 4,
+                  onChanged: (_) => setState(() => accepted = false),
+                  decoration: const InputDecoration(
+                      labelText: 'Год рождения', counterText: '', border: OutlineInputBorder(),
+                      helperText: 'Фильмы 16+ и 18+ открываются по нему. Другим он не виден'),
+                ),
+                if (_mark > 0)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: accepted,
+                    onChanged: (v) => setState(() => accepted = v == true),
+                    title: Text(ageWarning(_mark), style: const TextStyle(fontSize: 13)),
+                  )
+                else if (_year != null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('Фильмы 16+ и 18+ будут закрыты.', style: TextStyle(color: AppColors.secondary, fontSize: 13)),
+                  ),
+              ],
               if (a.error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(a.error!, style: const TextStyle(color: Colors.redAccent)),
                 ),
               const SizedBox(height: 18),
-              FilledButton(onPressed: busy ? null : () => _go(false), child: const Text('Войти')),
+              FilledButton(
+                  onPressed: busy ? null : () => _go(creating), child: Text(creating ? 'Создать аккаунт' : 'Войти')),
               const SizedBox(height: 8),
-              TextButton(onPressed: busy ? null : () => _go(true), child: const Text('Создать аккаунт')),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                          creating = !creating;
+                          a.error = null;
+                        }),
+                child: Text(creating ? 'У меня уже есть аккаунт' : 'Создать аккаунт'),
+              ),
             ],
           ]),
         );

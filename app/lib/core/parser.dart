@@ -53,6 +53,9 @@ class SiteParser {
       return m == null ? '' : m.group(0)!.replaceAll(',', '.');
     }
 
+    // "18+" → 18 (the page's "Возраст:" line).
+    int ageMark(String s) => int.tryParse(RegExp(r'(\d{1,2})\s*\+').firstMatch(s)?.group(1) ?? '') ?? 0;
+
     String field(Element root, String label) {
       for (final line in root.querySelectorAll('.st-line')) {
         final s = line.querySelector('span');
@@ -171,6 +174,7 @@ class SiteParser {
         summary: txt(doc.querySelector('.st-desc.clearfix > div') ?? doc.querySelector('.st-desc.clearfix')),
         players: players,
         related: [for (final a in doc.querySelectorAll('a.rel-item')) fromTitle(a)],
+        age: ageMark(field(root, 'Возраст')),
       );
     }
     return PageData(cards: cards, carousel: carousel, next: next, detail: detail);

@@ -99,7 +99,11 @@ class MediaDetail {
     this.thumbPoster = '',
     this.directors = const [],
     this.cast = const [],
+    this.age = 0,
   });
+
+  /// The age mark from the page ("18+" → 18); 0 when the page has none.
+  final int age;
 
   /// The people with their pages on the site (everything they're in), as the page links them.
   final List<Person> directors, cast;
@@ -128,6 +132,7 @@ class MediaDetail {
         'thumbPoster': thumbPoster,
         'directors': [for (final p in directors) p.toJson()],
         'cast': [for (final p in cast) p.toJson()],
+        'age': age,
       };
 
   factory MediaDetail.fromJson(Map<String, dynamic> j) {
@@ -148,6 +153,7 @@ class MediaDetail {
       players: [for (final p in list('players')) PlayerTab.fromJson(p)],
       related: [for (final r in list('related')) MediaItem.fromJson(r)],
       thumbPoster: j['thumbPoster'] ?? '',
+      age: (j['age'] as num?)?.toInt() ?? 0,
       directors: [for (final p in list('directors')) Person.fromJson(p)],
       cast: [for (final p in list('cast')) Person.fromJson(p)],
     );

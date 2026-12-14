@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/site.dart';
 import '../core/detail_cache.dart';
 import '../core/streams.dart';
+import 'age_gate.dart';
 import 'comments.dart';
 import 'player.dart';
 import 'player_host.dart';
@@ -103,9 +104,18 @@ class _DetailScreenState extends State<DetailScreen> {
     if (mounted && run == _streamsRun) setState(() => loadingStreams = false);
   }
 
-  void _play(Episode e) {
+  /// The page's age mark (0: none or not loaded yet).
+  int get _ageMark => detail?.age ?? 0;
+
+  Future<void> _play(Episode e) async {
+    if (!await ageCheck(context, _ageMark) || !mounted) return;
     final all = content!.episodes;
     PlayerHost.open(PlayerScreen(media: media, episodes: all, start: all.indexOf(e)));
+  }
+
+  Future<void> _download({Episode? initial}) async {
+    if (!await ageCheck(context, _ageMark) || !mounted || content == null) return;
+    showDownloadSheet(context, media, content!, initial: initial);
   }
 
   Episode? get _resumeEpisode {
@@ -224,6 +234,7 @@ class _DetailScreenState extends State<DetailScreen> {
       const SizedBox(height: 8),
       Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (media.year.isNotEmpty) Text(media.year, style: const TextStyle(color: AppColors.secondary)),
+        if (d != null && d.age > 0) AgeMark(d.age),
         if (media.kp.isNotEmpty) Text('КП ${media.kp}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.w600)),
         if (d != null && d.imdb.isNotEmpty)
           Text('IMDb ${d.imdb}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.w600)),
@@ -376,7 +387,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       width: 22,
                       height: 22,
                       child: CircularProgressIndicator(value: dl.total > 0 ? dl.progress : null, strokeWidth: 2.5)),
-          content == null ? null : () => showDownloadSheet(context, media, content!),
+          content == null ? null : () => _download(),
           tooltip: 'Скачать',
         ),
         if (web.isNotEmpty && WebPlayerScreen.supported) ...[
@@ -441,8 +452,16 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
           ]),
         ),
-      const SizedBox(height: 6),
-      for (final e in s.episodes) _episodeRow(e),
+      const SizedBox(height: 10),
+      // Tiles: two in a row on a phone, more on a wider window.
+      LayoutBuilder(builder: (context, box) {
+        const gap = 12.0;
+        final cols = (box.maxWidth / 210).floor().clamp(2, 6);
+        final w = (box.maxWidth - gap * (cols - 1)) / cols;
+        return Wrap(spacing: gap, runSpacing: 14, children: [
+          for (final e in s.episodes) SizedBox(width: w, child: _episodeTile(e)),
+        ]);
+      }),
     ];
   }
 
@@ -478,7 +497,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 _play(e);
               }),
             if (dl == null && content != null)
-              item(CupertinoIcons.arrow_down_to_line, 'Скачать', () => showDownloadSheet(context, media, content!, initial: e)),
+              item(CupertinoIcons.arrow_down_to_line, 'Скачать', () => _download(initial: e)),
             if (dl != null && dl.state == DownloadState.done)
               item(CupertinoIcons.checkmark_circle_fill, 'Уже скачано', () {}, color: Colors.greenAccent),
             item(watched ? CupertinoIcons.eye_slash : CupertinoIcons.checkmark_circle,
@@ -499,59 +518,83 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  Widget _episodeRow(Episode e) {
+  Widget _episodeTile(Episode e) {
     final p = WatchHistory.shared.of(url, e.id);
     final watched = p?.watched ?? false;
     final dl = DownloadCenter.shared.item(url, e.id);
+    final started = p != null && !watched && p.position > 10;
     return InkWell(
       onTap: () => _play(e),
       onLongPress: () => _episodeMenu(e),
+      onSecondaryTap: () => _episodeMenu(e),
       borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: 120,
-              height: 68,
-              child: Stack(fit: StackFit.expand, children: [
-                NetImage(e.poster ?? '', fallback: media.poster),
-                if (p != null && !watched)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: LinearProgressIndicator(value: p.fraction, minHeight: 3, color: AppColors.accent, backgroundColor: Colors.black54),
-                  ),
-                if (watched) const ColoredBox(color: Color(0x88000000), child: Center(child: Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent))),
-              ]),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${e.number} серия', style: TextStyle(fontWeight: FontWeight.w600, color: watched ? AppColors.secondary : Colors.white)),
-              const SizedBox(height: 3),
-              Text(
-                [
-                  if (e.duration > 0) formatMinutes(e.duration),
-                  if (p != null && !watched && p.position > 10) 'остановился на ${formatTime(p.position)}',
-                  if (watched) 'просмотрено',
-                ].join(' · '),
-                style: const TextStyle(color: AppColors.secondary, fontSize: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(fit: StackFit.expand, children: [
+              NetImage(e.poster ?? '', fallback: media.poster),
+              if (watched) const ColoredBox(color: Color(0x99000000)),
+              Positioned(
+                left: 6,
+                top: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: .65), borderRadius: BorderRadius.circular(6)),
+                  child: Text(e.number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                ),
               ),
+              if (watched)
+                const Center(child: Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent, size: 28))
+              else
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: .45), shape: BoxShape.circle),
+                    child: const Icon(CupertinoIcons.play_fill, size: 18),
+                  ),
+                ),
+              if (dl != null)
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: dl.state == DownloadState.done
+                      ? const Icon(CupertinoIcons.arrow_down_circle_fill, color: Colors.greenAccent, size: 20)
+                      : SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(value: dl.total > 0 ? dl.progress : null, strokeWidth: 2)),
+                ),
+              if (started)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(value: p.fraction, minHeight: 3, color: AppColors.accent, backgroundColor: Colors.black54),
+                ),
             ]),
           ),
-          if (dl != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: dl.state == DownloadState.done
-                  ? const Icon(CupertinoIcons.checkmark_circle_fill, color: Colors.greenAccent, size: 20)
-                  : SizedBox(width: 18, height: 18, child: CircularProgressIndicator(value: dl.total > 0 ? dl.progress : null, strokeWidth: 2)),
-            ),
-        ]),
-      ),
+        ),
+        const SizedBox(height: 6),
+        Text('${e.number} серия',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.w600, color: watched ? AppColors.secondary : Colors.white)),
+        Text(
+          started
+              ? 'остановился на ${formatTime(p.position)}'
+              : watched
+                  ? 'просмотрено'
+                  : e.duration > 0
+                      ? formatMinutes(e.duration)
+                      : ' ',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: AppColors.secondary, fontSize: 12),
+        ),
+      ]),
     );
   }
 }
@@ -599,6 +642,27 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   int? height;
   final selected = <String>{};
   int season = 0;
+
+  /// One episode in the sheet: a tile with its number, lit when chosen.
+  Widget _episodeChip(Episode e) {
+    final on = selected.contains(e.id);
+    final have = DownloadCenter.shared.item(widget.media.url, e.id) != null;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => setState(() => on ? selected.remove(e.id) : selected.add(e.id)),
+      child: Container(
+        width: 56,
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: on ? AppColors.accent : Colors.white10,
+          border: Border.all(color: have ? Colors.greenAccent : Colors.transparent, width: 1.5),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(e.number, style: const TextStyle(fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
 
   EpisodeSource? get sample => widget.content.episodes
       .expand((e) => e.sources)
@@ -707,8 +771,20 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                 ),
             ]),
           ),
+          if (seasons.length > 1)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Все сезоны (${widget.content.episodes.length} серий)'),
+              value: widget.content.episodes.every((e) => selected.contains(e.id)),
+              onChanged: (v) => setState(() {
+                for (final e in widget.content.episodes) {
+                  v == true ? selected.add(e.id) : selected.remove(e.id);
+                }
+              }),
+            ),
           CheckboxListTile(
-            title: const Text('Весь сезон'),
+            contentPadding: EdgeInsets.zero,
+            title: Text('Весь ${seasons[season].number} сезон (${seasons[season].episodes.length})'),
             value: seasons[season].episodes.every((e) => selected.contains(e.id)),
             onChanged: (v) => setState(() {
               for (final e in seasons[season].episodes) {
@@ -716,14 +792,16 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               }
             }),
           ),
-          for (final e in seasons[season].episodes)
-            CheckboxListTile(
-              dense: true,
-              title: Text('${e.number} серия'),
-              subtitle: DownloadCenter.shared.item(widget.media.url, e.id) != null ? const Text('уже в загрузках') : null,
-              value: selected.contains(e.id),
-              onChanged: (v) => setState(() => v == true ? selected.add(e.id) : selected.remove(e.id)),
-            ),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final e in seasons[season].episodes)
+              _episodeChip(e),
+          ]),
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Зелёным отмечено то, что уже скачано или скачивается.',
+                style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+          ),
         ],
         const SizedBox(height: 16),
         FilledButton(

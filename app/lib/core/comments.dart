@@ -18,7 +18,21 @@ class Comment {
         nick = '${j['nick'] ?? ''}',
         avatar = '${j['avatar'] ?? ''}',
         mine = j['mine'] == true,
+        parent = (j['parent'] as num?)?.toInt(),
+        replies = (j['replies'] as num?)?.toInt() ?? 0,
+        reactions = {
+          for (final e in ((j['reactions'] as Map?) ?? const {}).entries) '${e.key}': (e.value as num).toInt()
+        },
+        myReaction = j['my_reaction'] as String?,
         flags = {for (final f in (j['flags'] as List? ?? const [])) '$f'};
+
+  /// The thread's first comment this one answers (null: it starts a thread).
+  final int? parent;
+  int replies;
+
+  /// Emoji → how many put it; changed in place when the viewer reacts.
+  final Map<String, int> reactions;
+  String? myReaction;
 
   final int id;
   final String user, body, nick, avatar;
@@ -67,10 +81,47 @@ class Comments {
     );
   }
 
-  static Future<void> post(String media, String body, {bool spoiler = false, int? season, int? episode}) async {
+  /// The reactions one can put (the server takes only these).
+  static const emoji = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎'];
+
+  /// Links of any kind, also written around a filter ("site . ru", "site точка ру"); the server
+  /// refuses them too, this only says so at once.
+  static final linkRe = RegExp(
+      r'(https?://|www\.|t\.me/|telegram\.me|wa\.me|vk\.(com|cc|me)/|bit\.ly|clck\.ru|[a-zа-яё0-9-]{2,} *(\.|\(dot\)|\[dot\]| точка ) *(ru|ру|рф|com|ком|net|org|su|io|me|cc|tv|xyz|top|online|site|club|shop|pro|info|biz|link|live|fun|app|store|vip|bet|casino|porn|sex|xxx|ly|gg|to|ws|ua|kz|by|uz)(?![a-zа-яё0-9]))',
+      caseSensitive: false);
+
+  /// Answers in a thread, oldest first; [after] is the last one already shown.
+  static Future<List<Comment>> replies(int parent, {int? after}) async {
+    final r = await Account.shared.api('/rest/v1/rpc/comment_replies', 'POST',
+        body: {'p_parent': parent, 'p_after': after, 'p_limit': 20});
+    if (r.status < 200 || r.status >= 300) {
+      Diag.log('comments', 'replies-failed', {'status': r.status, 'body': r.body});
+      throw CommentError('Не удалось загрузить ответы');
+    }
+    return [for (final c in jsonDecode(r.body) as List) Comment.fromJson(Map<String, dynamic>.from(c as Map))];
+  }
+
+  /// Puts [emoji] on a comment (null: takes the viewer's reaction back); the new counts.
+  static Future<Map<String, int>> react(int id, String? emoji) async {
+    final r = await Account.shared.api('/rest/v1/rpc/comment_react', 'POST',
+        needSession: true, body: {'p_comment': id, 'p_emoji': emoji ?? ''});
+    if (r.status < 200 || r.status >= 300) throw CommentError(_message(r.body) ?? 'Не получилось');
+    return {for (final e in (jsonDecode(r.body) as Map? ?? const {}).entries) '${e.key}': (e.value as num).toInt()};
+  }
+
+  static Future<void> post(String media, String body,
+      {bool spoiler = false, int? season, int? episode, int? parent}) async {
+    if (linkRe.hasMatch(body)) throw CommentError('Ссылки в комментариях нельзя');
     final r = await Account.shared.api('/rest/v1/comments', 'POST',
         needSession: true,
-        body: {'media': media, 'body': body.trim(), 'spoiler': spoiler, 'season': season, 'episode': episode},
+        body: {
+          'media': media,
+          'body': body.trim(),
+          'spoiler': spoiler,
+          'season': season,
+          'episode': episode,
+          if (parent != null) 'parent_id': parent,
+        },
         headers: {'Prefer': 'return=minimal'});
     if (r.status < 200 || r.status >= 300) {
       Diag.log('comments', 'post-failed', {'status': r.status, 'body': r.body});

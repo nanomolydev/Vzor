@@ -100,9 +100,42 @@ class Profile extends ChangeNotifier {
     }
   }
 
+  /// The birth year lives in the account's own data on the server (only its owner reads it).
+  Future<void> pushBirthYear() async {
+    final y = Settings.shared.birthYear;
+    if (Account.shared.session == null || y == 0) return;
+    try {
+      final r = await Account.shared.api('/auth/v1/user', 'PUT', body: {
+        'data': {'birth_year': y, 'age_accepted': Settings.shared.ageAccepted}
+      });
+      Diag.log('profile', 'birth-year-push', {'status': r.status});
+    } catch (e) {
+      Diag.log('profile', 'birth-year-push-failed', {'error': '$e'});
+    }
+  }
+
+  Future<void> _pullBirthYear() async {
+    try {
+      final r = await Account.shared.api('/auth/v1/user', 'GET');
+      if (r.status != 200) return;
+      final meta = (jsonDecode(r.body) as Map)['user_metadata'];
+      final y = meta is Map ? (meta['birth_year'] as num?)?.toInt() ?? 0 : 0;
+      final ok = meta is Map ? (meta['age_accepted'] as num?)?.toInt() ?? 0 : 0;
+      final st = Settings.shared;
+      if (y > 0 && (st.birthYear == 0 || st.birthYear == y)) {
+        if (st.birthYear != y || ok > st.ageAccepted) st.setBirthYear(y, accepted: ok);
+      } else if (y == 0 && st.birthYear > 0) {
+        await pushBirthYear();
+      }
+    } catch (e) {
+      Diag.log('profile', 'birth-year-pull-failed', {'error': '$e'});
+    }
+  }
+
   Future<void> pull() async {
     final s = Account.shared.session;
     if (s == null) return;
+    _pullBirthYear();
     try {
       final r = await Account.shared.api('/rest/v1/profiles?select=nick,avatar,updated_at&user_id=eq.${s.userID}', 'GET');
       if (r.status < 200 || r.status >= 300) {

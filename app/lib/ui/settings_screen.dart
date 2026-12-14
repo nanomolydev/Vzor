@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/account.dart';
 import '../core/profile.dart';
+import 'age_gate.dart';
 import 'avatar.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
@@ -149,6 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   trailing: a.syncing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
                   onTap: a.syncing ? null : () => a.syncNow(force: true),
                 ),
+              birthYearTile(context, _icon(CupertinoIcons.calendar, Colors.redAccent)),
               ListTile(
                 leading: _icon(CupertinoIcons.cloud_fill, Colors.cyan),
                 title: const Text('Сервер синхронизации'),

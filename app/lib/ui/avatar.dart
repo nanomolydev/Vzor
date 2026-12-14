@@ -84,6 +84,8 @@ class Avatar extends StatelessWidget {
       final color = avatarColors[int.parse(m.group(2)!) % avatarColors.length];
       return _circle(color, Icon(icon, color: Colors.white, size: size * .55));
     }
+    final l = RegExp(r'^l:(\d+)$').firstMatch(a);
+    if (l != null) return _letters(int.parse(l.group(1)!));
     return _letters();
   }
 
@@ -95,10 +97,11 @@ class Avatar extends StatelessWidget {
         child: child,
       );
 
-  Widget _letters() {
+  /// The nick's first letter on [colorIndex] (null: a colour of its own from the account).
+  Widget _letters([int? colorIndex]) {
     final n = nick.trim();
     final seed = (uid.isNotEmpty ? uid : n).codeUnits.fold<int>(0, (s, c) => (s * 31 + c) & 0x7fffffff);
-    final color = avatarColors[seed % avatarColors.length];
+    final color = avatarColors[(colorIndex ?? seed) % avatarColors.length];
     if (n.isEmpty) return _circle(color, Icon(CupertinoIcons.person_fill, color: Colors.white, size: size * .55));
     return _circle(
         color,
@@ -122,24 +125,54 @@ class _ProfileSheet extends StatefulWidget {
   State<_ProfileSheet> createState() => _ProfileSheetState();
 }
 
+enum _Kind { icon, letter, photo }
+
 class _ProfileSheetState extends State<_ProfileSheet> {
   late final nick = TextEditingController(text: Profile.shared.nick);
-  late String avatar = Profile.shared.avatar;
+  _Kind kind = _Kind.icon;
   int icon = 0, color = 0;
+
+  /// The photo's picture value while it stays chosen (`photo:<n>`), kept when switching away and back.
+  String photo = '';
   bool busy = false;
   String? error;
 
   @override
   void initState() {
     super.initState();
-    final m = RegExp(r'^p:(\d+):(\d+)$').firstMatch(avatar);
-    if (m != null) {
-      icon = int.parse(m.group(1)!);
-      color = int.parse(m.group(2)!);
+    final a = Profile.shared.avatar;
+    final p = RegExp(r'^p:(\d+):(\d+)$').firstMatch(a);
+    final l = RegExp(r'^l:(\d+)$').firstMatch(a);
+    if (p != null) {
+      icon = int.parse(p.group(1)!) % avatarIcons.length;
+      color = int.parse(p.group(2)!) % avatarColors.length;
+    } else if (l != null) {
+      kind = _Kind.letter;
+      color = int.parse(l.group(1)!) % avatarColors.length;
+    } else if (a.startsWith('photo:')) {
+      kind = _Kind.photo;
+      photo = a;
+    } else {
+      // Letters with the account's own colour: start from that colour.
+      kind = _Kind.letter;
+      final uid = Account.shared.session?.userID ?? '';
+      final seed = (uid.isNotEmpty ? uid : Profile.shared.nick.trim()).codeUnits.fold<int>(0, (s, c) => (s * 31 + c) & 0x7fffffff);
+      color = seed % avatarColors.length;
     }
   }
 
+  /// What is chosen now, as the profile keeps it.
+  String get avatar => switch (kind) {
+        _Kind.icon => 'p:$icon:$color',
+        _Kind.letter => 'l:$color',
+        _Kind.photo => photo,
+      };
+
   Future<void> _save() async {
+    if (kind == _Kind.photo && photo.isEmpty) {
+      setState(() => error = 'Выбери фото или другую картинку');
+      return;
+    }
     setState(() => busy = true);
     final p = Profile.shared;
     if (nick.text.trim() != p.nick) await p.setNick(nick.text);
@@ -147,7 +180,7 @@ class _ProfileSheetState extends State<_ProfileSheet> {
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _photo() async {
+  Future<void> _pickPhoto() async {
     setState(() => error = null);
     final files = await FilePicker.pickFiles(type: FileType.image);
     if (files.isEmpty) return;
@@ -155,7 +188,10 @@ class _ProfileSheetState extends State<_ProfileSheet> {
     try {
       await Profile.shared.setPhoto(await squarePng(await files.first.readAsBytes(), 160));
       if (!mounted) return;
-      setState(() => avatar = Profile.shared.avatar);
+      setState(() {
+        photo = Profile.shared.avatar;
+        kind = _Kind.photo;
+      });
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
@@ -187,48 +223,53 @@ class _ProfileSheetState extends State<_ProfileSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          const Text('Картинка', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          Wrap(spacing: 10, runSpacing: 10, children: [
-            for (var i = 0; i < avatarIcons.length; i++)
-              _choice(
-                selected: avatar == 'p:$i:$color',
-                onTap: () => setState(() {
-                  icon = i;
-                  avatar = 'p:$i:$color';
-                }),
-                child: Avatar(avatar: 'p:$i:$color', nick: '', size: 44),
-              ),
-          ]),
+          SegmentedButton<_Kind>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: _Kind.icon, label: Text('Иконка')),
+              ButtonSegment(value: _Kind.letter, label: Text('Буква')),
+              ButtonSegment(value: _Kind.photo, label: Text('Фото')),
+            ],
+            selected: {kind},
+            onSelectionChanged: (v) => setState(() {
+              kind = v.first;
+              error = null;
+            }),
+          ),
           const SizedBox(height: 14),
-          Wrap(spacing: 10, runSpacing: 10, children: [
-            for (var i = 0; i < avatarColors.length; i++)
-              _choice(
-                selected: color == i,
-                onTap: () => setState(() {
-                  color = i;
-                  avatar = 'p:$icon:$i';
-                }),
-                child: Container(width: 30, height: 30, decoration: BoxDecoration(color: avatarColors[i], shape: BoxShape.circle)),
-              ),
-          ]),
-          const SizedBox(height: 16),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: busy || !signedIn ? null : _photo,
-                icon: const Icon(CupertinoIcons.photo, size: 18),
-                label: Text(signedIn ? 'Своё фото' : 'Фото: после входа'),
-              ),
+          if (kind == _Kind.icon) ...[
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 0; i < avatarIcons.length; i++)
+                _choice(
+                  selected: icon == i,
+                  onTap: () => setState(() => icon = i),
+                  child: Avatar(avatar: 'p:$i:$color', nick: '', size: 44),
+                ),
+            ]),
+            const SizedBox(height: 14),
+          ],
+          if (kind != _Kind.photo) ...[
+            const Text('Цвет', style: TextStyle(color: AppColors.secondary)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 0; i < avatarColors.length; i++)
+                _choice(
+                  selected: color == i,
+                  onTap: () => setState(() => color = i),
+                  child: Container(width: 30, height: 30, decoration: BoxDecoration(color: avatarColors[i], shape: BoxShape.circle)),
+                ),
+            ]),
+          ] else ...[
+            OutlinedButton.icon(
+              onPressed: busy || !signedIn ? null : _pickPhoto,
+              icon: const Icon(CupertinoIcons.photo, size: 18),
+              label: Text(!signedIn
+                  ? 'Своё фото можно поставить после входа'
+                  : photo.isEmpty
+                      ? 'Выбрать фото'
+                      : 'Выбрать другое фото'),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: busy ? null : () => setState(() => avatar = ''),
-                child: const Text('Буква ника'),
-              ),
-            ),
-          ]),
+          ],
           if (error != null) ...[
             const SizedBox(height: 10),
             Text(error!, style: const TextStyle(color: Colors.redAccent)),

@@ -293,6 +293,19 @@ jobs:
         shell: bash
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
         run: bash ../.github/retry.sh shorebird patch windows --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+      # The torrent engine (native/torrent/build-windows.sh) next to vzor.exe.
+      - if: steps.mode.outputs.mode != 'patch'
+        uses: actions/cache@v4
+        with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-windows-2.0.11-v1 }
+      - if: steps.mode.outputs.mode != 'patch'
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: steps.mode.outputs.mode != 'patch'
+        shell: bash
+        run: |
+          pip install -q ninja
+          bash ../.github/boost-headers.sh "$RUNNER_TEMP/boost"
+          BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-windows.sh
+          cp native/torrent/out/windows/vzortorrent.dll build/windows/x64/runner/Release/
       - if: steps.mode.outputs.mode != 'patch'
         shell: pwsh
         run: |

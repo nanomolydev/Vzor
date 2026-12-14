@@ -1877,6 +1877,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (t != null) TorrentAuto.close(t);
   }
 
+  /// Why a player in the menu has nothing to play here.
+  static String _missingWhy(EpisodeSource s) => s.provider == Provider.torrent
+      ? 'пока только на Mac'
+      : s.embed.isEmpty
+          ? 'нет у этого фильма'
+          : 'нет этой серии';
+
   List<_Option> _optionsFor(Episode e) {
     final out = <_Option>[];
     final local = DownloadCenter.shared.localFile(widget.media.url, e.id);
@@ -1901,7 +1908,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         continue;
       }
       if (s.missing) {
-        out.add(_Option(source: s, label: '${s.provider.title} (нет этой серии)', url: ''));
+        out.add(_Option(source: s, label: '${s.provider.title} (${_missingWhy(s)})', url: ''));
         continue;
       }
       switch (s.provider) {
@@ -2034,8 +2041,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (o.source.missing) {
         Diag.log('player', 'missing', {'option': o.label, 'episode': ep.id});
         if (mounted && current == o) {
-          _notice('В ${o.provider.title} этой серии нет, включаю другой плеер');
-          _fallback('${o.provider.title}: нет этой серии');
+          final why = switch (_missingWhy(o.source)) {
+            'пока только на Mac' => 'TORRENT пока работает только в Vzor на Mac',
+            'нет у этого фильма' => 'У этого фильма на сайте нет ${o.provider.title}',
+            _ => 'В ${o.provider.title} этой серии нет',
+          };
+          _notice('$why, включаю другой плеер');
+          _fallback('${o.provider.title}: ${_missingWhy(o.source)}');
         }
         return;
       }
@@ -2454,7 +2466,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ? x.label
                 : x.source.failed
                     ? '${x.provider.title} (повторить)'
-                    : x.provider.title;
+                    : x.source.missing
+                        ? '${x.provider.title} (${_missingWhy(x.source)})'
+                        : x.provider.title;
             children.add(item(label, x == o, () => _choose(x), player: x.offline || x.progressive ? null : x.provider.title));
           }
         }

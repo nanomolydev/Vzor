@@ -571,11 +571,17 @@ class StreamResolver {
         if (!ep.sources.any((x) => x.provider == p)) ep.sources.add(EpisodeSource(provider: p, embed: embed, missing: true));
       }
     }
-    final order = [for (final (p, _) in players) p];
+    // The same players in the same order for every title and on every device: one the site has
+    // no player of for this title is there too, as missing (empty embed), and so is TORRENT where
+    // this build has no engine yet. A menu that changed from film to film hid players.
+    const order = [Provider.collaps, Provider.alloha, Provider.kinoton, Provider.veon];
     for (final ep in all) {
+      for (final p in order) {
+        if (!ep.sources.any((x) => x.provider == p)) ep.sources.add(EpisodeSource(provider: p, embed: '', missing: true));
+      }
       ep.sources.sort((a, b) => order.indexOf(a.provider).compareTo(order.indexOf(b.provider)));
       // The trackers, last: the release and the file of this episode are found when it's picked.
-      if (Torrents.supported) ep.sources.add(EpisodeSource(provider: Provider.torrent, embed: ''));
+      ep.sources.add(EpisodeSource(provider: Provider.torrent, embed: '', missing: !Torrents.supported));
     }
     if (failed.isNotEmpty) {
       () async {

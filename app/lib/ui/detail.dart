@@ -643,9 +643,19 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))) ||
             (s.provider == Provider.veon && s.files.isNotEmpty) ||
             (s.provider == Provider.alloha && s.dubs.isNotEmpty) ||
-            s.provider == Provider.torrent)
+            (s.provider == Provider.torrent && !s.missing))
           s.provider
   }.toList();
+
+  /// Every player, always in this order: one that can't download this title stays, with why.
+  static const _all = [Provider.collaps, Provider.alloha, Provider.kinoton, Provider.veon, Provider.torrent];
+
+  String? _why(Provider p) {
+    if (providers.contains(p)) return null;
+    if (p == Provider.torrent) return 'TORRENT пока работает только в Vzor на Mac.';
+    final onSite = widget.content.episodes.any((e) => e.sources.any((s) => s.provider == p && s.embed.isNotEmpty));
+    return onSite ? '${p.title} не даёт скачать это видео.' : 'У этого фильма на сайте нет ${p.title}.';
+  }
 
   /// ACDN tells its qualities only when an episode is asked for; the one picked or the next below.
   static const _acdnHeights = [1080, 720, 480, 360];
@@ -718,7 +728,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     final s = sample;
     final dubs = provider == Provider.kinoton || provider == Provider.alloha ? (s?.dubs ?? const <Dub>[]) : const <Dub>[];
     final seasonsAll = widget.content.seasons;
-    if (provider == Provider.torrent) {
+    if (provider == Provider.torrent && providers.contains(Provider.torrent)) {
       final sn = seasonsAll.isEmpty ? 0 : seasonsAll[season.clamp(0, seasonsAll.length - 1)].number;
       if (torrentSeason != sn) _findTorrent(sn);
     }
@@ -734,15 +744,13 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     return ListView(controller: widget.scroll, padding: const EdgeInsets.all(16), children: [
       Text('Скачать «${widget.media.title}»', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
       const SizedBox(height: 14),
-      if (providers.isEmpty)
-        const Text('Сейчас ни один плеер не даёт скачать это видео.', style: TextStyle(color: AppColors.secondary))
-      else ...[
+      ...[
         const Text('Источник', style: TextStyle(color: AppColors.secondary)),
         const SizedBox(height: 6),
         Wrap(spacing: 8, children: [
-          for (final p in providers)
+          for (final p in _all)
             ChoiceChip(
-              label: Text(p.title),
+              label: Text(p.title, style: providers.contains(p) ? null : const TextStyle(color: AppColors.secondary)),
               selected: p == provider,
               showCheckmark: false,
               selectedColor: AppColors.accent,
@@ -753,6 +761,11 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               }),
             ),
         ]),
+        if (provider != null && _why(provider!) != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(_why(provider!)!, style: const TextStyle(color: Colors.orangeAccent, fontSize: 13)),
+          ),
         if (dubs.length > 1) ...[
           const SizedBox(height: 14),
           const Text('Озвучка', style: TextStyle(color: AppColors.secondary)),
@@ -781,24 +794,24 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               ),
           ]),
         ],
-        if (provider == Provider.collaps)
+        if (provider == Provider.collaps && providers.contains(Provider.collaps))
           const Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('CCDN качает файл со всеми озвучками в лучшем доступном качестве.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
-        if (provider == Provider.torrent)
+        if (provider == Provider.torrent && providers.contains(Provider.torrent))
           const Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('Раздача найдётся сама, в выбранном качестве, со всеми её озвучками в файле. Качает сам торрент, со всех раздающих сразу.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
-        if (provider == Provider.torrent && torrentHeights == null)
+        if (provider == Provider.torrent && providers.contains(Provider.torrent) && torrentHeights == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(torrentError ?? 'Ищу раздачи…', style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
-        if (provider == Provider.alloha)
+        if (provider == Provider.alloha && providers.contains(Provider.alloha))
           const Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('Если у серии нет такого качества, ACDN даст ближайшее ниже. Через VPN ACDN не работает.',
@@ -856,7 +869,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         const SizedBox(height: 16),
         FilledButton(
           style: FilledButton.styleFrom(backgroundColor: AppColors.accent, minimumSize: const Size.fromHeight(50)),
-          onPressed: selected.isEmpty || provider == null
+          onPressed: selected.isEmpty || provider == null || _why(provider!) != null
               ? null
               : () {
                   final added = DownloadCenter.shared.enqueue(

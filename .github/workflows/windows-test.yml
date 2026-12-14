@@ -1,0 +1,55 @@
+# A Windows test build: plain Flutter (no Shorebird), with the torrent engine
+# (native/torrent/build-windows.sh, kept in the cache after the first run). The zip goes to the
+# "beta" pre-release.
+# Run: gh workflow run windows-test.yml [-f ref=branch]
+name: Windows test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-test
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: bash ../.github/retry.sh flutter build windows --release
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-windows-2.0.11-v1 }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Torrent engine
+        shell: bash
+        run: |
+          pip install -q ninja
+          bash ../.github/boost-headers.sh "$RUNNER_TEMP/boost"
+          BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-windows.sh
+          cp native/torrent/out/windows/vzortorrent.dll build/windows/x64/runner/Release/
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ../out | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../out/Vzor-beta-windows.zip
+      - name: Publish
+        working-directory: .
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release upload beta out/Vzor-beta-windows.zip --clobber -R "$GITHUB_REPOSITORY"

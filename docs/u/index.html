@@ -75,7 +75,7 @@
     <div class="grid" id="grid"></div>
   </div>
   <footer>
-    <span>Vzor: кино, сериалы и аниме без рекламы</span>
+    <span>Vzor: кино, сериалы и аниме без рекламы сайта</span>
     <a href="../">Что такое Vzor</a>
   </footer>
 </div>
@@ -102,6 +102,7 @@ function el(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
+var COVERS = 'fullstory13';
 function pic(item, cls) {
   var box = el('div', 'pic' + (cls ? ' ' + cls : ''));
   var ph = el('div', 'ph');
@@ -112,9 +113,15 @@ function pic(item, cls) {
     img.loading = 'lazy';
     img.referrerPolicy = 'no-referrer';
     img.alt = item.title || '';
+    // The site renamed its cover folder (fullstory8 is gone, fullstory13 now): covers saved
+    // before that point at the current folder; if that fails too, the saved link once more.
+    var now = item.poster.replace(/\/uploads\/mini\/fullstory\d+\//, '/uploads/mini/' + COVERS + '/');
     img.onload = function () { ph.remove(); };
-    img.onerror = function () { img.remove(); };
-    img.src = item.poster;
+    img.onerror = function () {
+      if (img.src !== item.poster && now !== item.poster) { img.src = item.poster; now = item.poster; return; }
+      img.remove();
+    };
+    img.src = now;
     box.appendChild(img);
   }
   return box;

@@ -690,10 +690,24 @@ class TorrentAuto {
     }
     final ordered = quality == null ? all : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
     final list = ordered.where((r) => !tried.contains(r.hash)).take(6).toList();
-    // Three at once, the first that gives its files wins; the likeliest is first in the list, so
-    // among those that answered the earliest in the list is taken.
-    for (var i = 0; i < list.length; i += 3) {
-      final group = list.skip(i).take(3).toList();
+    // Three at once. The quality picked in the menu is tried on its own first: mixed with others
+    // a 4K release with 2 peers lost to a 1080p one with 38.
+    final groups = <List<TorrentRelease>>[];
+    void chunk(List<TorrentRelease> l) {
+      for (var i = 0; i < l.length; i += 3) {
+        groups.add(l.skip(i).take(3).toList());
+      }
+    }
+    if (quality != null) {
+      final picked = ordered.where((r) => r.quality == quality && !tried.contains(r.hash)).take(3).toList();
+      chunk(picked);
+      chunk(list.where((r) => !picked.contains(r)).toList());
+    } else {
+      chunk(list);
+    }
+    for (final group in groups) {
+      final ofQuality = quality != null && group.every((r) => r.quality == quality);
+      noPeers = 0;
       final results = <int, ({String url, int stream, String hash})?>{};
       final done = Completer<void>();
       for (var k = 0; k < group.length; k++) {
@@ -713,7 +727,12 @@ class TorrentAuto {
         await Future.delayed(const Duration(milliseconds: 300));
       }
       int peersOf(({String url, int stream, String hash}) g) => Torrents.shared.peersOf(g.hash);
-      final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => peersOf(b).compareTo(peersOf(a)));
+      // Most peers wins, but a Remux (30+ GB, 30 Mbit/s and more) only when nothing lighter has
+      // a few peers: at 100-300 KB/s it took 80 s to start and stalled after.
+      bool remux(({String url, int stream, String hash}) g) =>
+          group.firstWhere((r) => r.hash == g.hash).title.toLowerCase().contains('remux');
+      int score(({String url, int stream, String hash}) g) => remux(g) ? peersOf(g) ~/ 5 : peersOf(g);
+      final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => score(b).compareTo(score(a)));
       final win = answered.firstOrNull;
       for (final g in answered.skip(1)) {
         close(g);
@@ -724,7 +743,7 @@ class TorrentAuto {
         return win;
       }
       // Well seeded releases and not one peer for any: the next ones won't do better.
-      if (noPeers == group.length) break;
+      if (noPeers == group.length && !ofQuality) break;
     }
     throw Exception(list.isEmpty ? 'раздачи этого ${season == 0 ? 'фильма' : 'сезона'} не нашлось'
         : 'ни одного пира у раздач: сеть не пускает торрент (часто это VPN режет трекеры, попробуй без него)');

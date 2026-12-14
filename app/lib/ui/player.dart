@@ -1430,6 +1430,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         startTimer?.cancel();
         Diag.log('player', 'playing', {'provider': current?.provider.name, 'label': current?.label, 'pos': p.inSeconds});
+        // Releases with subtitles had them on by themselves, with no way to turn them off: off
+        // until chosen in the settings.
+        if (current?.provider == Provider.torrent) player.setSubtitleTrack(SubtitleTrack.no());
         Timer(const Duration(seconds: 3), () {
           if (!mounted) return;
           _tellWatching();
@@ -2379,6 +2382,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
               children.add(item(_audioName(audio[i], i, audio), audio[i].id == sel.id, () {
                 player.setAudioTrack(audio[i]).then((_) => _tellWatching());
                 _remember(current?.provider ?? Provider.collaps, _audioName(audio[i], i, audio));
+              }));
+            }
+          }
+          // Subtitles inside the file (torrent releases carry them): off or any of them.
+          final subs = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+          if (subs.isNotEmpty) {
+            final sel = player.state.track.subtitle;
+            children.add(title('СУБТИТРЫ'));
+            children.add(item('Выкл', sel.id == 'no' || !subs.any((t) => t.id == sel.id), () {
+              player.setSubtitleTrack(SubtitleTrack.no());
+              refresh(() {});
+            }));
+            for (var i = 0; i < subs.length; i++) {
+              final t = subs[i];
+              final name = [t.title, t.language].whereType<String>().where((x) => x.isNotEmpty).join(' · ').ifEmpty('Субтитры ${i + 1}');
+              children.add(item(name, t.id == sel.id, () {
+                player.setSubtitleTrack(t);
+                refresh(() {});
               }));
             }
           }

@@ -180,10 +180,46 @@ class Torrents extends ChangeNotifier {
   /// (a season 2 release: 45 peers in 2 s, files in 5 s, against none in 70 s).
   static final _ips = <String, String>{};
 
+  /// Addresses found on 2026-12-14, for when DNS over HTTPS doesn't answer and none is saved.
+  static const _fallbackIps = {
+    'router.bittorrent.com': '52.72.53.129',
+    'router.utorrent.com': '52.72.45.48',
+    'dht.transmissionbt.com': '87.98.162.88',
+    'dht.libtorrent.org': '185.157.221.247',
+    'dht.aelitis.com': '54.156.25.148',
+    'tracker.opentrackr.org': '93.158.213.92',
+    'open.stealth.si': '151.242.104.187',
+    'tracker.torrent.eu.org': '89.234.156.205',
+  };
+
+  File get _ipsFile => File('$_dir/../torrent-ips.json');
+
+  Future<void> _loadIps() async {
+    try {
+      final j = jsonDecode(await _ipsFile.readAsString()) as Map;
+      j.forEach((k, v) => _ips.putIfAbsent('$k', () => '$v'));
+    } catch (_) {}
+  }
+
+  static Timer? _saveIps;
+
   static Future<String?> ipOf(String host) async {
     if (InternetAddress.tryParse(host) != null) return host;
     final known = _ips[host];
     if (known != null) return known;
+    final found = await _doh(host);
+    if (found != null) {
+      _ips[host] = found;
+      _saveIps?.cancel();
+      _saveIps = Timer(const Duration(seconds: 2), () {
+        shared._ipsFile.writeAsString(jsonEncode(_ips)).ignore();
+      });
+      return found;
+    }
+    return _fallbackIps[host];
+  }
+
+  static Future<String?> _doh(String host) async {
     for (final url in ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve']) {
       final c = HttpClient()..connectionTimeout = const Duration(seconds: 4);
       try {
@@ -192,9 +228,7 @@ class Torrents extends ChangeNotifier {
         final res = await req.close().timeout(const Duration(seconds: 6));
         final j = jsonDecode(await res.transform(utf8.decoder).join()) as Map;
         for (final a in (j['Answer'] as List? ?? const [])) {
-          if (a is Map && a['type'] == 1 && InternetAddress.tryParse('${a['data']}') != null) {
-            return _ips[host] = '${a['data']}';
-          }
+          if (a is Map && a['type'] == 1 && InternetAddress.tryParse('${a['data']}') != null) return '${a['data']}';
         }
         return null;
       } catch (_) {
@@ -213,11 +247,18 @@ class Torrents extends ChangeNotifier {
     ('dht.aelitis.com', 6881),
   ];
 
+  bool _dhtSet = false;
+
   Future<void> _dhtByIp() async {
+    if (_dhtSet) return;
+    await _loadIps();
     final got = await Future.wait([for (final (h, p) in _dhtRouters) ipOf(h).then((ip) => ip == null ? null : '$ip:$p')]);
     final nodes = got.whereType<String>().toSet().join(',');
     Diag.log('torrent', 'dht-nodes', {'nodes': nodes});
-    if (nodes.isNotEmpty) _engine?.setDhtNodes(nodes);
+    if (nodes.isNotEmpty) {
+      _engine?.setDhtNodes(nodes);
+      _dhtSet = true;
+    }
     // The built-in trackers' addresses too, so a release is added without waiting for them.
     await Future.wait([
       for (final t in TrackerManager.builtIn.where((t) => t.startsWith('udp://')))
@@ -554,6 +595,7 @@ class TorrentAuto {
   /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
   static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality}) async {
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
+    await Torrents.shared._dhtByIp();
     final key = '${media.url}|$season|${quality ?? ''}';
     final tried = <String>{};
     var noPeers = 0;

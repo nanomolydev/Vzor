@@ -65,6 +65,9 @@ class Person {
 
   /// Like "/xfsearch/director/%D1%85…/", for [SiteClient.category].
   final String path;
+
+  Map<String, dynamic> toJson() => {'name': name, 'path': path};
+  factory Person.fromJson(Map<String, dynamic> j) => Person(j['name'] ?? '', j['path'] ?? '');
 }
 
 class PlayerTab {
@@ -72,6 +75,10 @@ class PlayerTab {
   final String name;
   final String source;
   final String url;
+
+  Map<String, dynamic> toJson() => {'name': name, 'source': source, 'url': url};
+  factory PlayerTab.fromJson(Map<String, dynamic> j) =>
+      PlayerTab(name: j['name'] ?? '', source: j['source'] ?? '', url: j['url'] ?? '');
 }
 
 class MediaDetail {
@@ -103,6 +110,48 @@ class MediaDetail {
   final String title, year, poster, country, genre, director, actors, quality, imdb, kp, summary;
   final List<PlayerTab> players;
   final List<MediaItem> related;
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'year': year,
+        'poster': poster,
+        'country': country,
+        'genre': genre,
+        'director': director,
+        'actors': actors,
+        'quality': quality,
+        'imdb': imdb,
+        'kp': kp,
+        'summary': summary,
+        'players': [for (final p in players) p.toJson()],
+        'related': [for (final r in related) r.toJson()],
+        'thumbPoster': thumbPoster,
+        'directors': [for (final p in directors) p.toJson()],
+        'cast': [for (final p in cast) p.toJson()],
+      };
+
+  factory MediaDetail.fromJson(Map<String, dynamic> j) {
+    List<Map<String, dynamic>> list(String k) =>
+        [for (final v in (j[k] as List? ?? const [])) Map<String, dynamic>.from(v as Map)];
+    return MediaDetail(
+      title: j['title'] ?? '',
+      year: j['year'] ?? '',
+      poster: j['poster'] ?? '',
+      country: j['country'] ?? '',
+      genre: j['genre'] ?? '',
+      director: j['director'] ?? '',
+      actors: j['actors'] ?? '',
+      quality: j['quality'] ?? '',
+      imdb: j['imdb'] ?? '',
+      kp: j['kp'] ?? '',
+      summary: j['summary'] ?? '',
+      players: [for (final p in list('players')) PlayerTab.fromJson(p)],
+      related: [for (final r in list('related')) MediaItem.fromJson(r)],
+      thumbPoster: j['thumbPoster'] ?? '',
+      directors: [for (final p in list('directors')) Person.fromJson(p)],
+      cast: [for (final p in list('cast')) Person.fromJson(p)],
+    );
+  }
 
   String? get collapsURL => _src('collapse');
   String? get kinotonURL => _src('kinoton');

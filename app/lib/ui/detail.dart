@@ -5,6 +5,7 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/site.dart';
+import '../core/detail_cache.dart';
 import '../core/streams.dart';
 import 'player.dart';
 import 'player_host.dart';
@@ -53,25 +54,39 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => error = null);
+    // A title opened before shows its saved page at once (and looks for video with its players)
+    // while the fresh page loads; the fresh one replaces it, and the video search runs again only
+    // when the players changed or the first search failed.
+    final saved = detail ?? DetailCache.get(url);
+    setState(() {
+      error = null;
+      detail = saved;
+    });
+    if (saved != null && content == null && !loadingStreams) _loadStreams(saved);
     try {
       final d = await SiteClient.shared.detail(url);
       if (!mounted) return;
+      final same = saved != null && _playersKey(saved) == _playersKey(d);
       setState(() => detail = d);
-      _loadStreams(d);
+      if (!same || (streamError != null && !loadingStreams)) _loadStreams(d);
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (mounted && saved == null) setState(() => error = e);
     }
   }
 
+  static String _playersKey(MediaDetail d) => [for (final p in d.players) '${p.source} ${p.url}'].join('\n');
+
+  int _streamsRun = 0;
+
   Future<void> _loadStreams(MediaDetail d) async {
+    final run = ++_streamsRun;
     setState(() {
       loadingStreams = true;
       streamError = null;
     });
     try {
       final c = await StreamResolver.load(d);
-      if (!mounted) return;
+      if (!mounted || run != _streamsRun) return;
       setState(() {
         content = c;
         final resume = _resumeEpisode;
@@ -82,9 +97,9 @@ class _DetailScreenState extends State<DetailScreen> {
       });
       Library.shared.refresh(media, totalEpisodes: c.movie != null ? null : c.episodes.length);
     } catch (e) {
-      if (mounted) setState(() => streamError = e);
+      if (mounted && run == _streamsRun) setState(() => streamError = e);
     }
-    if (mounted) setState(() => loadingStreams = false);
+    if (mounted && run == _streamsRun) setState(() => loadingStreams = false);
   }
 
   void _play(Episode e) {
@@ -158,6 +173,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 Text(d.summary, style: const TextStyle(height: 1.45, color: Color(0xDDFFFFFF))),
               ],
               if (d != null) ...[const SizedBox(height: 14), _facts(d)],
+              if (d == null) ...[const SizedBox(height: 18), _waiting()],
               if (content != null && content!.seasons.isNotEmpty) ..._episodes(),
               if (d != null && d.related.isNotEmpty) ...[
                 const SizedBox(height: 26),
@@ -171,6 +187,20 @@ class _DetailScreenState extends State<DetailScreen> {
         ]),
       ),
     );
+  }
+
+  /// Grey lines where the description goes while the title's page loads the first time.
+  Widget _waiting() {
+    Widget bar(double w) => FractionallySizedBox(
+          widthFactor: w,
+          alignment: Alignment.centerLeft,
+          child: Container(
+            height: 14,
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(7)),
+          ),
+        );
+    return Column(children: [bar(1), bar(.95), bar(.9), bar(.6)]);
   }
 
   Widget _related(MediaDetail d) => SizedBox(
@@ -190,7 +220,7 @@ class _DetailScreenState extends State<DetailScreen> {
       const SizedBox(height: 8),
       Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (media.year.isNotEmpty) Text(media.year, style: const TextStyle(color: AppColors.secondary)),
-        if (d != null && d.kp.isNotEmpty) Text('КП ${d.kp}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.w600)),
+        if (media.kp.isNotEmpty) Text('КП ${media.kp}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.w600)),
         if (d != null && d.imdb.isNotEmpty)
           Text('IMDb ${d.imdb}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.w600)),
         if (d != null && d.quality.isNotEmpty)

@@ -1,7 +1,9 @@
 import 'dart:typed_data';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vzor/core/models.dart';
 import 'package:vzor/core/parser.dart';
 import 'package:vzor/core/streams.dart';
 
@@ -77,6 +79,23 @@ void main() {
     expect(eps.first.poster, 'https://x/p.jpg');
     final movie = VeonClient.parse('[{"order":1,"season":null,"episodeVariants":[{"duration":5,"filepath":"https://x/m.mp4"}]}]', '');
     expect(movie.single.isMovie, isTrue);
+  });
+
+  test('a title page saved and read back is the same', () {
+    final d = MediaDetail(
+      title: 'Менталист', year: '2008', poster: 'https://x/p.webp', country: 'США', genre: 'драма',
+      director: 'Б. Хеллер', actors: 'С. Бейкер', quality: 'HD', imdb: '8.1', kp: '8.4', summary: 'Текст.',
+      players: [PlayerTab(name: 'Плеер 1', source: 'collapse', url: 'https://p/1')],
+      related: [MediaItem(url: 'https://k/2.html', title: 'Касл', year: '2009', poster: 'https://x/2.jpg')],
+      thumbPoster: 'https://x/t.jpg',
+      directors: const [Person('Б. Хеллер', '/xfsearch/director/x/')],
+      cast: const [Person('С. Бейкер', '/xfsearch/actors/y/')],
+    );
+    final back = MediaDetail.fromJson(jsonDecode(jsonEncode(d.toJson())) as Map<String, dynamic>);
+    expect(jsonEncode(back.toJson()), jsonEncode(d.toJson()));
+    expect(back.players.length, d.players.length);
+    expect(back.related.length, d.related.length);
+    expect(back.cast.length, d.cast.length);
   });
 
   test('series detail', () {

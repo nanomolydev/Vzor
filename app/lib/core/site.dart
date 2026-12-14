@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import 'detail_cache.dart';
 import 'diag.dart';
 import 'linux_web.dart';
 import 'models.dart';
@@ -294,6 +295,7 @@ class SiteClient {
     final d = (await page(url, quiet: quiet)).detail;
     if (d == null) throw SiteError.blocked;
     Posters.remember(d.thumbPoster, d.poster);
+    DetailCache.put(url, d);
     return d;
   }
 }

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/account.dart';
+import '../core/profile.dart';
+import 'avatar.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import '../core/transfer.dart';
@@ -48,16 +50,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ]),
       );
 
+  /// Who you are to others: the picture and nick (tap to change), and the account under them.
+  Widget _header(Account a) {
+    final nick = Profile.shared.nick;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Material(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => editProfile(context),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              Avatar.mine(size: 64),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(nick.isEmpty ? 'Без ника' : nick,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 4),
+                  Text(
+                      a.session == null
+                          ? 'Ник и картинку видят друзья в комнатах и в комментариях'
+                          : (a.cloudSummary ?? 'Вход выполнен'),
+                      style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+                ]),
+              ),
+              const Icon(CupertinoIcons.pencil, size: 20, color: AppColors.secondary),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _icon(IconData i, Color c) => Container(
         width: 30,
         height: 30,
         decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(7)),
         child: Icon(i, size: 18, color: Colors.white),
       );
-
-  Future<void> _editNick() async {
-    if (await editNick(context)) setState(() {});
-  }
 
   Future<void> _rename() async {
     final c = TextEditingController(text: TransferServer.shared.name);
@@ -82,7 +116,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([Account.shared, Settings.shared, Updater.shared]),
+      listenable: Listenable.merge([Account.shared, Settings.shared, Updater.shared, Profile.shared]),
       builder: (context, _) {
         final a = Account.shared;
         final st = Settings.shared;
@@ -90,14 +124,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return Scaffold(
           appBar: AppBar(title: const Text('Профиль')),
           body: ListView(padding: const EdgeInsets.only(bottom: 40), children: [
+            _header(a),
             _section('Аккаунт и синхронизация', [
               ListTile(
                 leading: _icon(CupertinoIcons.person_fill, Colors.blue),
-                title: Text(a.session?.email ?? 'Войти или создать аккаунт'),
+                title: Text(a.session == null ? 'Войти или создать аккаунт' : 'Аккаунт'),
                 subtitle: Text(
                   a.session == null
-                      ? '«Моё» и история будут одинаковыми на всех устройствах'
-                      : (a.error ?? a.cloudSummary ?? 'Вход выполнен'),
+                      ? '«Моё», история и профиль будут одинаковыми на всех устройствах'
+                      : (a.error ?? a.session!.email),
                   style: TextStyle(color: a.error != null ? Colors.redAccent : AppColors.secondary, fontSize: 12),
                 ),
                 trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
@@ -159,13 +194,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ]),
             _section('Вместе', [
-              ListTile(
-                leading: _icon(CupertinoIcons.at, Colors.deepPurple),
-                title: const Text('Ник'),
-                subtitle: Text(WatchParty.shared.myName, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
-                trailing: const Icon(CupertinoIcons.pencil, size: 18, color: AppColors.secondary),
-                onTap: _editNick,
-              ),
               ListenableBuilder(
                 listenable: WatchParty.shared,
                 builder: (context, _) {
@@ -263,26 +291,3 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-/// The nickname friends see in a room; true when it was changed.
-Future<bool> editNick(BuildContext context) async {
-  final c = TextEditingController(text: Settings.shared.nick);
-  final nick = await showDialog<String>(
-    context: context,
-    builder: (d) => AlertDialog(
-      title: const Text('Ник'),
-      content: TextField(
-        controller: c,
-        autofocus: true,
-        maxLength: 32,
-        decoration: InputDecoration(hintText: WatchParty.shared.myName, helperText: 'Так тебя увидят друзья в комнате'),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
-        TextButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Сохранить')),
-      ],
-    ),
-  );
-  if (nick == null) return false;
-  Settings.shared.setNick(nick);
-  return true;
-}

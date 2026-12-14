@@ -4,9 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/account.dart';
 import '../core/library.dart';
-import '../core/party.dart';
 import 'diagnostics.dart';
-import 'settings_screen.dart' show editNick;
+import 'avatar.dart';
 import 'share_library.dart';
 import '../core/updater.dart';
 import 'widgets.dart';
@@ -381,20 +380,6 @@ class _AccountScreenState extends State<AccountScreen> {
     if (mounted) setState(() => busy = false);
   }
 
-  /// The nickname for rooms, here next to the account as well as in Settings.
-  Widget _nick() => Card(
-        color: AppColors.card,
-        child: ListTile(
-          leading: const Icon(CupertinoIcons.at, color: Colors.deepPurpleAccent),
-          title: const Text('Ник'),
-          subtitle: Text(WatchParty.shared.myName, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
-          trailing: const Icon(CupertinoIcons.pencil, size: 18),
-          onTap: () async {
-            if (await editNick(context)) setState(() {});
-          },
-        ),
-      );
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -412,11 +397,12 @@ class _AccountScreenState extends State<AccountScreen> {
           ]),
           body: ListView(padding: const EdgeInsets.all(20), children: [
             if (s != null) ...[
-              const Icon(CupertinoIcons.person_crop_circle_fill, size: 72, color: AppColors.accent),
+              Center(child: GestureDetector(onTap: () => editProfile(context), child: Avatar.mine(size: 72))),
               const SizedBox(height: 10),
               Text(s.email, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              _nick(),
+              const SizedBox(height: 4),
+              const Text('Ник и картинка меняются в профиле: нажми на картинку',
+                  textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary, fontSize: 12)),
               const SizedBox(height: 10),
               if (a.cloudSummary != null)
                 Text(a.cloudSummary!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.greenAccent)),
@@ -479,8 +465,6 @@ class _AccountScreenState extends State<AccountScreen> {
             ] else ...[
               const Text('Войди, чтобы «Моё» и история были одинаковыми на всех устройствах.',
                   textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary)),
-              const SizedBox(height: 12),
-              _nick(),
               const SizedBox(height: 12),
               TextField(
                 controller: email,

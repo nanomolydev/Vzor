@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/account.dart';
+import '../core/profile.dart';
 import 'library_screen.dart' show AccountScreen;
 import 'widgets.dart';
 
@@ -41,7 +42,8 @@ class _ShareSheetState extends State<_ShareSheet> {
     if (_signedIn && !Supabase.isCustom) {
       _run(() async {
         share = await Account.shared.share();
-        name.text = share?.name ?? '';
+        // A new link starts with the profile's nick.
+        name.text = share?.name ?? Profile.shared.nick;
       });
     } else {
       loading = false;

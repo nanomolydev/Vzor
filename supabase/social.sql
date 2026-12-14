@@ -24,7 +24,8 @@ create policy "profiles: own update" on public.profiles for update to authentica
 
 revoke all on public.profiles from anon, authenticated;
 grant select on public.profiles to anon, authenticated;
-grant insert (user_id, nick, avatar, updated_at), update (nick, avatar, updated_at) on public.profiles to authenticated;
+-- user_id in update too: an upsert sets every column it sends (the policy keeps it your own).
+grant insert (user_id, nick, avatar, updated_at), update (user_id, nick, avatar, updated_at) on public.profiles to authenticated;
 
 -- Pictures: public to look at, each account writes only its own file.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

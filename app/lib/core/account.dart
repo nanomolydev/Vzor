@@ -657,6 +657,19 @@ class Account extends ChangeNotifier {
     Diag.log('account', 'share-off', {});
   }
 
+  /// A request to the server for other parts of the app (profiles, comments): signed in when
+  /// there is a session, as a guest otherwise. [bytes] go as they are (a picture), else [body] as JSON.
+  Future<({int status, String body})> api(String path, String method,
+      {Object? body, List<int>? bytes, Map<String, String> headers = const {}, bool needSession = false}) async {
+    String? token;
+    if (session != null) {
+      token = await _validToken();
+    } else if (needSession) {
+      throw AccountError(-1, 'Войди в аккаунт');
+    }
+    return _raw(path, method, bytes ?? body, token, headers);
+  }
+
   Future<({int status, String body})> _raw(String path, String method, Object? body, String? token,
       [Map<String, String> extra = const {}]) async {
     try {
@@ -665,7 +678,11 @@ class Account extends ChangeNotifier {
       if (token != null) req.headers.set('Authorization', 'Bearer $token');
       req.headers.contentType = ContentType.json;
       extra.forEach(req.headers.set);
-      if (body != null) req.add(utf8.encode(jsonEncode(body)));
+      if (body is List<int>) {
+        req.add(body);
+      } else if (body != null) {
+        req.add(utf8.encode(jsonEncode(body)));
+      }
       final resp = await req.close().timeout(const Duration(seconds: 20));
       final text = await resp.transform(utf8.decoder).join();
       return (status: resp.statusCode, body: text);

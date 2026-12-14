@@ -15,6 +15,7 @@ import 'ui/player_host.dart';
 import 'ui/party_ui.dart' show PartyLoader;
 import 'core/account.dart';
 import 'core/detail_cache.dart';
+import 'core/profile.dart';
 import 'core/diag.dart';
 import 'core/downloads.dart';
 import 'core/library.dart';
@@ -63,6 +64,7 @@ Future<void> main(List<String> args) async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
+  await Profile.shared.load(); // after Settings (the nick) and Account (the session)
   await Posters.load();
   DetailCache.load(); // titles seen before open at once; not waited for
   // Room for a few screens of covers in memory, so scrolling back doesn't load them again.

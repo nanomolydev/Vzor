@@ -173,7 +173,7 @@ class Voice extends ChangeNotifier {
       Diag.log('voice', 'reopen');
       try {
         await stop(quiet: true);
-        await start(quiet: true);
+        if (_wanted) await start(quiet: true);
         if (wasMuted && on && !muted) toggleMute(quiet: true);
       } catch (e) {
         Diag.log('voice', 'reopen-failed', {'error': '$e'});
@@ -345,6 +345,10 @@ class Voice extends ChangeNotifier {
   Timer? _recover;
   bool _recovering = false;
 
+  /// The viewer's own word: off after "Выйти из голоса" until they turn it on. A reconnect (stop,
+  /// then start) running when they pressed it turned voice back on.
+  bool _wanted = false;
+
   /// iPhone: the video player switches the phone's audio to playback-only whenever its sound starts
   /// (a new video, another episode), and that silences the microphone. Reconnect voice right after.
   void recoverSoon() {
@@ -357,13 +361,14 @@ class Voice extends ChangeNotifier {
       final wasMuted = muted;
       Diag.log('voice', 'recover');
       await stop(quiet: true);
-      await start(quiet: true);
+      if (_wanted) await start(quiet: true);
       if (wasMuted && on && !muted) toggleMute(quiet: true);
       _recovering = false;
     });
   }
 
   Future<void> start({bool quiet = false}) async {
+    if (!quiet) _wanted = true;
     if (on || starting || !party.active) return;
     starting = true;
     error = null;
@@ -397,21 +402,38 @@ class Voice extends ChangeNotifier {
   }
 
   Future<void> stop({bool quiet = false}) async {
+    if (!quiet) {
+      _wanted = false;
+      _recover?.cancel();
+      _reopen?.cancel();
+    }
     if (!on) return;
     on = false;
     _levels?.cancel();
     _talk.clear();
     Diag.log('voice', 'off');
     _announce(quiet: quiet);
+    // Off on the screen at once: the button waited for every link and the microphone to close,
+    // and when one of them hung on the iPhone, "Выйти из голоса" stayed as if not pressed.
+    notifyListeners();
+    Future<void> step(String what, Future<void> Function() f) async {
+      try {
+        await f().timeout(const Duration(seconds: 3));
+      } catch (e) {
+        Diag.log('voice', 'off-step-failed', {'step': what, 'error': '$e'});
+      }
+    }
+
     for (final id in _peers.keys.toList()) {
-      await _close(id);
+      await step('link', () => _close(id));
     }
-    for (final t in _mic?.getTracks() ?? const <MediaStreamTrack>[]) {
-      await t.stop();
-    }
-    await _mic?.dispose();
+    final mic = _mic;
     _mic = null;
-    await _audioSession(false);
+    for (final t in mic?.getTracks() ?? const <MediaStreamTrack>[]) {
+      await step('track', () => t.stop());
+    }
+    await step('mic', () async => mic?.dispose());
+    await step('session', () => _audioSession(false));
     notifyListeners();
   }
 

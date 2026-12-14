@@ -177,6 +177,22 @@ class Torrents extends ChangeNotifier {
 
   /// Starts the engine once; false (with [startError]) when this build has no engine.
   /// Started once; a second call while the first runs waits for it.
+  /// Phones: the engine listens and goes out on the address the system itself goes out by. On
+  /// every address (Wi-Fi's too, past the VPN) the iPhone's peers never answered: trackers did
+  /// only through the VPN's, 82 UDP ones timed out, 0 peers in 45 s (14.12).
+  Future<void> _bindOut() async {
+    try {
+      final s = await Socket.connect('1.1.1.1', 443, timeout: const Duration(seconds: 4));
+      final ip = s.address;
+      s.destroy();
+      final at = ip.type == InternetAddressType.IPv6 ? '[${ip.address}]:0' : '${ip.address}:0';
+      _engine?.setListen(at);
+      Diag.log('torrent', 'bound', {'at': at});
+    } catch (e) {
+      Diag.log('torrent', 'bind-failed', {'error': '$e'});
+    }
+  }
+
   Future<bool>? _starting;
   Future<bool> start() => _starting ??= _start().then((ok) {
         if (!ok) _starting = null;
@@ -198,6 +214,7 @@ class Torrents extends ChangeNotifier {
       await LibtorrentFlutter.init(defaultSavePath: _dir);
       _engine = LibtorrentFlutter.instance;
       Diag.log('torrent', 'engine', {'version': _engine!.libraryVersion});
+      if (Platform.isIOS || Platform.isAndroid) unawaited(_bindOut());
       await _loadJobs();
       unawaited(_dhtByIp());
       _updates = _engine!.torrentUpdates.listen((_) => notifyListeners());
@@ -765,6 +782,8 @@ class TorrentAuto {
   static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality}) async {
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
     await Torrents.shared._dhtByIp();
+    // The network may have changed since (the VPN on or off).
+    if (Platform.isIOS || Platform.isAndroid) await Torrents.shared._bindOut();
     final key = '${media.url}|$season|${quality ?? ''}';
     final tried = <String>{};
     var noPeers = 0;

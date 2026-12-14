@@ -1556,7 +1556,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _publish('перемотал на ${_clock(p.inMilliseconds / 1000)}');
     }
   }
-  _Option? get current => optionIndex < options.length ? options[optionIndex] : null;
+  _Option? get current => optionIndex >= 0 && optionIndex < options.length ? options[optionIndex] : null;
 
   @override
   void initState() {
@@ -2380,7 +2380,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o.height != null) preferredHeight = o.height;
     _remember(o.provider, null);
     final at = _here;
-    optionIndex = options.indexOf(o);
+    // The menu may be older than the list: KINOGO's links taken again in between made new options,
+    // the old one wasn't found (-1) and the player fell over into a white screen (14.12).
+    var i = options.indexOf(o);
+    if (i < 0) i = options.indexWhere((x) => x.provider == o.provider && x.url == o.url);
+    if (i < 0) i = options.indexWhere((x) => x.provider == o.provider && x.height == o.height);
+    if (i < 0) i = options.indexWhere((x) => x.provider == o.provider);
+    if (i < 0) {
+      options = [...options, o];
+      i = options.length - 1;
+    }
+    optionIndex = i;
     _openOption(at: at > Duration.zero ? at : null);
   }
 

@@ -2370,6 +2370,21 @@ TORRENT_API int lt_get_file_count(lt_session_t session, lt_torrent_id id) {
     catch (...) { return 0; }
 }
 
+// Vzor: bytes done of one file (a download keeps one episode of a season pack).
+TORRENT_API int64_t lt_get_file_done(lt_session_t session, lt_torrent_id id, int file) {
+    if (!session) return -1;
+    auto* sw = to_sw(session);
+    std::lock_guard<std::mutex> lk(sw->mu);
+    auto it = sw->handles.find(id);
+    if (it == sw->handles.end() || !it->second.is_valid()) return -1;
+    try {
+        std::vector<std::int64_t> fp;
+        it->second.file_progress(fp, lt::torrent_handle::piece_granularity);
+        if (file < 0 || file >= (int)fp.size()) return -1;
+        return fp[(size_t)file];
+    } catch (...) { return -1; }
+}
+
 TORRENT_API int lt_get_files(lt_session_t session, lt_torrent_id id,
                              lt_file_info* out, int max) {
     if (!session || !out || max <= 0) return 0;

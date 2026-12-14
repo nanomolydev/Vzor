@@ -647,6 +647,26 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   int dub = 0;
   int? height;
   final selected = <String>{};
+
+  /// The qualities torrent releases come in, for the season shown (found when TORRENT is picked).
+  List<int>? torrentHeights;
+  int? torrentSeason;
+  String? torrentError;
+
+  void _findTorrent(int sn) {
+    torrentSeason = sn;
+    torrentHeights = null;
+    torrentError = null;
+    TorrentAuto.findQualities(widget.media, sn).then((qs) {
+      if (!mounted || torrentSeason != sn) return;
+      setState(() {
+        torrentHeights = qs;
+        if (height == null || !qs.contains(height)) height = qs.where((h) => h <= 1080).firstOrNull ?? qs.firstOrNull;
+      });
+    }, onError: (Object e) {
+      if (mounted && torrentSeason == sn) setState(() => torrentError = '$e'.replaceAll('Exception: ', ''));
+    });
+  }
   int season = 0;
 
   /// One episode in the sheet: a tile with its number, lit when chosen.
@@ -691,7 +711,14 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   Widget build(BuildContext context) {
     final s = sample;
     final dubs = provider == Provider.kinoton || provider == Provider.alloha ? (s?.dubs ?? const <Dub>[]) : const <Dub>[];
-    final heights = provider == Provider.alloha
+    final seasonsAll = widget.content.seasons;
+    if (provider == Provider.torrent) {
+      final sn = seasonsAll.isEmpty ? 0 : seasonsAll[season.clamp(0, seasonsAll.length - 1)].number;
+      if (torrentSeason != sn) _findTorrent(sn);
+    }
+    final heights = provider == Provider.torrent
+        ? (torrentHeights ?? const <int>[])
+        : provider == Provider.alloha
         ? _acdnHeights
         : dubs.isEmpty
             ? const <int>[]
@@ -740,7 +767,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
           Wrap(spacing: 8, children: [
             for (final h in heights)
               ChoiceChip(
-                label: Text('${h}p'),
+                label: Text(h >= 2160 ? '4K' : '${h}p'),
                 selected: h == height,
                 showCheckmark: false,
                 selectedColor: AppColors.accent,
@@ -757,8 +784,13 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         if (provider == Provider.torrent)
           const Padding(
             padding: EdgeInsets.only(top: 10),
-            child: Text('Раздача этого сериала или фильма найдётся сама, около 1080p, со всеми её озвучками в файле.',
+            child: Text('Раздача найдётся сама, в выбранном качестве, со всеми её озвучками в файле. Качает сам торрент, со всех раздающих сразу.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+          ),
+        if (provider == Provider.torrent && torrentHeights == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(torrentError ?? 'Ищу раздачи…', style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (provider == Provider.alloha)
           const Padding(
@@ -826,7 +858,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                     widget.content.episodes.where((e) => selected.contains(e.id)).toList(),
                     provider: provider!,
                     dubName: dubs.isEmpty ? null : dubs[dub.clamp(0, dubs.length - 1)].name,
-                    height: provider == Provider.kinoton || provider == Provider.alloha ? height : null,
+                    height: provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.torrent ? height : null,
                   );
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(

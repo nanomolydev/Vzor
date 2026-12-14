@@ -437,6 +437,9 @@ class LibtorrentFlutter {
   void setDownloadLimit(int bps) => _b.setDownloadLimit(_session, bps);
 
   /// Vzor: DHT start nodes by IP ("1.2.3.4:6881,...").
+  /// Bytes of [file] downloaded, -1 when unknown.
+  int fileDone(int torrentId, int file) => _b.getFileDone(_session, torrentId, file);
+
   void setDhtNodes(String nodes) {
     final p = nodes.toNativeUtf8();
     try {

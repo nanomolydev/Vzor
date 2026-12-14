@@ -393,8 +393,18 @@ class DownloadCenter extends ChangeNotifier {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     job.client = client;
     try {
-      job.note = 'Получаю ссылку…';
+      job.note = i.provider == Provider.torrent ? 'Ищу раздачу…' : 'Получаю ссылку…';
       notifyListeners();
+      if (i.provider == Provider.torrent && i.transferURL == null) {
+        // The engine downloads the file itself, from every peer at once; read through the
+        // player's stream it went piece by piece and stalled for 30 s at a time.
+        if (!await _runTorrent(i, job)) return;
+        i.state = DownloadState.done;
+        i.total = file(i).lengthSync();
+        i.written = i.total;
+        Diag.log('download', 'done', {'provider': i.provider.name, 'bytes': i.total});
+        return;
+      }
       final link = await _resolve(i);
       if (job.cancelled) return;
       if (link == null) return _fail(i, 'Не удалось получить ссылку на файл');
@@ -420,6 +430,62 @@ class DownloadCenter extends ChangeNotifier {
         _pump();
       }
     }
+  }
+
+  /// A torrent download: the release and file the player would take (the quality asked first),
+  /// kept by the engine until whole, then moved to its place.
+  Future<bool> _runTorrent(DownloadItem i, _Job job) async {
+    final ({String url, int stream, String hash}) t;
+    try {
+      t = await TorrentAuto.open(i.media, i.episode.season, i.episode.number, quality: i.height);
+    } catch (e) {
+      Diag.log('download', 'resolve-failed', {'provider': 'torrent', 'error': '$e'});
+      _fail(i, 'Торрент: $e'.replaceAll('Exception: ', ''));
+      return false;
+    }
+    final r = TorrentAuto.releaseOf(t.hash);
+    final index = TorrentAuto.fileOf(t.stream);
+    if (r == null || index == null) {
+      TorrentAuto.close(t);
+      _fail(i, 'Торрент: не нашёлся файл серии');
+      return false;
+    }
+    Torrents.shared.download(r, {index});
+    TorrentAuto.close(t);
+    final size = Torrents.shared.filesOf(t.hash).where((f) => f.index == index).firstOrNull?.size ?? 0;
+    i.total = size;
+    i.source = r.title;
+    Diag.log('download', 'torrent', {'release': r.title, 'file': index, 'bytes': size});
+    final meter = _Meter(0);
+    while (!job.cancelled) {
+      final p = Torrents.shared.progressOf(t.hash, index);
+      if (p.done >= 0) i.written = p.done;
+      job.speed = p.rate.toDouble();
+      job.note = p.done <= 0 ? 'Пиров: ${p.peers}, жду начала…' : null;
+      if (meter.tick(i.written, job)) _save();
+      job.speed = p.rate.toDouble();
+      notifyListeners();
+      if (size > 0 && p.done >= size) break;
+      await Future.delayed(const Duration(seconds: 1));
+    }
+    if (job.cancelled) {
+      Torrents.shared.letGo(t.hash, index);
+      return false;
+    }
+    final from = Torrents.shared.pathOf(t.hash, index);
+    if (from == null || !File(from).existsSync()) {
+      _fail(i, 'Торрент: скачанный файл не нашёлся');
+      return false;
+    }
+    final to = file(i);
+    to.parent.createSync(recursive: true);
+    try {
+      File(from).renameSync(to.path);
+    } catch (_) {
+      File(from).copySync(to.path);
+    }
+    Torrents.shared.letGo(t.hash, index);
+    return true;
   }
 
   /// One file by its link, going on from the part already on disk. A connection that gets stuck is

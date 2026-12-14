@@ -161,10 +161,10 @@ class Torrents extends ChangeNotifier {
     if (_engine != null) return true;
     try {
       _dir = '${(await getApplicationSupportDirectory()).path}/torrents';
-      // Only a cache for what is watched now (downloads keep their files in Downloads): what's
-      // left from before goes, so nothing downloads on unseen.
+      // A cache for what is watched now: what's left from before goes, so nothing downloads on
+      // unseen. Unless downloads are going on: they go on from where they were.
       final d = Directory(_dir);
-      if (await d.exists()) await d.delete(recursive: true);
+      if (await d.exists() && !await _jobsFile.exists()) await d.delete(recursive: true);
       await d.create(recursive: true);
       // On the address the system goes out by. Left to itself, the engine sent from the network
       // card's address even when a VPN takes all traffic, and nothing came back: every tracker
@@ -172,6 +172,7 @@ class Torrents extends ChangeNotifier {
       await LibtorrentFlutter.init(defaultSavePath: _dir);
       _engine = LibtorrentFlutter.instance;
       Diag.log('torrent', 'engine', {'version': _engine!.libraryVersion});
+      await _loadJobs();
       unawaited(_dhtByIp());
       _updates = _engine!.torrentUpdates.listen((_) => notifyListeners());
       return true;
@@ -479,7 +480,48 @@ class Torrents extends ChangeNotifier {
     return File(p).existsSync() ? p : null;
   }
 
-  File get _jobsFile => File('$_dir/jobs.json');
+  File get _jobsFile => File('$_dir/../torrent-jobs.json');
+
+  /// Bytes of [file] of the release downloaded (-1: unknown) and the release's speed and peers.
+  ({int done, int rate, int peers}) progressOf(String hash, int file) {
+    final id = _ids[hash];
+    final e = _engine;
+    if (id == null || e == null) return (done: -1, rate: 0, peers: 0);
+    final t = e.torrents[id];
+    return (done: e.fileDone(id, file), rate: t?.downloadRate ?? 0, peers: t?.numPeers ?? 0);
+  }
+
+  List<FileInfo> filesOf(String hash) {
+    final id = _ids[hash];
+    return id == null ? const [] : _engine!.getFiles(id);
+  }
+
+  /// Where [file] of the release is on disk.
+  String? pathOf(String hash, int file) {
+    final id = _ids[hash];
+    if (id == null) return null;
+    final f = _engine!.getFiles(id).where((f) => f.index == file).firstOrNull;
+    return f == null ? null : '$_dir/${f.path}';
+  }
+
+  /// The file is no longer kept (moved to Downloads or the download cancelled); the release goes
+  /// when nothing of it is kept.
+  void letGo(String hash, int file) {
+    final job = _jobs[hash];
+    if (job == null) return;
+    job.files.remove(file);
+    if (job.files.isEmpty && !TorrentAuto._users.containsKey(hash)) {
+      remove(hash);
+      return;
+    }
+    if (job.files.isEmpty) _jobs.remove(hash);
+    final id = _ids[hash];
+    if (id != null) {
+      final files = _engine!.getFiles(id);
+      if (files.isNotEmpty) _engine!.setFilePriorities(id, [for (final f in files) job.files.contains(f.index) ? 4 : 0]);
+    }
+    _saveJobs();
+  }
 
   Future<void> _loadJobs() async {
     try {
@@ -511,6 +553,11 @@ class Torrents extends ChangeNotifier {
 
   Future<void> _saveJobs() async {
     try {
+      // No file when nothing is kept: the next start then clears what was only watched.
+      if (_jobs.isEmpty) {
+        if (await _jobsFile.exists()) await _jobsFile.delete();
+        return;
+      }
       await _jobsFile.writeAsString(jsonEncode([for (final j in _jobs.values) j.toJson()]));
     } catch (_) {}
   }
@@ -639,8 +686,25 @@ class TorrentAuto {
   /// The releases found per title and season (for the quality menu).
   static final _lists = <String, List<TorrentRelease>>{};
 
+  static final _streamFile = <int, int>{};
+  static final _releases = <String, TorrentRelease>{};
+
+  /// The file a stream plays and its release (a download keeps that file).
+  static int? fileOf(int stream) => _streamFile[stream];
+  static TorrentRelease? releaseOf(String hash) => _releases[hash];
+
   /// The quality of the release a stream plays, by its hash.
   static final qualityOf = <String, int>{};
+
+  /// Finds the releases of this title and season and gives their qualities (the download sheet).
+  static Future<List<int>> findQualities(MediaItem media, int season) async {
+    final all = await candidates(media.title, media.year, season);
+    _lists['${media.url}|$season'] = all;
+    for (final r in all) {
+      qualityOf[r.hash] = r.quality;
+    }
+    return qualities(media, season);
+  }
 
   /// The qualities the found releases of this title and season come in, best first.
   static List<int> qualities(MediaItem media, int season) {
@@ -666,6 +730,8 @@ class TorrentAuto {
           return null;
         }
         final s = Torrents.shared.watch(r.hash, f.index);
+        _streamFile[s.id] = f.index;
+        _releases[r.hash] = r;
         _users[r.hash] = (_users[r.hash] ?? 0) + 1;
         Diag.log('torrent', 'picked', {'release': r.title, 'file': f.path, 'seeds': r.seeds});
         return (url: s.url, stream: s.id, hash: r.hash);

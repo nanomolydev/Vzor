@@ -154,6 +154,7 @@ TORRENT_API int lt_get_status(lt_session_t session, lt_torrent_id id,
 
 /* file queries */
 TORRENT_API int  lt_get_file_count(lt_session_t session, lt_torrent_id id);
+TORRENT_API int64_t lt_get_file_done(lt_session_t session, lt_torrent_id id, int file);
 TORRENT_API int  lt_get_files(lt_session_t session, lt_torrent_id id,
                               lt_file_info* out, int max_count);
 TORRENT_API void lt_set_file_priorities(lt_session_t session, lt_torrent_id id,

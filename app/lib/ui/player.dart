@@ -1732,6 +1732,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Timer.periodic(const Duration(seconds: 2), (timer) {
       if (!mounted || started || current != o || _torrent != t) return timer.cancel();
       final i = Torrents.shared.streamInfo(t.stream);
+      if (timer.tick % 5 == 1) {
+        Diag.log('torrent', 'starting', {
+          ...Torrents.shared.stateOf(t.hash),
+          if (i != null) ...{'stream': i.streamState.name, 'buffer': i.bufferPieces, 'head': i.readHead, 'active': i.activePeers, 'skbs': i.downloadRate ~/ 1024},
+        });
+      }
       if (i == null) return;
       _notice('Загружаю начало: пиров ${i.activePeers}, ${(i.downloadRate / 1048576).toStringAsFixed(1)} МБ/с');
     });

@@ -119,6 +119,15 @@ class Torrents extends ChangeNotifier {
   Map<int, TorrentInfo> get torrents => _engine?.torrents ?? const {};
 
   /// Peers connected now for a release.
+  /// What the release is doing now, for the journal.
+  Map<String, Object?> stateOf(String hash) {
+    final id = _ids[hash];
+    final t = id == null ? null : _engine?.torrents[id];
+    if (t == null) return {'hash': hash, 'gone': true};
+    return {'hash': hash, 'state': t.state.name, 'peers': t.numPeers, 'seeds': t.numSeeds, 'kbs': t.downloadRate ~/ 1024,
+      'done': t.totalDone, 'paused': t.isPaused, if (t.errorMsg.isNotEmpty) 'error': t.errorMsg};
+  }
+
   int peersOf(String hash) {
     final id = _ids[hash];
     return id == null ? 0 : _engine?.torrents[id]?.numPeers ?? 0;

@@ -66,6 +66,7 @@
   #include <netinet/tcp.h>
   #include <arpa/inet.h>
   #include <unistd.h>
+  #include <sys/resource.h>
   #include <fcntl.h>
   #include <signal.h>
   typedef int socket_t;
@@ -1931,6 +1932,19 @@ TORRENT_API void lt_set_ssl_cert_path(const char* path) {
 
 TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
     try {
+#if defined(__APPLE__) || defined(__linux__)
+        // Vzor: an app started by launchd may keep only 256 files and sockets open; the torrent's
+        // peers, trackers and files with the player's own took them all ("Too many open files").
+        {
+            struct rlimit rl;
+            if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < 8192) {
+                rlim_t want = 8192;
+                if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < want) want = rl.rlim_max;
+                rl.rlim_cur = want;
+                setrlimit(RLIMIT_NOFILE, &rl);
+            }
+        }
+#endif
 #ifdef __ANDROID__
         // Fail early with a useful Logcat/lt_last_error message instead of
         // allowing every wss:// tracker to time out ambiguously.

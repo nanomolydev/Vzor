@@ -301,6 +301,15 @@ class Torrents extends ChangeNotifier {
     final key = '$title|$year';
     final hit = _found[key];
     if (hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 30)) return hit.$2;
+    // Found within 6 hours: taken from disk at once (the search takes 5-20 s).
+    try {
+      final f = _savedSearch(title);
+      if (f.existsSync() && DateTime.now().difference(f.lastModifiedSync()) < const Duration(hours: 6)) {
+        final out = _parse(await f.readAsString(), year);
+        _found[key] = (DateTime.now(), out);
+        return out;
+      }
+    } catch (_) {}
     final out = await _search(title, year: year);
     _found[key] = (DateTime.now(), out);
     return out;
@@ -317,20 +326,10 @@ class Torrents extends ChangeNotifier {
           final res = await req.close().timeout(const Duration(seconds: 25));
           if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
           final body = await res.transform(utf8.decoder).join();
-          final list = jsonDecode(body) as List;
-          final y = int.tryParse(year);
-          final all = [for (final j in list) TorrentRelease.fromJson(Map<String, dynamic>.from(j as Map))]
-              .where((r) => r.magnet.startsWith('magnet:') && r.seeds > 0)
-              .where((r) => y == null || int.tryParse(r.year) == null || (int.parse(r.year) - y).abs() <= 1)
-              .toList();
-          // The same release on several trackers: keep the best seeded one.
-          final byHash = <String, TorrentRelease>{};
-          for (final r in all) {
-            final o = byHash[r.hash];
-            if (o == null || r.seeds > o.seeds) byHash[r.hash] = r;
-          }
-          final out = byHash.values.toList()..sort((a, b) => b.seeds.compareTo(a.seeds));
-          Diag.log('torrent', 'search', {'host': host, 'found': list.length, 'kept': out.length});
+          final out = _parse(body, year);
+          // Kept: when the search doesn't answer next time, the releases found before are used.
+          _savedSearch(title).writeAsString(body).ignore();
+          Diag.log('torrent', 'search', {'host': host, 'kept': out.length});
           return out;
         } finally {
           c.close(force: true);
@@ -340,9 +339,35 @@ class Torrents extends ChangeNotifier {
         Diag.log('torrent', 'search-failed', {'host': host, 'error': '$e'});
       }
     }
+    try {
+      final out = _parse(await _savedSearch(title).readAsString(), year);
+      Diag.log('torrent', 'search-saved', {'kept': out.length});
+      return out;
+    } catch (_) {}
     throw Exception(last is SocketException || last is TimeoutException
         ? 'сервер поиска раздач не ответил (нет связи, возможно мешает VPN)'
         : 'поиск раздач не удался');
+  }
+
+  File _savedSearch(String title) {
+    final d = Directory('$_dir/../torrent-search')..createSync(recursive: true);
+    return File('${d.path}/${base64Url.encode(utf8.encode(title.toLowerCase())).replaceAll('=', '')}.json');
+  }
+
+  static List<TorrentRelease> _parse(String body, String year) {
+    final list = jsonDecode(body) as List;
+    final y = int.tryParse(year);
+    final all = [for (final j in list) TorrentRelease.fromJson(Map<String, dynamic>.from(j as Map))]
+        .where((r) => r.magnet.startsWith('magnet:') && r.seeds > 0)
+        .where((r) => y == null || int.tryParse(r.year) == null || (int.parse(r.year) - y).abs() <= 1)
+        .toList();
+    // The same release on several trackers: keep the best seeded one.
+    final byHash = <String, TorrentRelease>{};
+    for (final r in all) {
+      final o = byHash[r.hash];
+      if (o == null || r.seeds > o.seeds) byHash[r.hash] = r;
+    }
+    return byHash.values.toList()..sort((a, b) => b.seeds.compareTo(a.seeds));
   }
 
   /// Adds the release (or finds it, when already added) and waits for its file list.

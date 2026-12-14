@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.13",
-          "buildVersion": "29.13",
+          "version": "2.9.17-beta.14",
+          "buildVersion": "29.14",
           "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.13 (29.13): ios-quick: the app's own native code (AppDelegate.swift, Info.plist keys) built without Xcode as VzorNative.framework, loaded by the base app's Runner [skip ci]",
+          "localizedDescription": "Бета 2.9.17-beta.14 (29.14): TORRENT on the iPhone: libtorrent built for iOS on this Mac (no OpenSSL: its own SHA-1 and RC4), put into the app by ios-native [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24868956,
+          "size": 26325857,
           "minOSVersion": "15.0"
         }
       ]

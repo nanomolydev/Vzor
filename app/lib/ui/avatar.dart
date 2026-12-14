@@ -114,6 +114,7 @@ class Avatar extends StatelessWidget {
 Future<void> editProfile(BuildContext context) => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.bg,
       builder: (_) => const _ProfileSheet(),
     );

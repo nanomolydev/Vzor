@@ -422,7 +422,9 @@ class Account extends ChangeNotifier {
         final now = SyncPayload.local();
         final edited = now.fingerprint() != local.fingerprint();
         final result = edited ? SyncPayload.merge(now, merged) : merged;
-        if (edited) _rerun = true;
+        // Not run again for that by itself: a saved edit asks for its own sync (onChange), and the
+        // position the player moves on in memory every 5 s made this upload the whole library
+        // (118 KB) every 5 s while a video was open, and redraw the home screen each time.
         WatchHistory.shared.replace(result.history, result.progress);
         Library.shared.replace(result.library);
         Tombstones.replace(result.tombstones);

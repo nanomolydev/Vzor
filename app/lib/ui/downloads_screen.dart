@@ -229,7 +229,7 @@ class _SendSheetState extends State<_SendSheet> {
       builder: (context, _) {
         final peers = TransferServer.shared.visiblePeers;
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Отправить ${widget.items.length} файл(ов)', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),

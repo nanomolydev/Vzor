@@ -56,7 +56,13 @@ class _DetailScreenState extends State<DetailScreen> {
     _load();
     // TORRENT: the engine warms up its DHT while the page is looked at (peers come 20-45 s after
     // a cold start), so a release answers sooner when picked.
-    if (Torrents.supported) Torrents.shared.start();
+    // After the page has come in: creating the engine holds the app for a moment, and opening a
+    // title stuttered.
+    if (Torrents.supported) {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) Torrents.shared.start();
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -489,7 +495,7 @@ class _DetailScreenState extends State<DetailScreen> {
               },
             );
         return SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
               child: Text(e.longLabel, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
@@ -517,7 +523,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 setState(() {});
               }),
             const SizedBox(height: 8),
-          ]),
+          ])),
         );
       },
     );

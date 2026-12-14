@@ -149,13 +149,14 @@ void showPartySheet(BuildContext context, {required PartyState Function() snapsh
     backgroundColor: AppColors.card,
     constraints: const BoxConstraints(maxWidth: 520),
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (c) => ListenableBuilder(
       listenable: Listenable.merge([WatchParty.shared, Voice.shared]),
       builder: (c, _) {
         final p = WatchParty.shared;
         if (!p.active) {
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(CupertinoIcons.person_2_fill, size: 40, color: AppColors.accent),
@@ -180,7 +181,7 @@ void showPartySheet(BuildContext context, {required PartyState Function() snapsh
         }
         final others = p.members.values.toList();
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Text('КОД КОМНАТЫ', textAlign: TextAlign.center, style: TextStyle(color: AppColors.secondary, fontSize: 12)),
@@ -233,7 +234,11 @@ void showPartySheet(BuildContext context, {required PartyState Function() snapsh
                   subtitle: m.loading
                       ? const Text('загружает видео…', style: TextStyle(color: Colors.orangeAccent, fontSize: 12))
                       : null,
-                  trailing: _micIcon(m.voice, m.muted, linked: Voice.shared.connected.contains(m.id)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    PingBars(m),
+                    const SizedBox(width: 8),
+                    _micIcon(m.voice, m.muted, linked: Voice.shared.connected.contains(m.id)),
+                  ]),
                 ),
               const SizedBox(height: 8),
               TextButton.icon(
@@ -355,6 +360,83 @@ class _PartyChatState extends State<PartyChat> {
       ),
     );
   }
+}
+
+/// The connection to a friend as signal bars: green, yellow or red by the round trip through the
+/// room. A tap shows the ping in ms under them.
+class PingBars extends StatefulWidget {
+  const PingBars(PartyMember this.member, {super.key});
+
+  /// The worst connection in the room (over the player, by the room button).
+  const PingBars.room({super.key}) : member = null;
+  final PartyMember? member;
+
+  @override
+  State<PingBars> createState() => _PingBarsState();
+}
+
+class _PingBarsState extends State<PingBars> {
+  bool _shown = false;
+
+  PartyMember? _worst() {
+    final all = WatchParty.shared.active ? WatchParty.shared.members.values.toList() : <PartyMember>[];
+    if (all.isEmpty) return null;
+    int rank(PartyMember m) => m.pingAt == null ? -1 : DateTime.now().difference(m.pingAt!).inSeconds >= 35 ? 1 << 30 : m.ping ?? 0;
+    return all.reduce((a, b) => rank(b) > rank(a) ? b : a);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: WatchParty.shared,
+    builder: (context, _) {
+      final m = widget.member ?? _worst();
+      if (m == null) return const SizedBox.shrink();
+      final fresh = m.pingAt != null && DateTime.now().difference(m.pingAt!) < const Duration(seconds: 35);
+      final ms = fresh ? m.ping : null;
+      // No answer for half a minute after one came: the worst.
+      final (int bars, Color color, String text) = switch (ms) {
+        null when m.pingAt == null => (0, AppColors.secondary, 'меряю…'),
+        null => (1, Colors.redAccent, 'нет ответа'),
+        final v when v <= 200 => (3, Colors.greenAccent, '$v мс'),
+        final v when v <= 500 => (2, Colors.amber, '$v мс'),
+        final v => (1, Colors.redAccent, '$v мс'),
+      };
+      return Semantics(
+        button: true,
+        label: 'Пинг: $text',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _shown = !_shown),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (var i = 0; i < 3; i++)
+                      Container(
+                        width: 4,
+                        height: 6.0 + i * 4,
+                        margin: const EdgeInsets.symmetric(horizontal: 1),
+                        decoration: BoxDecoration(color: i < bars ? color : Colors.white24, borderRadius: BorderRadius.circular(1)),
+                      ),
+                  ],
+                ),
+                if (_shown)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(text, style: TextStyle(color: bars == 0 ? AppColors.secondary : color, fontSize: 10)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 Widget _micIcon(bool on, bool muted, {bool linked = true}) => Icon(

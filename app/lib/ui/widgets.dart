@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,12 +34,23 @@ class NetImage extends StatelessWidget {
     const placeholder = ColoredBox(color: AppColors.card);
     final first = usable(url) ? url : (usable(fallback) ? fallback : '');
     if (first.isEmpty) return placeholder;
-    return ValueListenableBuilder<int>(
+    // Decoded at the size it is shown (a poster cell, not the whole picture): scrolling the rows
+    // stuttered on TV boxes and older phones decoding full pictures.
+    return LayoutBuilder(builder: (context, box) {
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final side = [box.maxWidth, box.maxHeight].where((v) => v.isFinite && v > 0).fold<double>(0, max);
+      final px = side > 0 ? (side * dpr).round() : null;
+      ImageProvider provider(String link) {
+        final net = NetworkImage(link, headers: SiteClient.shared.imageHeaders);
+        return px == null ? net : ResizeImage(net, width: px, height: px, policy: ResizeImagePolicy.fit, allowUpscaling: false);
+      }
+
+      return ValueListenableBuilder<int>(
       valueListenable: Posters.changed,
       builder: (context, _, _) {
         final u = Posters.best(first);
         Widget image(String link, Widget Function() onError) => Image(
-              image: NetworkImage(link, headers: SiteClient.shared.imageHeaders),
+              image: provider(link),
               fit: fit,
               width: double.infinity,
               height: double.infinity,
@@ -63,6 +75,7 @@ class NetImage extends StatelessWidget {
         return image(u, () => next(0));
       },
     );
+    });
   }
 }
 
@@ -87,10 +100,60 @@ class RatingBadge extends StatelessWidget {
   }
 }
 
+/// Something to open with a tap or with a TV remote: the arrows land on it, OK opens it, the menu
+/// key does the long press. [builder] gets whether it is the one picked with the remote, to frame
+/// it; with touch nothing looks different (no frame, no ripple, as the plain tap area before).
+class TapCard extends StatefulWidget {
+  const TapCard({super.key, required this.onTap, this.onLongPress, required this.builder});
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final Widget Function(BuildContext context, bool focused) builder;
+
+  @override
+  State<TapCard> createState() => _TapCardState();
+}
+
+class _TapCardState extends State<TapCard> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final remote = _focused && FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, e) {
+        if (widget.onLongPress == null || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.contextMenu)
+          return KeyEventResult.ignored;
+        widget.onLongPress!();
+        return KeyEventResult.handled;
+      },
+      child: InkWell(
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onFocusChange: (f) => setState(() => _focused = f),
+        focusColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        child: widget.builder(context, remote),
+      ),
+    );
+  }
+}
+
+/// The frame around what the remote is on.
+BoxDecoration focusFrame(double radius) => BoxDecoration(
+  borderRadius: BorderRadius.circular(radius),
+  border: Border.all(color: Colors.white, width: 3),
+  boxShadow: const [BoxShadow(color: Color(0x88FF7A1A), blurRadius: 12)],
+);
+
 /// Poster with rating badge, title and a second line, like the iOS app.
 class PosterCard extends StatelessWidget {
-  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge});
+  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge, this.onLongPress});
   final MediaItem item;
+  final VoidCallback? onLongPress;
   final String? subtitle;
   final double? progress;
   final Widget? badge;
@@ -98,15 +161,17 @@ class PosterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sub = subtitle ?? (item.info.isNotEmpty ? item.info : item.year);
-    return GestureDetector(
+    return TapCard(
       onTap: () => openMedia(context, item),
-      behavior: HitTestBehavior.opaque,
-      child: Column(
+      onLongPress: onLongPress,
+      builder: (context, focused) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           AspectRatio(
             aspectRatio: 2 / 3,
-            child: ClipRRect(
+            child: Container(
+              foregroundDecoration: focused ? focusFrame(10) : null,
+              child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: Stack(fit: StackFit.expand, children: [
                 NetImage(item.poster, fallback: item.thumb),
@@ -125,6 +190,7 @@ class PosterCard extends StatelessWidget {
                     ),
                   ),
               ]),
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -152,7 +218,14 @@ class SectionHeader extends StatelessWidget {
         child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
           Expanded(child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
           if (onAll != null)
-            GestureDetector(onTap: onAll, child: const Text('Все', style: TextStyle(color: AppColors.accent, fontSize: 15))),
+            TapCard(
+              onTap: onAll!,
+              builder: (_, focused) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: focused ? focusFrame(6) : null,
+                child: const Text('Все', style: TextStyle(color: AppColors.accent, fontSize: 15)),
+              ),
+            ),
         ]),
       );
 }
@@ -440,6 +513,88 @@ class _SectionScreenState extends State<SectionScreen> {
         ],
       ),
       body: PagedGrid(key: ValueKey(sort), load: pages.load),
+    );
+  }
+}
+
+/// A frame around whatever a TV remote or a keyboard is on, over the whole app: the usual focus
+/// shade of buttons and rows is all but invisible on the dark screens. Shown only after keys were
+/// used (touch and mouse show nothing); cards frame themselves (TapCard), the player takes no frame.
+class FocusRing extends StatefulWidget {
+  const FocusRing({super.key});
+
+  @override
+  State<FocusRing> createState() => _FocusRingState();
+}
+
+class _FocusRingState extends State<FocusRing> {
+  Rect? _rect;
+  double _radius = 8;
+  bool _alive = true;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_measure);
+    FocusManager.instance.addHighlightModeListener(_mode);
+    // Measured again after every frame drawn anyway (the focused row moves as its list scrolls),
+    // without asking for frames of its own.
+    WidgetsBinding.instance.addPersistentFrameCallback((_) {
+      if (!_alive || (_rect == null && FocusManager.instance.highlightMode != FocusHighlightMode.traditional)) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    });
+  }
+
+  @override
+  void dispose() {
+    _alive = false;
+    FocusManager.instance.removeListener(_measure);
+    FocusManager.instance.removeHighlightModeListener(_mode);
+    super.dispose();
+  }
+
+  void _mode(FocusHighlightMode _) => _measure();
+
+  void _measure() {
+    if (!_alive || !mounted) return;
+    Rect? r;
+    final n = FocusManager.instance.primaryFocus;
+    final c = n?.context;
+    if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional && c != null && c.mounted && n is! FocusScopeNode) {
+      final screen = MediaQuery.sizeOf(context);
+      final box = c.findRenderObject();
+      final framedItself = c.findAncestorStateOfType<_TapCardState>() != null;
+      if (!framedItself && box is RenderBox && box.attached && box.hasSize) {
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        // Something the size of the screen (the player, a page): no frame.
+        if (rect.width * rect.height < screen.width * screen.height * .6 && rect.width > 4 && rect.height > 4) r = rect;
+      }
+    }
+    if (r != _rect && mounted) {
+      setState(() {
+        _rect = r;
+        _radius = r == null ? 8 : min(12, r.shortestSide / 2);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = _rect;
+    if (r == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: Stack(children: [
+        Positioned.fromRect(
+          rect: r.inflate(3),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_radius),
+              border: Border.all(color: Colors.white, width: 2.5),
+              boxShadow: const [BoxShadow(color: Color(0x66FF7A1A), blurRadius: 10)],
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }

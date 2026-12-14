@@ -148,6 +148,7 @@ class VzorApp extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           PlayerHost(key: PlayerHost.hostKey, child: child!),
+          const Positioned.fill(child: FocusRing()),
           const Positioned.fill(child: Splash()),
         ],
       ),

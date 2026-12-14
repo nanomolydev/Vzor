@@ -107,6 +107,10 @@ class PartyMember {
 
   /// What they watch with: player, voice, quality ('' when not told).
   String player = '', dub = '', quality = '';
+
+  /// The last round trip to them through the room, ms (null until the first answer).
+  int? ping;
+  DateTime? pingAt;
 }
 
 class PartyMessage {
@@ -311,7 +315,8 @@ class WatchParty extends ChangeNotifier {
       notifyListeners();
     });
     await _socket!.connect();
-    _ping = Timer.periodic(const Duration(seconds: 20), (_) => _sendPing());
+    // Often enough for the signal bars by each friend to be current.
+    _ping = Timer.periodic(const Duration(seconds: 10), (_) => _sendPing());
     _here = Timer.periodic(const Duration(seconds: 15), (_) {
       _announce();
       _prune();
@@ -436,6 +441,9 @@ class WatchParty extends ChangeNotifier {
         final old = _clock[from];
         // Keep the tightest sample, but let a stale one go after a while (clocks drift).
         if (old == null || rtt <= old.rtt || rtt < 400) _clock[from] = (offset: offset, rtt: rtt);
+        m.ping = rtt;
+        m.pingAt = DateTime.now();
+        notifyListeners();
         return;
       case 'voice':
       case 'rtc':

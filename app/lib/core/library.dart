@@ -360,7 +360,10 @@ class WatchHistory extends ChangeNotifier {
     entries.insert(0, WatchEntry(media: media, episode: EpisodeRef.of(episode), position: position, duration: duration, updated: now));
     if (entries.length > 300) entries = entries.sublist(0, 300);
     notifyListeners();
-    if (force || DateTime.now().difference(_lastSave).inSeconds > 15) save();
+    // Saved on the device every 15 s; to the account every 2 minutes and when the player closes.
+    if (force || DateTime.now().difference(_lastSave).inSeconds > 15) {
+      save(share: force || DateTime.now().difference(_lastShared).inMinutes >= 2);
+    }
   }
 
   EpisodeProgress? of(String mediaUrl, String episodeId) => progress[key(mediaUrl, episodeId)];
@@ -437,10 +440,14 @@ class WatchHistory extends ChangeNotifier {
     DiskStore.save('progress2', progress.map((k, v) => MapEntry(k, v.toJson())));
   }
 
-  void save() {
+  DateTime _lastShared = DateTime(2000);
+
+  void save({bool share = true}) {
     _lastSave = DateTime.now();
     _write();
     notifyListeners();
+    if (!share) return;
+    _lastShared = DateTime.now();
     onChange?.call();
   }
 }

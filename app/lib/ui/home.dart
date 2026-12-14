@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/library.dart';
 import '../core/models.dart';
@@ -167,11 +168,20 @@ class _HeroPagerState extends State<HeroPager> {
   int index = 0;
   Timer? timer;
 
+  /// The remote is on the "Смотреть" button: the pages stay put (turning took the button away and
+  /// the remote lost its place), the arrows turn them.
+  bool held = false;
+
+  void turn(int by) {
+    if (!controller.hasClients || widget.items.isEmpty) return;
+    controller.animateToPage((index + by) % widget.items.length, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
+  }
+
   @override
   void initState() {
     super.initState();
     timer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (!controller.hasClients || widget.items.isEmpty) return;
+      if (held || !controller.hasClients || widget.items.isEmpty) return;
       controller.animateToPage((index + 1) % widget.items.length,
           duration: const Duration(milliseconds: 500), curve: Curves.easeInOut);
     });
@@ -225,16 +235,32 @@ class _HeroPagerState extends State<HeroPager> {
                       Text(item.year, style: const TextStyle(color: AppColors.secondary, fontSize: 15)),
                     ],
                     const SizedBox(height: 14),
-                    FilledButton.icon(
-                      onPressed: () => openMedia(context, item),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onFocusChange: (f) => held = f,
+                      onKeyEvent: (_, e) {
+                        if (e is KeyUpEvent) return KeyEventResult.ignored;
+                        final by = switch (e.logicalKey) {
+                          LogicalKeyboardKey.arrowLeft => -1,
+                          LogicalKeyboardKey.arrowRight => 1,
+                          _ => 0,
+                        };
+                        if (by == 0) return KeyEventResult.ignored;
+                        turn(by + widget.items.length);
+                        return KeyEventResult.handled;
+                      },
+                      child: FilledButton.icon(
+                        onPressed: () => openMedia(context, item),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        icon: const Icon(CupertinoIcons.play_fill),
+                        label: const Text('Смотреть', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                       ),
-                      icon: const Icon(CupertinoIcons.play_fill),
-                      label: const Text('Смотреть', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                     ),
                   ]),
                 ),
@@ -272,12 +298,14 @@ class ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final left = (entry.duration - entry.position).clamp(0, double.infinity).toDouble();
-    return GestureDetector(
+    return TapCard(
       onTap: () => openMedia(context, entry.media),
-      child: SizedBox(
+      builder: (context, focused) => SizedBox(
         width: 220,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ClipRRect(
+          Container(
+            foregroundDecoration: focused ? focusFrame(10) : null,
+            child: ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: SizedBox(
               height: 110,
@@ -311,6 +339,7 @@ class ContinueCard extends StatelessWidget {
                 ),
               ]),
             ),
+          ),
           ),
           const SizedBox(height: 6),
           Text(entry.media.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),

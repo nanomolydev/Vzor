@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,10 +25,26 @@ class Diag {
     final e = {'t': DateTime.now().toUtc().toIso8601String(), 'c': c, 'm': m, for (final k in data.keys) k: short(data[k])};
     _recent.add(e);
     if (_recent.length > 300) _recent.removeAt(0);
-    final line = jsonEncode(e, toEncodable: (o) => '$o');
-    try {
-      _file?.writeAsStringSync('$line\n', mode: FileMode.append);
-    } catch (_) {}
+    if (_file == null) return;
+    _pending.writeln(jsonEncode(e, toEncodable: (o) => '$o'));
+    // Written together a moment later, off the frame: playing a torrent logs up to 10 lines a
+    // second, each a file opened and closed while the screen waited.
+    _flush ??= Timer(const Duration(milliseconds: 400), _write);
+  }
+
+  static final _pending = StringBuffer();
+  static Timer? _flush;
+  static Future<void>? _writing;
+
+  static Future<void> _write() async {
+    await _writing;
+    _flush = null;
+    if (_pending.isEmpty) return;
+    final text = _pending.toString();
+    _pending.clear();
+    final w = _file!.writeAsString(text, mode: FileMode.append).then((_) {}, onError: (_) {});
+    _writing = w;
+    await w;
   }
 
   /// A long text cut in the middle: mpv's warnings carry ACDN's whole list of pieces, 100 KB a line;
@@ -41,6 +58,8 @@ class Diag {
 
   static Future<String> export() async {
     try {
+      _flush?.cancel();
+      await _write();
       return await _file?.readAsString() ?? '';
     } catch (_) {
       return _recent.map(jsonEncode).join('\n');

@@ -162,14 +162,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     final e = list[i];
                     final total = e.totalEpisodes ?? 0;
                     final watched = WatchHistory.shared.watchedCount(e.media.url);
-                    return GestureDetector(
-                      onLongPress: () => _statusSheet(context, e),
-                      child: PosterCard(
+                    return PosterCard(
                         e.media,
+                        onLongPress: () => _statusSheet(context, e),
                         subtitle: e.media.isSeries && total > 0 ? '$watched из $total серий' : e.status.title,
                         progress: e.media.isSeries && total > 0 ? (watched / total).clamp(0, 1).toDouble() : null,
                         badge: Icon(e.status.icon, color: e.status.color, size: 20, shadows: const [Shadow(blurRadius: 4)]),
-                      ),
                     );
                   }, childCount: list.length),
                 ),
@@ -185,7 +183,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context: context,
       backgroundColor: AppColors.card,
       builder: (c) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(title: Text(e.media.title, style: const TextStyle(fontWeight: FontWeight.bold))),
           for (final s in WatchStatus.values)
             ListTile(
@@ -205,7 +203,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Navigator.pop(c);
             },
           ),
-        ]),
+        ])),
       ),
     );
   }

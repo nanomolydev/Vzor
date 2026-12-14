@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -881,13 +882,125 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _filmVolume = 100;
   void _applyVolume() => player.setVolume(_volume * _filmVolume / 100);
 
+  // ---- TV remote (Android): the touch controls have no keys, so OK, the arrows and the media keys
+  // drive the player here, and a bar at the bottom shows where it is for a few seconds.
+
+  bool _osd = false;
+  Timer? _osdTimer;
+
+  void _showOsd() {
+    _osdTimer?.cancel();
+    if (!_osd) setState(() => _osd = true);
+    _osdTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _osd = false);
+    });
+  }
+
+  void _seekBy(int seconds) {
+    final d = player.state.duration, p = player.state.position + Duration(seconds: seconds);
+    player.seek(p < Duration.zero ? Duration.zero : d > Duration.zero && p > d ? d : p);
+    _showOsd();
+  }
+
+  KeyEventResult _onRemote(FocusNode node, KeyEvent e) {
+    if (!Platform.isAndroid || e is KeyUpEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey, again = e is KeyRepeatEvent;
+    if (k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.numpadEnter ||
+        k == LogicalKeyboardKey.space ||
+        k == LogicalKeyboardKey.gameButtonA ||
+        k == LogicalKeyboardKey.mediaPlayPause) {
+      if (!again) player.playOrPause();
+      _showOsd();
+    } else if (k == LogicalKeyboardKey.mediaPlay) {
+      player.play();
+      _showOsd();
+    } else if (k == LogicalKeyboardKey.mediaPause) {
+      player.pause();
+      _showOsd();
+    } else if (k == LogicalKeyboardKey.arrowLeft) {
+      // Held: faster the longer it is held.
+      _seekBy(again ? -30 : -10);
+    } else if (k == LogicalKeyboardKey.arrowRight) {
+      _seekBy(again ? 30 : 10);
+    } else if (k == LogicalKeyboardKey.mediaRewind) {
+      _seekBy(-30);
+    } else if (k == LogicalKeyboardKey.mediaFastForward) {
+      _seekBy(30);
+    } else if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.contextMenu || k == LogicalKeyboardKey.info) {
+      if (!again) _settings();
+    } else if (k == LogicalKeyboardKey.arrowDown) {
+      _showOsd();
+    } else if (k == LogicalKeyboardKey.mediaTrackNext || k == LogicalKeyboardKey.channelUp) {
+      if (!again && index + 1 < widget.episodes.length) _go(index + 1);
+    } else if (k == LogicalKeyboardKey.mediaTrackPrevious || k == LogicalKeyboardKey.channelDown) {
+      if (!again && index > 0) _go(index - 1);
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Title, the time and a line of how far: over the bottom while the remote is used.
+  Widget _remoteBar() => IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _osd ? 1 : 0,
+          duration: const Duration(milliseconds: 200),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(40, 40, 40, 28),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xDD000000)]),
+              ),
+              child: StreamBuilder<Duration>(
+                stream: player.stream.position,
+                builder: (context, _) {
+                  final p = player.state.position, d = player.state.duration;
+                  final playing = player.state.playing;
+                  return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(widget.episodes.length > 1 ? '${widget.media.title} · ${episode.longLabel}' : widget.media.title,
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Icon(playing ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill, color: Colors.white, size: 22),
+                      const SizedBox(width: 12),
+                      Text(formatTime(p.inSeconds.toDouble()), style: const TextStyle(color: Colors.white, fontSize: 14)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: d.inMilliseconds > 0 ? (p.inMilliseconds / d.inMilliseconds).clamp(0.0, 1.0) : 0,
+                            minHeight: 5,
+                            color: AppColors.accent,
+                            backgroundColor: Colors.white24,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(formatTime(d.inSeconds.toDouble()), style: const TextStyle(color: Colors.white70, fontSize: 14)),
+                    ]),
+                    const SizedBox(height: 8),
+                    const Text('ОК пауза · ◀ ▶ перемотка · ▲ меню плеера · Назад выход',
+                        style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  ]);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
   void _volumeSheet() {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF1C1C1E),
       builder: (context) => StatefulBuilder(
         builder: (context, set) => SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Громкость фильма', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -1476,6 +1589,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _osdTimer?.cancel();
     _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
@@ -2208,6 +2322,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       context: context,
       backgroundColor: AppColors.card,
       isScrollControlled: true,
+      useSafeArea: true,
       constraints: const BoxConstraints(maxWidth: 520),
       builder: (c) => StatefulBuilder(builder: (c, refresh) {
         final o = current;
@@ -2253,6 +2368,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               title: Text(m.name),
               subtitle: Text(what.isEmpty ? 'ещё не включил видео' : what,
                   style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
+              trailing: PingBars(m),
             ));
           }
         }
@@ -2599,6 +2715,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Icon(party.active ? CupertinoIcons.person_2_fill : CupertinoIcons.person_2, color: Colors.white),
             ),
           ),
+          if (party.active) const PingBars.room(),
         ]),
       ),
       if (Orientation2.phone)
@@ -2683,7 +2800,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           normal: desktop,
           fullscreen: desktop,
           child: Stack(children: [
-            Positioned.fill(child: FloatDrag(child: Video(controller: controller, controls: AdaptiveVideoControls))),
+            Positioned.fill(
+              child: Focus(
+                autofocus: Platform.isAndroid,
+                onKeyEvent: _onRemote,
+                child: FloatDrag(child: Video(controller: controller, controls: AdaptiveVideoControls)),
+              ),
+            ),
+            if (Platform.isAndroid) Positioned.fill(child: _remoteBar()),
             if ((status != null || buffering) && error == null)
               IgnorePointer(
                 child: Center(

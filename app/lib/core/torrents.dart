@@ -849,7 +849,7 @@ class TorrentAuto {
       if (win != null) {
         // Remembered for this quality only when it is that quality: a 1080p release kept under
         // "4K" was then given at once for every 4K ask.
-        final r = group.firstWhere((r) => r.hash == win!.hash);
+        final r = group.firstWhere((r) => r.hash == win.hash);
         if (quality == null || r.quality == quality) _picked[key] = r;
         if (quality != null && r.quality != quality) {
           Diag.log('torrent', 'quality-fallback', {'asked': quality, 'got': r.quality});

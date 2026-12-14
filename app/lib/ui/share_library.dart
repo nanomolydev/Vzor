@@ -16,6 +16,7 @@ void showShareLibrary(BuildContext context) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: AppColors.card,
     builder: (_) => const _ShareSheet(),
   );
@@ -206,7 +207,7 @@ class _ShareSheetState extends State<_ShareSheet> {
       ]);
     }
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(20, 18, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('Поделиться «Моим»', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),

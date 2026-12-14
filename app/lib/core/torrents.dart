@@ -117,6 +117,12 @@ class Torrents extends ChangeNotifier {
   StreamSubscription? _updates;
 
   Map<int, TorrentInfo> get torrents => _engine?.torrents ?? const {};
+
+  /// Peers connected now for a release.
+  int peersOf(String hash) {
+    final id = _ids[hash];
+    return id == null ? 0 : _engine?.torrents[id]?.numPeers ?? 0;
+  }
   Map<String, TorrentJob> get jobs => Map.unmodifiable(_jobs);
   int? idOf(String hash) => _ids[hash];
   String get folder => _dir;
@@ -595,26 +601,26 @@ class TorrentAuto {
       for (var k = 0; k < group.length; k++) {
         tryRelease(group[k]).then((got) {
           results[k] = got;
-          if (done.isCompleted) {
-            if (got != null) close(got);
-            return;
-          }
+          if (done.isCompleted) return;
           // The best answered, or all did.
           final best = [for (var j = 0; j < group.length; j++) j].firstWhere((j) => results[j] != null || !results.containsKey(j), orElse: () => -1);
           if ((best >= 0 && results[best] != null) || results.length == group.length) done.complete();
         });
       }
       await done.future;
-      ({String url, int stream, String hash})? win;
-      for (var k = 0; k < group.length; k++) {
-        final got = results[k];
-        if (got == null) continue;
-        if (win == null) {
-          win = got;
-        } else {
-          close(got);
-        }
+      // The first that answered may have few peers while another is a moment behind with many:
+      // a few seconds for the rest, then the one with the most peers.
+      final until = DateTime.now().add(const Duration(seconds: 5));
+      while (results.length < group.length && DateTime.now().isBefore(until)) {
+        await Future.delayed(const Duration(milliseconds: 300));
       }
+      int peersOf(({String url, int stream, String hash}) g) => Torrents.shared.peersOf(g.hash);
+      final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => peersOf(b).compareTo(peersOf(a)));
+      final win = answered.firstOrNull;
+      for (final g in answered.skip(1)) {
+        close(g);
+      }
+      if (win != null) Diag.log('torrent', 'chosen', {'hash': win.hash, 'peers': peersOf(win), 'of': answered.length});
       if (win != null) {
         _picked[key] = group.firstWhere((r) => r.hash == win!.hash);
         return win;

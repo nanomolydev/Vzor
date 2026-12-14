@@ -1727,6 +1727,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at > Duration.zero ? at : null);
   }
 
+  /// While a torrent starts: its peers and speed over the player, every 2 s.
+  void _torrentProgress(({String url, int stream, String hash}) t, _Option o) {
+    Timer.periodic(const Duration(seconds: 2), (timer) {
+      if (!mounted || started || current != o || _torrent != t) return timer.cancel();
+      final i = Torrents.shared.streamInfo(t.stream);
+      if (i == null) return;
+      _notice('Загружаю начало: пиров ${i.activePeers}, ${(i.downloadRate / 1048576).toStringAsFixed(1)} МБ/с');
+    });
+  }
+
   void _closeTorrent() {
     final t = _torrent;
     _torrent = null;
@@ -1962,7 +1972,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o.provider != Provider.alloha) _skips = const [];
     // Long enough for a slow start: on mobile internet one in ten working starts takes 15-20 s.
     // A source that is plainly dead fails sooner through the player's error.
-    startTimer = Timer(const Duration(seconds: 20), () => _fallback('Источник слишком долго не отвечает'));
+    // A torrent fetches its first pieces from peers first: more time, and what it's doing is shown.
+    final torrent = o.provider == Provider.torrent ? _torrent : null;
+    startTimer = Timer(Duration(seconds: torrent != null ? 90 : 20), () => _fallback('Источник слишком долго не отвечает'));
+    if (torrent != null) _torrentProgress(torrent, o);
     var headers = acdnHeaders ?? Net.headers(o.provider);
     // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
     // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and

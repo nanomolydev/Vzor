@@ -188,6 +188,7 @@ class Torrents extends ChangeNotifier {
     'dht.libtorrent.org': '185.157.221.247',
     'dht.aelitis.com': '54.156.25.148',
     'tracker.opentrackr.org': '93.158.213.92',
+    'open.tracker.cl': '138.186.10.167',
     'open.stealth.si': '151.242.104.187',
     'tracker.torrent.eu.org': '89.234.156.205',
   };
@@ -266,12 +267,20 @@ class Torrents extends ChangeNotifier {
     ]);
   }
 
-  /// [magnet] with its UDP trackers and the built-in ones given by IP too (see [ipOf]).
+  /// Trackers that answer over HTTP too: TCP passes such a VPN always, UDP only at times (the
+  /// same tracker answered by UDP one minute and not the next; by HTTP at once, 12 peers).
+  static const _httpTrackers = [
+    'http://tracker.opentrackr.org:1337/announce',
+    'http://open.tracker.cl:1337/announce',
+    'http://tracker.bt4g.com:2095/announce',
+  ];
+
+  /// [magnet] with its UDP trackers, the built-in ones and [_httpTrackers] given by IP too (see [ipOf]).
   static Future<String> withIps(String magnet) async {
     final trackers = <String>{
       for (final m in RegExp(r'[?&]tr=([^&]+)').allMatches(magnet)) Uri.decodeComponent(m.group(1)!),
       ...TrackerManager.builtIn,
-    }.where((t) => t.startsWith('udp://')).toList();
+    }.where((t) => t.startsWith('udp://')).followedBy(_httpTrackers).toList();
     final byIp = await Future.wait([
       for (final t in trackers)
         () async {

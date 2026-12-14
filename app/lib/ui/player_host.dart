@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/party.dart';
+import '../core/pip.dart';
 import '../main.dart' show navKey;
 import 'party_ui.dart' show PartyLoader;
 import 'widgets.dart' show Orientation2;
@@ -24,10 +25,20 @@ class PlayerHost extends StatefulWidget {
   static void minimize() => _s?._setMini(true);
   static void expand() => _s?._setMini(false);
   static void close() => _s?._close();
+
+  /// Closed by the viewer (the cross on the small window): out of the room too, the others stop
+  /// waiting for this device.
+  static void closeAndLeave() {
+    if (WatchParty.shared.active) WatchParty.shared.leave();
+    close();
+  }
   static bool get active => _s?._page != null;
 
   /// For widgets inside the player: shown as the small window.
   static bool miniOf(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_Scope>()?.mini ?? false;
+
+  /// For widgets inside the player: the app is Android's small window over other apps.
+  static bool pipOf(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_Scope>()?.pip ?? false;
 
   @override
   State<PlayerHost> createState() => PlayerHostState();
@@ -46,6 +57,7 @@ class PlayerHostState extends State<PlayerHost> {
   @override
   void initState() {
     super.initState();
+    Pip.on.addListener(_pipChanged);
     // Someone in the room switched the film while no player is open here: follow them.
     WatchParty.shared.onIdleRemote = (s, who) {
       if (who.isNotEmpty && _page == null) _open(PartyLoader(state: s));
@@ -132,9 +144,19 @@ class PlayerHostState extends State<PlayerHost> {
   }
 
   @override
+  void dispose() {
+    Pip.on.removeListener(_pipChanged);
+    super.dispose();
+  }
+
+  void _pipChanged() => setState(() {});
+
+  @override
   Widget build(BuildContext context) {
     final page = _page;
-    final full = page != null && !_mini;
+    final pip = Pip.on.value && page != null;
+    // In Android's small window the player takes all of it, even when it was small in the app.
+    final full = page != null && (!_mini || pip);
     final mq = MediaQuery.of(context);
     final size = mq.size;
     final w = min(size.width * (size.width < 600 ? 0.55 : 0.3), 360.0);
@@ -176,7 +198,8 @@ class PlayerHostState extends State<PlayerHost> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(full ? 0 : 12),
                 child: _Scope(
-                  mini: _mini,
+                  mini: _mini && !pip,
+                  pip: pip,
                   child: MediaQuery(
                     data: full
                         ? mq
@@ -198,9 +221,9 @@ class PlayerHostState extends State<PlayerHost> {
 }
 
 class _Scope extends InheritedWidget {
-  const _Scope({required this.mini, required super.child});
-  final bool mini;
+  const _Scope({required this.mini, required this.pip, required super.child});
+  final bool mini, pip;
 
   @override
-  bool updateShouldNotify(_Scope old) => old.mini != mini;
+  bool updateShouldNotify(_Scope old) => old.mini != mini || old.pip != pip;
 }

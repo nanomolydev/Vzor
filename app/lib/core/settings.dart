@@ -16,6 +16,9 @@ class Settings extends ChangeNotifier {
   Provider? provider;
   bool autoNext = true;
 
+  /// How the picture sits on the screen (see VideoFit).
+  VideoFit videoFit = VideoFit.safe;
+
   /// The order sections open in.
   SiteSort sectionSort = SiteSort.date;
 
@@ -60,6 +63,7 @@ class Settings extends ChangeNotifier {
     _p = await SharedPreferences.getInstance();
     provider = Provider.values.where((v) => v.name == _p!.getString('settings.provider')).firstOrNull;
     autoNext = _p!.getBool('settings.autoNext') ?? true;
+    videoFit = VideoFit.values.where((v) => v.name == _p!.getString('settings.videoFit')).firstOrNull ?? VideoFit.safe;
     sectionSort = SiteSort.values.where((v) => v.name == _p!.getString('settings.sectionSort')).firstOrNull ?? SiteSort.date;
     skipInserts = _p!.getBool('settings.skipInserts') ?? false;
     nick = _p!.getString('settings.nick') ?? '';
@@ -158,6 +162,12 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setVideoFit(VideoFit v) {
+    videoFit = v;
+    _p?.setString('settings.videoFit', v.name);
+    notifyListeners();
+  }
+
   void setAutoNext(bool v) {
     autoNext = v;
     _p?.setBool('settings.autoNext', v);
@@ -180,4 +190,20 @@ enum NoiseMode {
 
   const NoiseMode(this.title, this.hint);
   final String title, hint;
+}
+
+/// The picture's place on the screen. [safe] (the default) keeps it off the notch and the rounded
+/// corners of a phone held sideways (a wide film went under them); [full] uses the screen to its
+/// edges; [cover] fills it, cutting the sides; [stretch] fills it, out of shape; the last two give
+/// the picture a shape of their own (a 4:3 film shown wide, or the other way).
+enum VideoFit {
+  safe('С отступом'),
+  full('До краёв'),
+  cover('Заполнить'),
+  stretch('Растянуть'),
+  wide('16:9'),
+  square('4:3');
+
+  const VideoFit(this.title);
+  final String title;
 }

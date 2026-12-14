@@ -18,6 +18,7 @@ import 'core/detail_cache.dart';
 import 'core/profile.dart';
 import 'core/torrent_check.dart';
 import 'core/diag.dart';
+import 'core/pip.dart';
 import 'core/downloads.dart';
 import 'core/library.dart';
 import 'core/site.dart';
@@ -53,6 +54,7 @@ Future<void> main(List<String> args) async {
   }
   await FloatWindow.init();
   await Diag.start();
+  Pip.init();
   if (OldId.result != null) Diag.log('app', 'old-id', OldId.result!);
   // Errors nobody caught go to the log too: a screen that failed to build was only a blank one.
   final shown = FlutterError.onError;

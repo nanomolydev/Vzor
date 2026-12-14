@@ -15,6 +15,7 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/media_proxy.dart';
 import '../core/party.dart';
+import '../core/pip.dart';
 import '../core/voice.dart';
 import '../core/settings.dart';
 import '../core/streams.dart';
@@ -994,6 +995,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       );
 
+  void _setFit(VideoFit f) {
+    Settings.shared.setVideoFit(f);
+    setState(() {});
+    _notice('Картинка: ${f.title}');
+  }
+
   void _volumeSheet() {
     showModalBottomSheet<void>(
       context: context,
@@ -1410,6 +1417,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _reportLoading();
     subs.add(player.stream.playing.listen((playing) {
+      // Android: leaving the app while it plays keeps the picture in a small window.
+      final w = player.state.width ?? 0, h = player.state.height ?? 0;
+      Pip.allow(playing, aspect: w > 0 && h > 0 ? (w / h).clamp(0.42, 2.39) : 16 / 9);
       if (!party.active || !started || _quiet || _held) return;
       // The room is already there: this change came from the room itself, nothing to tell.
       final s = party.state;
@@ -1590,6 +1600,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _osdTimer?.cancel();
+    Pip.allow(false);
     _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
@@ -2547,7 +2558,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
           }
         }
-        if (children.isEmpty) children.add(const Padding(padding: EdgeInsets.all(24), child: Text('Других вариантов для этого видео нет')));
+        children.add(title('КАРТИНКА'));
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final f in VideoFit.values)
+              ChoiceChip(
+                label: Text(f.title),
+                selected: f == Settings.shared.videoFit,
+                onSelected: (_) {
+                  _setFit(f);
+                  refresh(() {});
+                },
+              ),
+          ]),
+        ));
         return SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
@@ -2610,7 +2635,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: PlayerHost.expand)),
         if (buffering || status != null)
           const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
-        Positioned(top: 4, right: 4, child: round(CupertinoIcons.xmark, PlayerHost.close, tip: 'Закрыть')),
+        Positioned(top: 4, right: 4, child: round(CupertinoIcons.xmark, PlayerHost.closeAndLeave, tip: party.active ? 'Закрыть и выйти из комнаты' : 'Закрыть')),
         Positioned(
           left: 4,
           bottom: 4,
@@ -2705,6 +2730,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: const Icon(CupertinoIcons.chat_bubble_2_fill, color: Colors.white),
               ),
             ),
+          IconButton(
+            style: dense,
+            tooltip: 'Картинка: ${Settings.shared.videoFit.title}',
+            icon: const Icon(Icons.aspect_ratio, color: Colors.white),
+            onPressed: () => _setFit(VideoFit.values[(Settings.shared.videoFit.index + 1) % VideoFit.values.length]),
+          ),
           IconButton(style: dense, 
             tooltip: 'Смотреть вместе',
             onPressed: () => showPartySheet(context, snapshot: _snapshot),
@@ -2752,14 +2783,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (PlayerHost.pipOf(context)) {
+      return ColoredBox(color: Colors.black, child: Video(controller: controller, controls: NoVideoControls));
+    }
     if (PlayerHost.miniOf(context)) return _mini();
     final top = _topBar();
     // The page fills the screen itself (not the library's full screen, the only one it keeps clear
     // of the notch and the home bar): the buttons and the seek bar went under them on iPhone.
     final safe = MediaQuery.paddingOf(context);
+    // The picture kept off the notch and the rounded corners (and a little more on phones), unless
+    // a mode to the edges is picked; the controls then sit inside the same frame.
+    final fit = Settings.shared.videoFit;
+    final phone = Platform.isIOS || Platform.isAndroid;
+    final inset = switch (fit) {
+      VideoFit.full || VideoFit.cover || VideoFit.stretch => EdgeInsets.zero,
+      _ => phone ? safe + const EdgeInsets.all(6) : safe,
+    };
     final mobile = MaterialVideoControlsThemeData(
       topButtonBar: top,
-      padding: safe,
+      padding: inset == EdgeInsets.zero ? safe : EdgeInsets.zero,
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
       seekOnDoubleTap: true,
@@ -2804,7 +2846,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Focus(
                 autofocus: Platform.isAndroid,
                 onKeyEvent: _onRemote,
-                child: FloatDrag(child: Video(controller: controller, controls: AdaptiveVideoControls)),
+                child: FloatDrag(
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: Padding(
+                      padding: inset,
+                      child: Video(
+                        controller: controller,
+                        controls: AdaptiveVideoControls,
+                        fit: switch (fit) {
+                          VideoFit.cover => BoxFit.cover,
+                          VideoFit.stretch => BoxFit.fill,
+                          _ => BoxFit.contain,
+                        },
+                        aspectRatio: switch (fit) {
+                          VideoFit.wide => 16 / 9,
+                          VideoFit.square => 4 / 3,
+                          _ => null,
+                        },
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
             if (Platform.isAndroid) Positioned.fill(child: _remoteBar()),
@@ -2921,7 +2984,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       FilledButton(onPressed: () => _openEpisode(), child: const Text('Повторить')),
                       const SizedBox(width: 8),
-                      OutlinedButton(onPressed: PlayerHost.close, child: const Text('Закрыть')),
+                      OutlinedButton(onPressed: PlayerHost.closeAndLeave, child: const Text('Закрыть')),
                     ]),
                     TextButton(
                       onPressed: () => openFeedback(context, FeedbackKind.bug,

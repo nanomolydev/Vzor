@@ -114,7 +114,7 @@ class _PartyLoaderState extends State<PartyLoader> {
         appBar: AppBar(
           backgroundColor: Colors.black,
           automaticallyImplyLeading: false,
-          leading: IconButton(icon: const Icon(CupertinoIcons.xmark), onPressed: PlayerHost.close),
+          leading: IconButton(icon: const Icon(CupertinoIcons.xmark), onPressed: PlayerHost.closeAndLeave),
           title: const Text('Смотреть вместе'),
         ),
         body: Center(

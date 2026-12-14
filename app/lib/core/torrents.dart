@@ -270,8 +270,10 @@ class Torrents extends ChangeNotifier {
       if (DateTime.now().isAfter(until.subtract(timeout - const Duration(seconds: 20))) && (e.torrents[id]?.numPeers ?? 0) == 0) break;
     }
     Diag.log('torrent', 'no-metadata', {'hash': r.hash, 'peers': e.torrents[id]?.numPeers});
+    final peers = e.torrents[id]?.numPeers ?? 0;
     // Not left fetching in the background.
     if (!_jobs.containsKey(r.hash)) remove(r.hash);
+    if (peers == 0) throw const NoPeers();
     throw TimeoutException('Раздача не ответила: никто не раздаёт или сеть не пускает');
   }
 
@@ -364,6 +366,11 @@ class Torrents extends ChangeNotifier {
   }
 }
 
+
+/// Not one peer came for a release: the network (often a VPN) doesn't let torrents through.
+class NoPeers implements Exception {
+  const NoPeers();
+}
 
 /// The torrent as one more player: finds the release of this very title (by its name, the year
 /// for a film, the season for a series), picks the file of the episode in it, and gives the
@@ -472,6 +479,7 @@ class TorrentAuto {
     await Torrents.shared.followNetwork();
     final key = '${media.url}|$season';
     final tried = <String>{};
+    var noPeers = 0;
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
       tried.add(r.hash);
       try {
@@ -487,6 +495,7 @@ class TorrentAuto {
         Diag.log('torrent', 'picked', {'release': r.title, 'file': f.path, 'seeds': r.seeds});
         return (url: s.url, stream: s.id, hash: r.hash);
       } catch (e) {
+        if (e is NoPeers) noPeers++;
         Diag.log('torrent', 'release-failed', {'release': r.title, 'error': '$e'});
         return null;
       }
@@ -531,6 +540,8 @@ class TorrentAuto {
         _picked[key] = group.firstWhere((r) => r.hash == win!.hash);
         return win;
       }
+      // Well seeded releases and not one peer for any: the next ones won't do better.
+      if (noPeers == group.length) break;
     }
     throw Exception(list.isEmpty ? 'раздачи этого ${season == 0 ? 'фильма' : 'сезона'} не нашлось'
         : 'ни одного пира у раздач: сеть не пускает торрент (часто это VPN режет трекеры, попробуй без него)');

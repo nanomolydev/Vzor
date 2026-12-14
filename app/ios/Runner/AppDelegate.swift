@@ -22,10 +22,12 @@ import UIKit
   }
 }
 
-/// Picture in picture on the iPhone (see lib/core/pip.dart). Its small window shows only Apple's
-/// player, so the video (the same link, from the same second) is opened in an AVPlayer whose layer
-/// sits unseen in the window, and that goes into the small window. When it closes, the app is told
-/// where it got to.
+/// Picture in picture on the iPhone (see lib/core/pip.dart), as in YouTube: leaving the app while
+/// a video plays puts it into the small window by itself. That window shows only Apple's player,
+/// so while the app's player plays, an AVPlayer keeps pace with it quietly (sound off, the lowest
+/// quality) in a tiny layer of the window, and iOS takes that one along when the app goes. Then it
+/// gets the sound and full quality and the app's player waits; back in the app, the window closes
+/// and the app's player goes on from where it got to.
 final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
   static let shared = VzorPip()
   var channel: FlutterMethodChannel?
@@ -35,38 +37,33 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
   private var pip: AVPictureInPictureController?
   private var statusObservation: NSKeyValueObservation?
   private var possibleObservation: NSKeyValueObservation?
-  private var pending: FlutterResult?
-  private var seeked = false
-  private var playWhenUp = true
+  private var wantPlaying = false
+  private var ready = false
+  private var pendingSeek: Double?
+  private var activeObserver: NSObjectProtocol?
+  private static let quietBitRate = 400_000.0
 
   func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let a = call.arguments as? [String: Any] ?? [:]
     switch call.method {
-    case "start":
-      guard let a = call.arguments as? [String: Any], let link = a["url"] as? String else {
+    case "arm":
+      guard let link = a["url"] as? String else {
         result(FlutterError(code: "args", message: "нет ссылки", details: nil))
         return
       }
-      start(
+      result(arm(
         link: link,
         headers: a["headers"] as? [String: String] ?? [:],
         at: (a["position"] as? NSNumber)?.doubleValue ?? 0,
-        playing: a["playing"] as? Bool ?? true,
-        result: result)
+        playing: a["playing"] as? Bool ?? false))
     case "control":
-      let a = call.arguments as? [String: Any] ?? [:]
-      if let p = (a["position"] as? NSNumber)?.doubleValue, let player = player {
-        let now = player.currentTime().seconds
-        // Small differences are left alone: a jump stutters more than they show.
-        if !now.isFinite || abs(now - p) > 1.5 {
-          player.seek(to: CMTime(seconds: p, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-      }
-      if let playing = a["playing"] as? Bool {
-        if playing { player?.play() } else { player?.pause() }
-      }
+      if let playing = a["playing"] as? Bool { wantPlaying = playing }
+      if let p = (a["position"] as? NSNumber)?.doubleValue { follow(p) }
+      applyRate()
       result(nil)
-    case "stop":
-      pip?.stopPictureInPicture()
+    case "disarm":
+      if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
+      teardown()
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -78,22 +75,18 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
     return windows.first { $0.isKeyWindow } ?? windows.first
   }
 
-  private func start(link: String, headers: [String: String], at: Double, playing: Bool, result: @escaping FlutterResult) {
-    finish(nil)
+  private func log(_ event: String, _ data: [String: Any] = [:]) {
+    var d = data
+    d["event"] = event
+    channel?.invokeMethod("log", arguments: d)
+  }
+
+  /// Gets Apple's player ready with [link] at [at]: nil when it is (or why not).
+  private func arm(link: String, headers: [String: String], at: Double, playing: Bool) -> String? {
     teardown()
-    guard AVPictureInPictureController.isPictureInPictureSupported() else {
-      result(FlutterError(code: "unsupported", message: "этот iPhone не умеет окошко", details: nil))
-      return
-    }
-    guard let window = keyWindow() else {
-      result(FlutterError(code: "window", message: "нет окна приложения", details: nil))
-      return
-    }
-    let url = link.hasPrefix("/") ? URL(fileURLWithPath: link) : URL(string: link)
-    guard let url = url else {
-      result(FlutterError(code: "url", message: "ссылка не читается", details: nil))
-      return
-    }
+    guard AVPictureInPictureController.isPictureInPictureSupported() else { return "этот iPhone не умеет окошко" }
+    guard let window = keyWindow() else { return "нет окна приложения" }
+    guard let url = link.hasPrefix("/") ? URL(fileURLWithPath: link) : URL(string: link) else { return "ссылка не читается" }
     let session = AVAudioSession.sharedInstance()
     // A voice call keeps its own category (the microphone stays on).
     if session.category != .playAndRecord {
@@ -103,7 +96,11 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
 
     let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
     let item = AVPlayerItem(asset: asset)
+    item.preferredPeakBitRate = Self.quietBitRate
     let player = AVPlayer(playerItem: item)
+    player.isMuted = true
+    player.preventsDisplaySleepDuringVideoPlayback = false
+    // Seen by iOS, not by the eye: a corner of the window under the status bar.
     let view = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
     view.isUserInteractionEnabled = false
     let layer = AVPlayerLayer(player: player)
@@ -112,8 +109,7 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
     window.addSubview(view)
     guard let controller = AVPictureInPictureController(playerLayer: layer) else {
       view.removeFromSuperview()
-      result(FlutterError(code: "pip", message: "окошко не создалось", details: nil))
-      return
+      return "окошко не создалось"
     }
     controller.delegate = self
     if #available(iOS 14.2, *) {
@@ -122,48 +118,52 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
     self.player = player
     self.host = view
     self.pip = controller
-    self.pending = result
-    self.seeked = false
-    self.playWhenUp = playing
+    self.wantPlaying = playing
+    self.ready = false
+    self.pendingSeek = at
 
     statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
       DispatchQueue.main.async {
         guard let self = self, self.player === player else { return }
         if item.status == .failed {
-          self.finish(item.error?.localizedDescription ?? "видео не открылось")
+          self.log("failed", ["error": item.error?.localizedDescription ?? "видео не открылось"])
           self.teardown()
-        } else if item.status == .readyToPlay && !self.seeked {
-          player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-            DispatchQueue.main.async {
-              self.seeked = true
-              self.tryStart()
-            }
-          }
+        } else if item.status == .readyToPlay && !self.ready {
+          self.ready = true
+          self.log("ready")
+          if let p = self.pendingSeek { self.pendingSeek = nil; self.follow(p, force: true) }
+          self.applyRate()
         }
       }
     }
-    possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] _, _ in
-      DispatchQueue.main.async { self?.tryStart() }
+    possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] c, _ in
+      DispatchQueue.main.async { self?.log("possible", ["value": c.isPictureInPicturePossible]) }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-      guard let self = self, self.player === player, self.pending != nil else { return }
-      self.finish("видео долго открывается")
-      self.teardown()
+    if activeObserver == nil {
+      // Back in the app: the small window goes, the app's own player goes on (as in YouTube).
+      activeObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let pip = self?.pip, pip.isPictureInPictureActive else { return }
+        pip.stopPictureInPicture()
+      }
+    }
+    return nil
+  }
+
+  private func follow(_ position: Double, force: Bool = false) {
+    guard let player = player else { return }
+    guard ready else { pendingSeek = position; return }
+    let now = player.currentTime().seconds
+    // Small differences are left alone: a jump stutters more than they show.
+    if force || !now.isFinite || abs(now - position) > 1.5 {
+      player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
   }
 
-  private func tryStart() {
-    guard pending != nil, seeked, let pip = pip, pip.isPictureInPicturePossible, !pip.isPictureInPictureActive else { return }
-    // Playing first: the window comes up for a player that plays.
-    if playWhenUp { player?.play() }
-    pip.startPictureInPicture()
-  }
-
-  /// Answers the waiting "start": nil when the window is up, else why not.
-  private func finish(_ error: String?) {
-    guard let r = pending else { return }
-    pending = nil
-    r(error == nil ? true : FlutterError(code: "failed", message: error, details: nil))
+  private func applyRate() {
+    guard ready, let player = player else { return }
+    if wantPlaying { player.play() } else { player.pause() }
   }
 
   private func teardown() {
@@ -177,15 +177,19 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
     pip = nil
     host?.removeFromSuperview()
     host = nil
+    ready = false
   }
 
-  func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-    finish(nil)
+  func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    // Now it is the one seen and heard.
+    player?.isMuted = false
+    player?.currentItem?.preferredPeakBitRate = 0
+    let position = player?.currentTime().seconds ?? 0
+    channel?.invokeMethod("started", arguments: ["position": position.isFinite ? position : 0])
   }
 
   func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
-    finish(error.localizedDescription)
-    teardown()
+    log("start-failed", ["error": error.localizedDescription])
   }
 
   func pictureInPictureController(
@@ -198,7 +202,10 @@ final class VzorPip: NSObject, AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
     let position = player?.currentTime().seconds ?? 0
     let playing = (player?.rate ?? 0) > 0
+    // Quiet again, ready for the next time the app is left.
+    player?.isMuted = true
+    player?.currentItem?.preferredPeakBitRate = Self.quietBitRate
+    wantPlaying = playing
     channel?.invokeMethod("ended", arguments: ["position": position.isFinite ? position : 0, "playing": playing])
-    teardown()
   }
 }

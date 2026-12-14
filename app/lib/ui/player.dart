@@ -1035,21 +1035,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   // ---- iPhone picture in picture (see Pip).
-  String? _mediaUrl;
-  Map<String, String> _mediaHeaders = const {};
-
-  Future<void> _pipIos() async {
-    final url = _mediaUrl;
-    if (url == null || !started) return _notice('Окошко включится, когда видео пойдёт');
-    final pos = player.state.position.inMilliseconds / 1000;
-    final playing = player.state.playing;
-    _notice('Открываю окошко…');
-    final err = await Pip.startIos(url, _mediaHeaders, pos, playing);
+  /// The small window came up with Apple's player: this one waits silently.
+  void _pipStarted() {
     if (!mounted) return;
-    if (err != null) return _notice('Окошко не открылось: $err');
-    // Apple's player plays from here on; this one waits silently (not a pause for the room).
     _hush(2000);
-    await player.pause();
+    player.pause();
+  }
+
+  /// Apple's player keeps pace with this one (every few seconds and on every change).
+  void _pipFollow() {
+    if (!Platform.isIOS || Pip.iosActive.value || !started) return;
+    Pip.iosControl(position: player.state.position.inMilliseconds / 1000, playing: player.state.playing);
   }
 
   Future<void> _pipEnded(double position, bool playing) async {
@@ -1489,6 +1485,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Android: leaving the app while it plays keeps the picture in a small window.
       final w = player.state.width ?? 0, h = player.state.height ?? 0;
       Pip.allow(playing, aspect: w > 0 && h > 0 ? (w / h).clamp(0.42, 2.39) : 16 / 9);
+      _pipFollow();
       // Paused for Apple's player in the iPhone window: not a pause for the room.
       if (!party.active || !started || _quiet || _held || Pip.iosActive.value) return;
       // The room is already there: this change came from the room itself, nothing to tell.
@@ -1498,6 +1495,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _publish(playing ? 'продолжил' : 'поставил на паузу');
     }));
     _tickTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      _pipFollow();
       if (party.active && started && party.leader && !_quiet && !Pip.iosActive.value) party.tick(_snapshot());
       if (party.active && DateTime.now().difference(_roomLogSent) > const Duration(minutes: 4)) _sendRoomLog('4 минуты');
       // Leading or out of the room: no one to keep pace with.
@@ -1664,6 +1662,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _acdnTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _acdnWatch());
     _initParty();
     Pip.onIosEnded = _pipEnded;
+    Pip.onIosStarted = _pipStarted;
     final p = widget.party;
     _openEpisode(at: p == null ? null : Duration(milliseconds: (_roomStart(p) * 1000).round()));
   }
@@ -1673,7 +1672,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _osdTimer?.cancel();
     Pip.allow(false);
     Pip.onIosEnded = null;
-    Pip.stopIos();
+    Pip.onIosStarted = null;
+    Pip.disarmIos();
     _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
@@ -2252,8 +2252,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } catch (_) {}
       }
     }
-    _mediaUrl = url;
-    _mediaHeaders = o.offline ? const {} : headers;
+    Pip.armIos(url, o.offline ? const {} : headers, (at?.inMilliseconds ?? 0) / 1000, false);
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
     } finally {
       if (current == o) _opening = false;
@@ -2818,13 +2817,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 backgroundColor: AppColors.accent,
                 child: const Icon(CupertinoIcons.chat_bubble_2_fill, color: Colors.white),
               ),
-            ),
-          if (Platform.isIOS)
-            IconButton(
-              style: dense,
-              tooltip: 'Окошко поверх других приложений',
-              icon: const Icon(CupertinoIcons.rectangle_on_rectangle, color: Colors.white),
-              onPressed: _pipIos,
             ),
           IconButton(
             style: dense,

@@ -77,17 +77,28 @@ jobs:
       - name: Pack
         id: pack
         run: |
-          ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
-          # Each test build a build number of its own, above the release's of the same version
-          # ("27" → "27.9"): with a plain run number (8 < 27) LiveContainer took it for an older
-          # app and didn't install it over the release.
-          build="$(grep -m1 '^version:' pubspec.yaml | sed 's/.*+//').${{ github.run_number }}"
+          # Numbered as tools/ios-quick.sh does, one above the last beta in apps-test.json (on main):
+          # 2.9.17-beta.15 (29.15) after 2.9.17-beta.14 (29.14). A run number of its own (29.11)
+          # put an older build over a newer quick one (14.12).
+          cur=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
+          last=$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/apps-test.json?$(date +%s)" \
+            | python3 -c "import json,sys;print(json.load(sys.stdin)['apps'][0]['versions'][0]['buildVersion'])" || echo 0)
+          read -r ver build < <(python3 - "$cur" "$last" <<'PY'
+          import sys
+          cur, last = sys.argv[1], sys.argv[2]
+          v, b = cur.split('+')
+          p = last.split('.')
+          n = int(p[1]) + 1 if len(p) == 2 and p[0] == b else 1
+          print(f'{v}-beta.{n}', f'{b}.{n}')
+          PY
+          )
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           APP=../app-cache/Runner.app
           rm -rf ../Payload && mkdir -p ../Payload ../out
           ditto "$APP" ../Payload/Vzor.app
           plutil -replace CFBundleVersion -string "$build" ../Payload/Vzor.app/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$ver" ../Payload/Vzor.app/Info.plist
           (cd .. && zip -qry out/Vzor-beta-ios.ipa Payload)
           lipo -archs ../Payload/Vzor.app/Frameworks/App.framework/App
           ls -l ../out

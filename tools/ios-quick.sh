@@ -91,6 +91,10 @@ fi
 gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .content | base64 -d > "$OUT/apps-test.json"
 SHA=$(gh api "repos/$REPO/contents/apps-test.json?ref=main" -q .sha)
 last=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['apps'][0]['versions'][0]['buildVersion'])" "$OUT/apps-test.json")
+# Never below what this Mac last published (a GitHub build once listed an older number over it).
+if [ -f "$D/last.build" ]; then
+  last=$(python3 -c "import sys;a,b=sys.argv[1:];k=lambda x:tuple(int(i) for i in x.split('.'));print(max(a,b,key=k))" "$last" "$(cat "$D/last.build")")
+fi
 cur=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
 read -r ver build < <(python3 - "$cur" "$last" <<'PY'
 import sys
@@ -109,6 +113,7 @@ tools/ios-native/build.sh "$APP"
 plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$APP/Info.plist"  # see lib/core/old_id.dart
 plutil -replace CFBundleShortVersionString -string "$ver" "$APP/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$APP/Info.plist"
+echo "$build" > "$D/last.build"
 (cd "$OUT" && zip -qry Vzor-beta-ios.ipa Payload)
 echo "Packed $ver ($build): $(( $(date +%s) - T0 )) s"
 

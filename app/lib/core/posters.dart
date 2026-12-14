@@ -25,8 +25,16 @@ class Posters {
     } catch (_) {}
   }
 
-  /// The sharp version of [url] when known, else [url].
-  static String best(String url) => _hd[url] ?? url;
+  /// The site's folder of large list covers. It was renamed once (fullstory8 became fullstory13
+  /// and the old one went away), so covers saved before that are pointed here by [current].
+  static const folder = 'fullstory13';
+  static final _folderRe = RegExp(r'/uploads/mini/fullstory\d+/');
+
+  /// [url] with the cover folder of today.
+  static String current(String url) => url.replaceFirst(_folderRe, '/uploads/mini/$folder/');
+
+  /// The sharp version of [url] when known, else [url] in today's cover folder.
+  static String best(String url) => _hd[url] ?? current(url);
 
   static void remember(String thumb, String hd) {
     if (thumb.isEmpty || hd.isEmpty || thumb == hd || _hd[thumb] == hd) return;

@@ -2,6 +2,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
 import 'models.dart';
+import 'posters.dart';
 
 /// Turns a kinogo page into cards / detail. Same rules as the iOS extractor, but in Dart,
 /// so every platform (and the tests) share one implementation.
@@ -46,7 +47,7 @@ class SiteParser {
     String src(Element? el) => el == null
         ? ''
         : abs(el.attributes['data-media-src'] ?? el.attributes['data-src'] ?? el.attributes['src']);
-    String big(String u) => u.replaceFirst(RegExp(r'/uploads/mini/[^/]+/'), '/uploads/mini/fullstory8/');
+    String big(String u) => u.replaceFirst(RegExp(r'/uploads/mini/[^/]+/'), '/uploads/mini/${Posters.folder}/');
     String rating(String s) {
       final m = RegExp(r'\d+[.,]\d+').firstMatch(s);
       return m == null ? '' : m.group(0)!.replaceAll(',', '.');

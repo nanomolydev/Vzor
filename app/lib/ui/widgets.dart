@@ -50,11 +50,17 @@ class NetImage extends StatelessWidget {
                   frame == null && !sync ? Stack(fit: StackFit.expand, children: [placeholder, child]) : child,
               errorBuilder: (_, _, _) => onError(),
             );
-        return image(u, () {
-          if (u != first) return image(first, () => placeholder);
-          if (usable(fallback) && fallback != first) return image(fallback, () => placeholder);
-          return placeholder;
-        });
+        // Then the link as saved, then the fallback (in today's cover folder, then as saved).
+        final tries = <String>[first];
+        if (usable(fallback)) tries.addAll([Posters.current(fallback), fallback]);
+        Widget next(int i) {
+          while (i < tries.length && (tries[i] == u || tries.indexOf(tries[i]) < i)) {
+            i++;
+          }
+          return i < tries.length ? image(tries[i], () => next(i + 1)) : placeholder;
+        }
+
+        return image(u, () => next(0));
       },
     );
   }

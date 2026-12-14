@@ -36,6 +36,16 @@ class TorrentRelease {
   final List<String> voices, types;
   final List<int> seasons;
 
+  /// The same release with [magnet] instead (its trackers and those of its copies elsewhere).
+  TorrentRelease._withMagnet(TorrentRelease r, this.magnet)
+      : title = r.title, name = r.name, originalName = r.originalName, tracker = r.tracker, page = r.page,
+        size = r.size, seeds = r.seeds, peers = r.peers, quality = r.quality, year = r.year,
+        voices = r.voices, seasons = r.seasons, types = r.types;
+
+  /// Seeds as far as they can be trusted: rutracker counts live ones (and its retrackers answer
+  /// best), korsars and selezen give numbers far above what ever connects.
+  double get weight => seeds * switch (tracker) { 'rutracker' => 2.0, 'korsars' || 'selezen' => 0.2, _ => 1.0 };
+
   /// The info hash, lower case (the same release from two trackers has the same one).
   String get hash => RegExp(r'btih:([0-9a-zA-Z]+)').firstMatch(magnet)?.group(1)?.toLowerCase() ?? '';
 
@@ -285,6 +295,12 @@ class Torrents extends ChangeNotifier {
 
   /// Trackers that answer over HTTP too: TCP passes such a VPN always, UDP only at times (the
   /// same tracker answered by UDP one minute and not the next; by HTTP at once, 12 peers).
+  static const _byName = [
+    'http://bt2.t-ru.org/ann?magnet',
+    'http://bt3.t-ru.org/ann?magnet',
+    'http://bt4.t-ru.org/ann?magnet',
+  ];
+
   static const _httpTrackers = [
     'http://tracker.opentrackr.org:1337/announce',
     'http://open.tracker.cl:1337/announce',
@@ -306,7 +322,10 @@ class Torrents extends ChangeNotifier {
           return ip == null ? null : u.replace(host: ip).toString();
         }(),
     ]);
-    final add = byIp.whereType<String>().toSet();
+    // By name too: over TCP a name answers even through such a VPN. rutracker's retrackers know
+    // the peers of its releases (30 and 21 peers where others gave a few).
+    final add = {..._byName, ..._httpTrackers, ...byIp.whereType<String>()}
+        .where((t) => !magnet.contains(Uri.encodeComponent(t)) && !magnet.contains(t));
     return magnet + add.map((t) => '&tr=${Uri.encodeComponent(t)}').join();
   }
 
@@ -377,13 +396,27 @@ class Torrents extends ChangeNotifier {
         .where((r) => r.magnet.startsWith('magnet:') && r.seeds > 0)
         .where((r) => y == null || int.tryParse(r.year) == null || (int.parse(r.year) - y).abs() <= 1)
         .toList();
-    // The same release on several trackers: keep the best seeded one.
-    final byHash = <String, TorrentRelease>{};
+    // The same release on several trackers: the most trusted copy, with the trackers of all of
+    // them (each tracker knows its own peers).
+    final byHash = <String, List<TorrentRelease>>{};
     for (final r in all) {
-      final o = byHash[r.hash];
-      if (o == null || r.seeds > o.seeds) byHash[r.hash] = r;
+      (byHash[r.hash] ??= []).add(r);
     }
-    return byHash.values.toList()..sort((a, b) => b.seeds.compareTo(a.seeds));
+    final out = <TorrentRelease>[];
+    for (final copies in byHash.values) {
+      copies.sort((a, b) => b.weight.compareTo(a.weight));
+      final best = copies.first;
+      final have = {for (final m in RegExp(r'[?&]tr=([^&]+)').allMatches(best.magnet)) Uri.decodeComponent(m.group(1)!).toLowerCase()};
+      var magnet = best.magnet;
+      for (final c in copies.skip(1)) {
+        for (final m in RegExp(r'[?&]tr=([^&]+)').allMatches(c.magnet)) {
+          final t = Uri.decodeComponent(m.group(1)!);
+          if (have.add(t.toLowerCase())) magnet += '&tr=${Uri.encodeComponent(t)}';
+        }
+      }
+      out.add(magnet == best.magnet ? best : TorrentRelease._withMagnet(best, magnet));
+    }
+    return out..sort((a, b) => b.weight.compareTo(a.weight));
   }
 
   /// Adds the release (or finds it, when already added) and waits for its file list.
@@ -645,7 +678,7 @@ class TorrentAuto {
         if (pa != pb) return pa.compareTo(pb);
         final qa = _qualityRank(a.quality), qb = _qualityRank(b.quality);
         if (qa != qb) return qa.compareTo(qb);
-        return b.seeds.compareTo(a.seeds);
+        return b.weight.compareTo(a.weight);
       });
   }
 

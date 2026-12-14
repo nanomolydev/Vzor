@@ -1988,20 +1988,26 @@ TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
         sp.set_int (lt::settings_pack::connections_limit,         200);
         sp.set_int (lt::settings_pack::min_reconnect_time,        5);
         sp.set_int (lt::settings_pack::max_failcount,             3);
-        sp.set_int (lt::settings_pack::peer_connect_timeout,      5);
-        sp.set_int (lt::settings_pack::handshake_timeout,         5);
+        // Vzor: room for a VPN's latency (300 ms and more): at 5 s peers far away were dropped
+        // before they answered.
+        sp.set_int (lt::settings_pack::peer_connect_timeout,      10);
+        sp.set_int (lt::settings_pack::handshake_timeout,         10);
 
         // ── timeouts : detect slow/stalled peers quickly for streaming ──
-        sp.set_int (lt::settings_pack::piece_timeout,             5);
-        sp.set_int (lt::settings_pack::request_timeout,           5);
-        sp.set_int (lt::settings_pack::peer_timeout,              15);
-        sp.set_int (lt::settings_pack::inactivity_timeout,        15);
+        // Vzor: 5 s and 15 s cut peers that were only slow to start (86 peers, 20-500 KB/s on the
+        // Mac through a VPN, 14.12); libtorrent's own are 20/60/120/600.
+        sp.set_int (lt::settings_pack::piece_timeout,             15);
+        sp.set_int (lt::settings_pack::request_timeout,           20);
+        sp.set_int (lt::settings_pack::peer_timeout,              60);
+        sp.set_int (lt::settings_pack::inactivity_timeout,        120);
 
         // ── request pipeline : short queue time = fast seek response ──
         // request_queue_time is SECONDS of outstanding requests per peer.
         // At 3s, after a priority change peers take up to 3s to drain the
         // pipe before serving new pieces. 1s = 3x faster seek response.
-        sp.set_int (lt::settings_pack::request_queue_time,        1);
+        // Vzor: but 1 s of requests per peer at a slow start is one or two blocks, and over a
+        // VPN's round trip each peer then idles most of the time: 3 (libtorrent's own).
+        sp.set_int (lt::settings_pack::request_queue_time,        3);
         sp.set_int (lt::settings_pack::max_out_request_queue,     500);
         sp.set_int (lt::settings_pack::max_allowed_in_request_queue, 2000);
 

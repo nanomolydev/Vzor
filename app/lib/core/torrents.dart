@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -856,7 +857,8 @@ class TorrentAuto {
       await done.future;
       // The first that answered may have few peers while another is a moment behind with many:
       // a few seconds for the rest, then the one with the most peers.
-      final until = DateTime.now().add(const Duration(seconds: 5));
+      // 8 s: at 5 a release with 550 seeds came 3 s late and one with 6 peers played (14.12).
+      final until = DateTime.now().add(const Duration(seconds: 8));
       while (results.length < group.length && DateTime.now().isBefore(until)) {
         await Future.delayed(const Duration(milliseconds: 300));
       }
@@ -866,7 +868,9 @@ class TorrentAuto {
       bool remux(({String url, int stream, String hash}) g) =>
           group.firstWhere((r) => r.hash == g.hash).title.toLowerCase().contains('remux');
       int score(({String url, int stream, String hash}) g) {
-        final n = Torrents.shared.seedsOf(g.hash) * 10 + peersOf(g);
+        // Seeds the tracker counted too: in the first seconds the engine knows only a few.
+        final r = group.firstWhere((r) => r.hash == g.hash);
+        final n = Torrents.shared.seedsOf(g.hash) * 10 + peersOf(g) + min(r.seeds, 500) * 2;
         return remux(g) ? n ~/ 5 : n;
       }
       final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => score(b).compareTo(score(a)));

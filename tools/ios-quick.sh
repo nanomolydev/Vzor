@@ -25,7 +25,9 @@ D="$HOME/Library/Developer/vzor-ios"
 SDK="$D/iPhoneOS16.5.sdk"
 REPO=nanomolydev/Vzor
 export PATH="$D/bin:$PATH"
-native() { echo "$(git rev-parse HEAD:app/ios) $(git rev-parse HEAD:app/packages) $(git hash-object app/pubspec.lock) $(cat "$HOME/flutter/bin/internal/engine.version" 2>/dev/null)"; }
+# app/ios without AppDelegate.swift and Info.plist: those are built here too (tools/ios-native).
+ios_tree() { git ls-tree -r "${1:-HEAD}" app/ios | grep -v -e 'Runner/AppDelegate.swift$' -e 'Runner/Info.plist$' | git hash-object --stdin; }
+native() { echo "$(ios_tree) $(git rev-parse HEAD:app/packages) $(git hash-object app/pubspec.lock) $(cat "$HOME/flutter/bin/internal/engine.version" 2>/dev/null)"; }
 
 if [ ! -d "$SDK" ] || [ ! -x "$D/bin/xcrun" ]; then
   echo "No iPhone SDK in $D (see the top of this script)." >&2
@@ -44,7 +46,7 @@ if [ ! -f "$D/base.ipa" ] || [ "$(cat "$D/base.native" 2>/dev/null)" != "$(nativ
   exit 2
 fi
 if ! git diff --quiet HEAD -- app/ios app/packages app/pubspec.lock; then
-  echo "Uncommitted changes in app/ios, app/packages or app/pubspec.lock: they need a full build." >&2
+  echo "Uncommitted changes in app/ios, app/packages or app/pubspec.lock: commit them first." >&2
   exit 2
 fi
 
@@ -72,6 +74,7 @@ if [ -n "${IPA_OUT:-}" ]; then
   APP="$OUT/Payload/Vzor.app"
   rm -rf "$APP/Frameworks/App.framework"
   ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
+  tools/ios-native/build.sh "$APP"
   plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$APP/Info.plist"  # see lib/core/old_id.dart
   plutil -replace CFBundleShortVersionString -string "$IPA_VERSION" "$APP/Info.plist"
   plutil -replace CFBundleVersion -string "$IPA_BUILD" "$APP/Info.plist"
@@ -102,6 +105,7 @@ PY
 APP="$OUT/Payload/Vzor.app"
 rm -rf "$APP/Frameworks/App.framework"
 ditto "$OUT/dart/App.framework" "$APP/Frameworks/App.framework"
+tools/ios-native/build.sh "$APP"
 plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$APP/Info.plist"  # see lib/core/old_id.dart
 plutil -replace CFBundleShortVersionString -string "$ver" "$APP/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$APP/Info.plist"

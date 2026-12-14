@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -995,9 +996,72 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       );
 
+  // ---- Two fingers: the picture larger or smaller, freely (50% to 300%).
+  double _zoom = 1;
+  final _fingers = <int, Offset>{};
+  double? _pinchFrom, _zoomFrom;
+
+  double _spread() {
+    final p = _fingers.values.take(2).toList();
+    return (p[0] - p[1]).distance;
+  }
+
+  void _pinchDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    _fingers[e.pointer] = e.position;
+    if (_fingers.length == 2) {
+      _pinchFrom = _spread();
+      _zoomFrom = _zoom;
+    }
+  }
+
+  void _pinchMove(PointerMoveEvent e) {
+    if (!_fingers.containsKey(e.pointer)) return;
+    _fingers[e.pointer] = e.position;
+    final from = _pinchFrom;
+    if (_fingers.length != 2 || from == null || from < 20) return;
+    var z = (_zoomFrom! * _spread() / from).clamp(0.5, 3.0);
+    // Sticks to 100% near it, so the usual size is easy to come back to.
+    if ((z - 1).abs() < 0.04) z = 1;
+    if (z != _zoom) setState(() => _zoom = z);
+  }
+
+  void _pinchUp(PointerEvent e) {
+    if (_fingers.remove(e.pointer) == null) return;
+    if (_pinchFrom != null && _fingers.length < 2) {
+      _pinchFrom = null;
+      _notice('Масштаб ${(_zoom * 100).round()}%');
+    }
+  }
+
+  // ---- iPhone picture in picture (see Pip).
+  String? _mediaUrl;
+  Map<String, String> _mediaHeaders = const {};
+
+  Future<void> _pipIos() async {
+    final url = _mediaUrl;
+    if (url == null || !started) return _notice('Окошко включится, когда видео пойдёт');
+    final pos = player.state.position.inMilliseconds / 1000;
+    final playing = player.state.playing;
+    _notice('Открываю окошко…');
+    final err = await Pip.startIos(url, _mediaHeaders, pos, playing);
+    if (!mounted) return;
+    if (err != null) return _notice('Окошко не открылось: $err');
+    // Apple's player plays from here on; this one waits silently (not a pause for the room).
+    _hush(2000);
+    await player.pause();
+  }
+
+  Future<void> _pipEnded(double position, bool playing) async {
+    if (!mounted) return;
+    _hush(3000);
+    await player.seek(Duration(milliseconds: (position * 1000).round()));
+    if (playing) await player.play();
+  }
+
   void _setFit(VideoFit f) {
     Settings.shared.setVideoFit(f);
-    setState(() {});
+    setState(() => _zoom = 1);
     _notice('Картинка: ${f.title}');
   }
 
@@ -1157,6 +1221,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// travelled (measured from clock pings), so a paused frame matches exactly and playing ones within
   /// a few hundredths of a second.
   void _applyRemote(PartyState s, {required bool explicit}) {
+    // iPhone window: Apple's player plays there and follows the room instead.
+    if (Pip.iosActive.value) {
+      Pip.iosControl(position: s.pos + s.ran(party.ageOf(s)), playing: s.playing);
+      return;
+    }
     final here = player.state.position.inMilliseconds / 1000;
     final roomAt = s.pos + s.ran(party.ageOf(s));
     final target = roomAt + _shiftFrom(s.prov, roomAt);
@@ -1420,7 +1489,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Android: leaving the app while it plays keeps the picture in a small window.
       final w = player.state.width ?? 0, h = player.state.height ?? 0;
       Pip.allow(playing, aspect: w > 0 && h > 0 ? (w / h).clamp(0.42, 2.39) : 16 / 9);
-      if (!party.active || !started || _quiet || _held) return;
+      // Paused for Apple's player in the iPhone window: not a pause for the room.
+      if (!party.active || !started || _quiet || _held || Pip.iosActive.value) return;
       // The room is already there: this change came from the room itself, nothing to tell.
       final s = party.state;
       if (s != null && s.url == widget.media.url && s.episode == episode.id && s.playing == playing) return;
@@ -1428,7 +1498,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _publish(playing ? 'продолжил' : 'поставил на паузу');
     }));
     _tickTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (party.active && started && party.leader && !_quiet) party.tick(_snapshot());
+      if (party.active && started && party.leader && !_quiet && !Pip.iosActive.value) party.tick(_snapshot());
       if (party.active && DateTime.now().difference(_roomLogSent) > const Duration(minutes: 4)) _sendRoomLog('4 минуты');
       // Leading or out of the room: no one to keep pace with.
       if ((!party.active || party.leader) && _baseRate != 1.0) {
@@ -1593,6 +1663,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _framesTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkFrames());
     _acdnTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _acdnWatch());
     _initParty();
+    Pip.onIosEnded = _pipEnded;
     final p = widget.party;
     _openEpisode(at: p == null ? null : Duration(milliseconds: (_roomStart(p) * 1000).round()));
   }
@@ -1601,6 +1672,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _osdTimer?.cancel();
     Pip.allow(false);
+    Pip.onIosEnded = null;
+    Pip.stopIos();
     _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
@@ -2179,6 +2252,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } catch (_) {}
       }
     }
+    _mediaUrl = url;
+    _mediaHeaders = o.offline ? const {} : headers;
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
     } finally {
       if (current == o) _opening = false;
@@ -2744,6 +2819,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: const Icon(CupertinoIcons.chat_bubble_2_fill, color: Colors.white),
               ),
             ),
+          if (Platform.isIOS)
+            IconButton(
+              style: dense,
+              tooltip: 'Окошко поверх других приложений',
+              icon: const Icon(CupertinoIcons.rectangle_on_rectangle, color: Colors.white),
+              onPressed: _pipIos,
+            ),
           IconButton(
             style: dense,
             tooltip: 'Картинка: ${Settings.shared.videoFit.title}',
@@ -2816,6 +2898,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final mobile = MaterialVideoControlsThemeData(
       topButtonBar: top,
       padding: inset == EdgeInsets.zero ? safe : EdgeInsets.zero,
+      // The seek line ran from edge to edge, its ends under the rounded corners: kept inside,
+      // with the buttons' own margin.
+      seekBarMargin: const EdgeInsets.symmetric(horizontal: 20),
       seekBarThumbColor: AppColors.accent,
       seekBarPositionColor: AppColors.accent,
       seekOnDoubleTap: true,
@@ -2861,13 +2946,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 autofocus: Platform.isAndroid,
                 onKeyEvent: _onRemote,
                 child: FloatDrag(
-                  child: ColoredBox(
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: _pinchDown,
+                    onPointerMove: _pinchMove,
+                    onPointerUp: _pinchUp,
+                    onPointerCancel: _pinchUp,
+                    child: ColoredBox(
                     color: Colors.black,
-                    child: Padding(
+                    child: ClipRect(
+                     child: Transform.scale(
+                      scale: _zoom,
+                      child: Padding(
                       padding: inset,
                       child: Video(
                         controller: controller,
-                        controls: AdaptiveVideoControls,
+                        // Two fingers scale the picture, not the buttons: these are scaled back.
+                        controls: (state) => Transform.scale(scale: 1 / _zoom, child: AdaptiveVideoControls(state)),
                         fit: switch (fit) {
                           VideoFit.cover => BoxFit.cover,
                           VideoFit.stretch => BoxFit.fill,
@@ -2880,6 +2975,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         },
                       ),
                     ),
+                    ),
+                    ),
+                  ),
                   ),
                 ),
               ),

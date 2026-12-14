@@ -193,12 +193,12 @@ enum NoiseMode {
 }
 
 /// The picture's place on the screen. [safe] (the default) keeps it off the notch and the rounded
-/// corners of a phone held sideways (a wide film went under them); [full] uses the screen to its
-/// edges; [cover] fills it, cutting the sides; [stretch] fills it, out of shape; the last two give
+/// corners of a phone held sideways (a wide film went under them); [full] without that margin
+/// (two fingers then scale the picture to the very edges); [cover] fills it, cutting the sides; [stretch] fills it, out of shape; the last two give
 /// the picture a shape of their own (a 4:3 film shown wide, or the other way).
 enum VideoFit {
   safe('С отступом'),
-  full('До краёв'),
+  full('Без отступа'),
   cover('Заполнить'),
   stretch('Растянуть'),
   wide('16:9'),

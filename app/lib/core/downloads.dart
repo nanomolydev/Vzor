@@ -41,7 +41,7 @@ class DownloadItem {
   final Provider provider;
   final String embed;
   final String? dubName;
-  final int? height;
+  int? height;
   DownloadState state;
   int written;
   int total;
@@ -449,6 +449,11 @@ class DownloadCenter extends ChangeNotifier {
       TorrentAuto.close(t);
       _fail(i, 'Торрент: не нашёлся файл серии');
       return false;
+    }
+    // The quality asked didn't answer: the download says what it really is.
+    if (i.height != null && r.quality > 0 && r.quality != i.height) {
+      Diag.log('download', 'torrent-quality', {'asked': i.height, 'got': r.quality});
+      i.height = r.quality;
     }
     Torrents.shared.download(r, {index});
     TorrentAuto.close(t);

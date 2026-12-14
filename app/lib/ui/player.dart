@@ -1947,6 +1947,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
           _torrent = t;
           url = t.url;
+          final got = TorrentAuto.qualityOf[t.hash];
+          if (_torrentQ != null && got != null && got > 0 && got != _torrentQ) {
+            _notice('${_torrentQ! >= 2160 ? '4K' : '${_torrentQ}p'} не отвечает (нет раздающих), включил ${got >= 2160 ? '4K' : '${got}p'}');
+          }
         } else {
         // ACDN: the link for this dub and quality, from its player.
         final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: !quiet);

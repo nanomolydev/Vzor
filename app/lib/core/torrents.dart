@@ -749,7 +749,7 @@ class TorrentAuto {
     }
 
     final known = _picked[key];
-    if (known != null) {
+    if (known != null && (quality == null || known.quality == quality)) {
       final got = await tryRelease(known);
       if (got != null) return got;
     }
@@ -814,7 +814,13 @@ class TorrentAuto {
       }
       if (win != null) Diag.log('torrent', 'chosen', {'hash': win.hash, 'peers': peersOf(win), 'seeds': Torrents.shared.seedsOf(win.hash), 'of': answered.length});
       if (win != null) {
-        _picked[key] = group.firstWhere((r) => r.hash == win!.hash);
+        // Remembered for this quality only when it is that quality: a 1080p release kept under
+        // "4K" was then given at once for every 4K ask.
+        final r = group.firstWhere((r) => r.hash == win!.hash);
+        if (quality == null || r.quality == quality) _picked[key] = r;
+        if (quality != null && r.quality != quality) {
+          Diag.log('torrent', 'quality-fallback', {'asked': quality, 'got': r.quality});
+        }
         return win;
       }
       // Well seeded releases and not one peer for any: the next ones won't do better.

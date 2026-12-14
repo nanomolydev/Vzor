@@ -51,7 +51,7 @@ class TorrentSelfCheck {
       final s = Torrents.shared.watch(r.hash, f.index);
       say('stream ${s.url}');
       await _read(s.url, s.id, say, size: f.size);
-      Torrents.shared.stopWatching(s);
+      Torrents.shared.stopWatching(s, r.hash);
     } catch (e) {
       say('FAILED: $e');
     } finally {

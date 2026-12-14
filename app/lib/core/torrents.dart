@@ -379,7 +379,9 @@ class Torrents extends ChangeNotifier {
       if (_ids[r.hash] != null) {
         id = _ids[r.hash]!;
       } else {
-        id = e.addMagnet(magnet, _dir, !_jobs.containsKey(r.hash));
+        // Not "stream only": the engine would remove it as soon as its stream stops (a quality
+        // switch, the episode opened again) while Vzor still counts on it; [remove] lets it go.
+        id = e.addMagnet(magnet, _dir, false);
       }
       _ids[r.hash] = id;
       Diag.log('torrent', 'added', {'hash': r.hash, 'title': r.title});
@@ -419,7 +421,18 @@ class Torrents extends ChangeNotifier {
     return s;
   }
 
-  void stopWatching(StreamInfo s) => _engine?.stopStream(s.id);
+  /// Stopping a stream gives every file of the release back its usual priority (the whole
+  /// season would download): back to only what is kept.
+  void stopWatching(StreamInfo s, String hash) {
+    final e = _engine;
+    if (e == null) return;
+    e.stopStream(s.id);
+    final id = _ids[hash];
+    if (id == null) return;
+    final job = _jobs[hash];
+    final files = e.getFiles(id);
+    if (files.isNotEmpty) e.setFilePriorities(id, [for (final f in files) job != null && job.files.contains(f.index) ? 4 : 0]);
+  }
 
   StreamInfo? streamInfo(int streamId) => _engine?.getStreamInfo(streamId);
 
@@ -712,7 +725,7 @@ class TorrentAuto {
   static void close(({String url, int stream, String hash}) s) {
     Torrents.shared.stopWatching(StreamInfo(
         id: s.stream, torrentId: 0, fileIndex: 0, url: s.url, fileSize: 0, readHead: 0,
-        streamState: StreamState.idle, bufferSeconds: 0, bufferPieces: 0, readaheadWindow: 0, activePeers: 0, downloadRate: 0));
+        streamState: StreamState.idle, bufferSeconds: 0, bufferPieces: 0, readaheadWindow: 0, activePeers: 0, downloadRate: 0), s.hash);
     final n = (_users[s.hash] ?? 1) - 1;
     _users[s.hash] = n;
     if (n > 0) return;

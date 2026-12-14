@@ -465,7 +465,7 @@ struct TorrCache {
 
     // TorrServer settings : port of settings.BTsets fields
     int reader_read_ahead_pct = 95;  // port of BTsets.ReaderReadAHead (5-100%)
-    int connections_limit = 25;      // port of BTsets.ConnectionsLimit
+    int connections_limit = 100;     // Vzor: 25 let in 1-3 seeds among leechers
 
     // ── port of Cache.Init ──
     void init(int64_t cap, int64_t pl, int pc, const lt::torrent_handle& h) {
@@ -1062,7 +1062,7 @@ struct SessionWrapper {
         bt_config.cache_size = 64 * 1024 * 1024;       // 64 MB
         bt_config.reader_read_ahead = 95;               // 95%
         bt_config.preload_cache = 50;                   // 50%
-        bt_config.connections_limit = 25;
+        bt_config.connections_limit = 100;
         bt_config.torrent_disconnect_timeout = 30;      // 30 seconds
         bt_config.force_encrypt = 0;                    // pe_enabled
         bt_config.disable_tcp = 0;
@@ -2405,6 +2405,7 @@ TORRENT_API int lt_get_files(lt_session_t session, lt_torrent_id id,
         for (int i = 0; i < fs.num_files() && n < max; ++i, ++n) {
             lt::file_index_t fi{i};
             out[n].index = i;
+            out[n].size = fs.file_size(fi);  // Vzor: was never set, every file read as 0 bytes
             std::string nm = std::string(fs.file_name(fi));
             out[n].is_streamable = is_streamable(nm) ? 1 : 0;
             std::string pt = fs.file_path(fi);
@@ -2906,7 +2907,7 @@ TORRENT_API void lt_configure_session(lt_session_t session,
     if (cfg.cache_size == 0)
         cfg.cache_size = 64 * 1024 * 1024;
     if (cfg.connections_limit == 0)
-        cfg.connections_limit = 25;
+        cfg.connections_limit = 100;
     if (cfg.torrent_disconnect_timeout == 0)
         cfg.torrent_disconnect_timeout = 30;
     if (cfg.reader_read_ahead < 5)
@@ -3018,7 +3019,7 @@ TORRENT_API void lt_get_default_config(lt_bt_config* out) {
     out->cache_size = 64 * 1024 * 1024;       // 64 MB
     out->reader_read_ahead = 95;               // 95%
     out->preload_cache = 50;                   // 50%
-    out->connections_limit = 25;
+    out->connections_limit = 100;
     out->torrent_disconnect_timeout = 30;      // 30 seconds
     out->force_encrypt = 0;
     out->disable_tcp = 0;

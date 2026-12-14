@@ -128,6 +128,12 @@ class Torrents extends ChangeNotifier {
       'done': t.totalDone, 'paused': t.isPaused, if (t.errorMsg.isNotEmpty) 'error': t.errorMsg};
   }
 
+  /// Seeds connected now: peers are mostly others downloading, only seeds have the whole file.
+  int seedsOf(String hash) {
+    final id = _ids[hash];
+    return id == null ? 0 : _engine?.torrents[id]?.numSeeds ?? 0;
+  }
+
   int peersOf(String hash) {
     final id = _ids[hash];
     return id == null ? 0 : _engine?.torrents[id]?.numPeers ?? 0;
@@ -797,13 +803,16 @@ class TorrentAuto {
       // a few peers: at 100-300 KB/s it took 80 s to start and stalled after.
       bool remux(({String url, int stream, String hash}) g) =>
           group.firstWhere((r) => r.hash == g.hash).title.toLowerCase().contains('remux');
-      int score(({String url, int stream, String hash}) g) => remux(g) ? peersOf(g) ~/ 5 : peersOf(g);
+      int score(({String url, int stream, String hash}) g) {
+        final n = Torrents.shared.seedsOf(g.hash) * 10 + peersOf(g);
+        return remux(g) ? n ~/ 5 : n;
+      }
       final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => score(b).compareTo(score(a)));
       final win = answered.firstOrNull;
       for (final g in answered.skip(1)) {
         close(g);
       }
-      if (win != null) Diag.log('torrent', 'chosen', {'hash': win.hash, 'peers': peersOf(win), 'of': answered.length});
+      if (win != null) Diag.log('torrent', 'chosen', {'hash': win.hash, 'peers': peersOf(win), 'seeds': Torrents.shared.seedsOf(win.hash), 'of': answered.length});
       if (win != null) {
         _picked[key] = group.firstWhere((r) => r.hash == win!.hash);
         return win;

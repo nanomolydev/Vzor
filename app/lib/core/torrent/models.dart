@@ -282,7 +282,7 @@ class BtConfig {
     this.cacheSize = 64 * 1024 * 1024,
     this.readerReadAhead = 95,
     this.preloadCache = 50,
-    this.connectionsLimit = 25,
+    this.connectionsLimit = 100,
     this.torrentDisconnectTimeout = 30,
     this.forceEncrypt = false,
     this.disableTcp = false,

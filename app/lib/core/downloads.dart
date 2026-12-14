@@ -463,6 +463,9 @@ class DownloadCenter extends ChangeNotifier {
       job.speed = p.rate.toDouble();
       job.note = p.done <= 0 ? 'Пиров: ${p.peers}, жду начала…' : null;
       if (meter.tick(i.written, job)) _save();
+      if (DateTime.now().second % 30 == 0) {
+        Diag.log('download', 'torrent-progress', {'done': p.done, 'of': size, 'kbs': p.rate ~/ 1024, 'peers': p.peers});
+      }
       job.speed = p.rate.toDouble();
       notifyListeners();
       if (size > 0 && p.done >= size) break;

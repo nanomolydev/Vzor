@@ -84,6 +84,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17', cache: gradle }
+      # The torrent engine (native/torrent/build-android.sh): libtorrent for arm64 and armv7 into
+      # jniLibs, kept between runs (built once, ~10 min).
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-android-2.0.11-v1 }
+      - name: Torrent engine
+        run: |
+          sudo apt-get install -y -q libboost-dev ninja-build >/dev/null
+          mkdir -p "$RUNNER_TEMP/boost" && cp -r /usr/include/boost "$RUNNER_TEMP/boost/"
+          BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-android.sh
       # Shorebird (when SHOREBIRD_TOKEN and app/shorebird.yaml exist): a new pubspec version makes a
       # full release, the same version ships the Dart changes as an over-the-air patch. Icons are not
       # tree-shaken: a patch can't change the icon font, so it must already hold every icon.

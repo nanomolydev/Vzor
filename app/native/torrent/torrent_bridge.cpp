@@ -30,6 +30,11 @@
 #include <android/log.h>
 #include <cstdlib>
 #include <sys/stat.h>
+#endif
+// Vzor: Android builds go without OpenSSL too (build-android.sh: libtorrent's own SHA-1 and RC4);
+// the CA bundle check is only for a build with it.
+#if defined(__ANDROID__) && defined(TORRENT_USE_OPENSSL)
+#define VZOR_ANDROID_SSL 1
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #endif
@@ -137,7 +142,7 @@ static void tb_log_init() {
 static thread_local std::string g_last_error;
 static void set_err(const std::string& s) { g_last_error = s; }
 
-#ifdef __ANDROID__
+#ifdef VZOR_ANDROID_SSL
 static std::string android_openssl_error() {
     unsigned long code = ERR_get_error();
     if (code == 0) return "unknown OpenSSL error";
@@ -1945,7 +1950,7 @@ TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
             }
         }
 #endif
-#ifdef __ANDROID__
+#ifdef VZOR_ANDROID_SSL
         // Fail early with a useful Logcat/lt_last_error message instead of
         // allowing every wss:// tracker to time out ambiguously.
         validate_android_ca_bundle();

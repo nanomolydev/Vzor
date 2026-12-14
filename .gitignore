@@ -1,2 +1,5 @@
 .research/
 .commitmsg
+
+# Torrent engine builds (app/native/torrent/build-*.sh)
+app/native/torrent/out/

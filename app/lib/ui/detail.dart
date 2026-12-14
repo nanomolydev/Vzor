@@ -9,6 +9,8 @@ import '../core/detail_cache.dart';
 import '../core/streams.dart';
 import 'age_gate.dart';
 import 'comments.dart';
+import 'torrent_screen.dart';
+import '../core/torrents.dart';
 import 'player.dart';
 import 'player_host.dart';
 import 'web_player.dart';
@@ -111,6 +113,19 @@ class _DetailScreenState extends State<DetailScreen> {
     if (!await ageCheck(context, _ageMark) || !mounted) return;
     final all = content!.episodes;
     PlayerHost.open(PlayerScreen(media: media, episodes: all, start: all.indexOf(e)));
+  }
+
+  Future<void> _torrent() async {
+    if (!await ageCheck(context, _ageMark) || !mounted) return;
+    if (!await Torrents.shared.start()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Торрент в этой сборке пока не работает: движок ещё не добавлен для этой системы')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TorrentScreen(media: media)));
   }
 
   Future<void> _download({Episode? initial}) async {
@@ -390,6 +405,8 @@ class _DetailScreenState extends State<DetailScreen> {
           content == null ? null : () => _download(),
           tooltip: 'Скачать',
         ),
+        const SizedBox(width: 8),
+        square(const Icon(Icons.hub_outlined), _torrent, tooltip: 'Торрент: раздачи с трекеров'),
         if (web.isNotEmpty && WebPlayerScreen.supported) ...[
           const SizedBox(width: 8),
           PopupMenuButton<PlayerTab>(

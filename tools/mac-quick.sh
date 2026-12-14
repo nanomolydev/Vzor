@@ -63,6 +63,12 @@ ditto "$OUT/App.framework" "$NEW/Contents/Frameworks/App.framework"
 # Signed again as Xcode does (ad hoc), with the app's rights: without its sandbox it would look for
 # its data in another folder.
 codesign --force --sign - "$NEW/Contents/Frameworks/App.framework" 2>/dev/null
+# The torrent engine (app/native/torrent/build-macos.sh), when built: next to the app's frameworks.
+LIBT=app/native/torrent/out/macos/libvzortorrent.dylib
+if [ -f "$LIBT" ]; then
+  cp "$LIBT" "$NEW/Contents/Frameworks/libvzortorrent.dylib"
+  codesign --force --sign - "$NEW/Contents/Frameworks/libvzortorrent.dylib" 2>/dev/null
+fi
 codesign --force --sign - --entitlements "$OUT/entitlements.plist" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
 step signed

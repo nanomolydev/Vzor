@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/site.dart';
 import '../core/detail_cache.dart';
 import '../core/streams.dart';
+import 'comments.dart';
 import 'player.dart';
 import 'player_host.dart';
 import 'web_player.dart';
@@ -183,7 +184,10 @@ class _DetailScreenState extends State<DetailScreen> {
             ]),
           ),
           if (d != null && d.related.isNotEmpty)
-            SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 40), child: _related(d))),
+            SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 24), child: _related(d))),
+          SliverToBoxAdapter(
+            child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 48), child: CommentsSection(url: url)),
+          ),
         ]),
       ),
     );

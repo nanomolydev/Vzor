@@ -204,13 +204,17 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Not on every coming and going: the iPhone's small window and control centre switch it every
+    // few seconds, and each sync sent the whole history (118 KB, 7 times in 35 s on 14.12).
+    final last = Account.shared.lastSync;
+    final due = last == null || DateTime.now().difference(last) > const Duration(seconds: 30);
     if (state == AppLifecycleState.resumed) {
-      Account.shared.syncNow();
+      if (due) Account.shared.syncNow();
       Account.shared.startPeriodicSync();
       TransferServer.shared.start();
       Updater.shared.check();
     } else if (state == AppLifecycleState.paused) {
-      Account.shared.syncNow();
+      if (due) Account.shared.syncNow();
       Account.shared.stopPeriodicSync();
     }
   }

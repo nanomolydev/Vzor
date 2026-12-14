@@ -57,6 +57,8 @@ class Pip {
   /// iPhone: gets Apple's player ready with [url] at [position], for the app to be left with it.
   static Future<void> armIos(String url, Map<String, String> headers, double position, bool playing) async {
     if (!Platform.isIOS) return;
+    // The small window is up: it stays as it is (a new arm would take it away).
+    if (iosActive.value) return;
     try {
       final err = await _ch.invokeMethod<String>('arm', {'url': url, 'headers': headers, 'position': position, 'playing': playing});
       _armed = err == null;

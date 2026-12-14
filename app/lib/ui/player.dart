@@ -1048,10 +1048,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Pip.iosControl(position: player.state.position.inMilliseconds / 1000, playing: player.state.playing);
   }
 
+  bool _reopenAfterPip = false;
+
   Future<void> _pipEnded(double position, bool playing) async {
     if (!mounted) return;
     _hush(3000);
-    await player.seek(Duration(milliseconds: (position * 1000).round()));
+    final at = Duration(milliseconds: (position * 1000).round());
+    if (_reopenAfterPip) {
+      _reopenAfterPip = false;
+      await _openOption(at: at, quiet: true);
+      if (!playing) await player.pause();
+      return;
+    }
+    await player.seek(at);
     if (playing) await player.play();
   }
 
@@ -1881,6 +1890,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// A read error mid-film: reopen the same stream where it stopped, a few times, quietly.
   void _recover({bool soft = false}) {
     if (_recoverTimer?.isActive ?? false) return;
+    // Apple's player is in the small window, this one waits paused: its connection dropping then
+    // (the server lets an idle one go) is no matter, it opens again when the window closes.
+    // Reopening at once took the window away (14.12).
+    if (Pip.iosActive.value) {
+      _reopenAfterPip = true;
+      Diag.log('player', 'recover-after-pip');
+      return;
+    }
     // A dropped connection the player itself takes again ("Will reconnect"): KINOGO's server drops
     // one now and then while the hidden players read, and reopening showed "связь пропала" over a
     // film that went on. Only when it has not moved on in 5 s.
@@ -2889,7 +2906,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     };
     final mobile = MaterialVideoControlsThemeData(
       topButtonBar: top,
-      padding: inset == EdgeInsets.zero ? safe : EdgeInsets.zero,
+      padding: inset == EdgeInsets.zero ? safe : inset,
       // The seek line ran from edge to edge, its ends under the rounded corners: kept inside,
       // with the buttons' own margin.
       seekBarMargin: const EdgeInsets.symmetric(horizontal: 20),
@@ -2954,7 +2971,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: Video(
                         controller: controller,
                         // Two fingers scale the picture, not the buttons: these are scaled back.
-                        controls: (state) => Transform.scale(scale: 1 / _zoom, child: AdaptiveVideoControls(state)),
+                        // The controls (and their dimming) over the whole screen, not only the
+                        // picture kept off the edges: a dark box showed over most of it (14.12).
+                        controls: (state) => Transform.scale(
+                          scale: 1 / _zoom,
+                          child: Stack(clipBehavior: Clip.none, children: [
+                            Positioned(
+                              left: -inset.left,
+                              top: -inset.top,
+                              right: -inset.right,
+                              bottom: -inset.bottom,
+                              child: AdaptiveVideoControls(state),
+                            ),
+                          ]),
+                        ),
                         fit: switch (fit) {
                           VideoFit.cover => BoxFit.cover,
                           VideoFit.stretch => BoxFit.fill,

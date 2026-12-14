@@ -474,10 +474,23 @@ class TorrentAuto {
   }
 
   /// A local address that plays episode [number] of [season] ([season] 0: the film).
-  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number) async {
+  /// The releases found per title and season (for the quality menu).
+  static final _lists = <String, List<TorrentRelease>>{};
+
+  /// The quality of the release a stream plays, by its hash.
+  static final qualityOf = <String, int>{};
+
+  /// The qualities the found releases of this title and season come in, best first.
+  static List<int> qualities(MediaItem media, int season) {
+    final l = _lists['${media.url}|$season'] ?? const [];
+    return (l.map((r) => r.quality).where((q) => q > 0).toSet().toList()..sort((a, b) => b.compareTo(a)));
+  }
+
+  /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
+  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality}) async {
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
     await Torrents.shared.followNetwork();
-    final key = '${media.url}|$season';
+    final key = '${media.url}|$season|${quality ?? ''}';
     final tried = <String>{};
     var noPeers = 0;
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
@@ -506,7 +519,13 @@ class TorrentAuto {
       final got = await tryRelease(known);
       if (got != null) return got;
     }
-    final list = (await candidates(media.title, media.year, season)).where((r) => !tried.contains(r.hash)).take(6).toList();
+    final all = await candidates(media.title, media.year, season);
+    _lists['${media.url}|$season'] = all;
+    for (final r in all) {
+      qualityOf[r.hash] = r.quality;
+    }
+    final ordered = quality == null ? all : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
+    final list = ordered.where((r) => !tried.contains(r.hash)).take(6).toList();
     // Three at once, the first that gives its files wins; the likeliest is first in the list, so
     // among those that answered the earliest in the list is taken.
     for (var i = 0; i < list.length; i += 3) {

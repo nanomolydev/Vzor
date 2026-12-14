@@ -1717,6 +1717,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The torrent stream playing now (TorrentAuto), let go when another source or episode opens.
   ({String url, int stream, String hash})? _torrent;
 
+  /// The torrent quality picked in the menu (null: the app's choice, about 1080p).
+  int? _torrentQ;
+
+  void _torrentQuality(int q) {
+    _markSwitch(current, _here);
+    _torrentQ = q;
+    final at = _here;
+    _openOption(at: at > Duration.zero ? at : null);
+  }
+
   void _closeTorrent() {
     final t = _torrent;
     _torrent = null;
@@ -1902,7 +1912,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // The release of this title and the file of this episode, found by the app.
           _closeTorrent();
           if (!quiet) _notice('Ищу раздачу и серию в ней…');
-          final t = await TorrentAuto.open(widget.media, ep.season, ep.number);
+          final t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ);
           if (!mounted || ep != episode || current != o) {
             TorrentAuto.close(t);
             return;
@@ -2322,6 +2332,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
           }
         } else {
+          if (o != null && o.provider == Provider.torrent && !o.offline) {
+            // The qualities the found releases come in; the one playing is marked.
+            final qs = TorrentAuto.qualities(widget.media, episode.season);
+            final now = _torrent == null ? null : TorrentAuto.qualityOf[_torrent!.hash];
+            if (qs.length > 1) {
+              children.add(title('КАЧЕСТВО'));
+              for (final q in qs) {
+                children.add(item(q >= 2160 ? '4K ($q p)'.replaceAll(' p', 'p') : '${q}p', q == now, () => _torrentQuality(q)));
+              }
+            }
+          }
           final audio = _audioTracks;
           if (audio.length > 1) {
             final sel = player.state.track.audio;

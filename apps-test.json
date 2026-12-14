@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.16",
-          "buildVersion": "29.16",
+          "version": "2.9.17-beta.17",
+          "buildVersion": "29.17",
           "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.16 (29.16): iPhone: the small window stays when the paused player's link drops (reopened after it closes), the controls' dimming over the whole screen (a dark box showed over the inset picture), no account sync o",
+          "localizedDescription": "Бета 2.9.17-beta.17 (29.17): TORRENT on phones: the engine on the address the system goes out by (on every address the iPhone's peers never answered through the VPN: 0 peers in 45 s) [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 26331192,
+          "size": 26329666,
           "minOSVersion": "15.0"
         }
       ]

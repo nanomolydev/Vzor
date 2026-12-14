@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.15",
-          "buildVersion": "29.15",
+          "version": "2.9.17-beta.16",
+          "buildVersion": "29.16",
           "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.15 (29.15): iPhone betas numbered in one row: the full build counts on from the last beta too (its own 29.11 went over the quick 29.14), the quick one never below what it published [skip ci]",
+          "localizedDescription": "Бета 2.9.17-beta.16 (29.16): iPhone: the small window stays when the paused player's link drops (reopened after it closes), the controls' dimming over the whole screen (a dark box showed over the inset picture), no account sync o",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 26330766,
+          "size": 26331192,
           "minOSVersion": "15.0"
         }
       ]

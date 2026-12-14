@@ -332,7 +332,8 @@ DynamicLibrary _openNativeLib() {
   } else if (Platform.isMacOS) {
     return DynamicLibrary.open('${File(exe).parent.path}/Frameworks/libvzortorrent.dylib');
   } else if (Platform.isIOS) {
-    return DynamicLibrary.process();
+    // Put into the app's Frameworks by tools/ios-native/build.sh (app/native/torrent/build-ios.sh).
+    return DynamicLibrary.open('$exe/Frameworks/libvzortorrent.dylib');
   }
   throw UnsupportedError('Unsupported platform: ${Platform.operatingSystem}');
 }

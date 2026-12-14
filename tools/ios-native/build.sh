@@ -30,6 +30,14 @@ mkdir -p "$APP/Frameworks/VzorNative.framework"
 cp "$T/VzorNative" "$APP/Frameworks/VzorNative.framework/VzorNative"
 cp "$HERE/Info.plist" "$APP/Frameworks/VzorNative.framework/Info.plist"
 python3 "$HERE/patch_load.py" "$APP/Runner" @rpath/VzorNative.framework/VzorNative
+# The torrent engine (app/native/torrent/build-ios.sh), when built on this Mac.
+LIBT="$ROOT/app/native/torrent/out/ios/libvzortorrent.dylib"
+if [ -f "$LIBT" ]; then
+  cp "$LIBT" "$APP/Frameworks/libvzortorrent.dylib"
+  echo "native: libvzortorrent $(stat -f%z "$LIBT") bytes"
+else
+  echo "native: no torrent engine for the iPhone (app/native/torrent/build-ios.sh)" >&2
+fi
 # Local links (the app's own media proxy) for Apple's player.
 plutil -replace NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoadsForMedia":true}' "$APP/Info.plist"
 echo "native: VzorNative $(stat -f%z "$APP/Frameworks/VzorNative.framework/VzorNative") bytes"

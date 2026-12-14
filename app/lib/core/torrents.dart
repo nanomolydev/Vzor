@@ -154,16 +154,18 @@ class Torrents extends ChangeNotifier {
 
   static bool isVideo(String path) => _videoRe.hasMatch(path);
 
-  /// This build has the engine (so far the Mac, from app/native/torrent).
-  static bool get supported {
-    try {
-      if (!Platform.isMacOS) return false;
-      final exe = File(Platform.resolvedExecutable).parent.parent.path;
-      return File('$exe/Frameworks/libvzortorrent.dylib').existsSync();
-    } catch (_) {
-      return false;
-    }
-  }
+  /// This build has the engine (app/native/torrent: the Mac and the iPhone so far).
+  static bool get supported => _supported ??= () {
+        try {
+          final exe = File(Platform.resolvedExecutable).parent.path;
+          if (Platform.isMacOS) return File('${File(exe).parent.path}/Frameworks/libvzortorrent.dylib').existsSync();
+          if (Platform.isIOS) return File('$exe/Frameworks/libvzortorrent.dylib').existsSync();
+          return false;
+        } catch (_) {
+          return false;
+        }
+      }();
+  static bool? _supported;
 
   /// Starts the engine once; false (with [startError]) when this build has no engine.
   /// Started once; a second call while the first runs waits for it.

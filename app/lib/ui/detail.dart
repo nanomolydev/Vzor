@@ -652,7 +652,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
 
   String? _why(Provider p) {
     if (providers.contains(p)) return null;
-    if (p == Provider.torrent) return 'TORRENT пока работает только в Vzor на Mac.';
+    if (p == Provider.torrent) return 'TORRENT на этом устройстве пока не работает, скоро добавлю.';
     final onSite = widget.content.episodes.any((e) => e.sources.any((s) => s.provider == p && s.embed.isNotEmpty));
     return onSite ? '${p.title} не даёт скачать это видео.' : 'У этого фильма на сайте нет ${p.title}.';
   }

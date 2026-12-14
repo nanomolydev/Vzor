@@ -1952,7 +1952,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Why a player in the menu has nothing to play here.
   static String _missingWhy(EpisodeSource s) => s.provider == Provider.torrent
-      ? 'пока только на Mac'
+      ? 'на этом устройстве пока нет'
       : s.embed.isEmpty
           ? 'нет у этого фильма'
           : 'нет этой серии';
@@ -2115,7 +2115,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Diag.log('player', 'missing', {'option': o.label, 'episode': ep.id});
         if (mounted && current == o) {
           final why = switch (_missingWhy(o.source)) {
-            'пока только на Mac' => 'TORRENT пока работает только в Vzor на Mac',
+            'на этом устройстве пока нет' => 'TORRENT на этом устройстве пока не работает',
             'нет у этого фильма' => 'У этого фильма на сайте нет ${o.provider.title}',
             _ => 'В ${o.provider.title} этой серии нет',
           };

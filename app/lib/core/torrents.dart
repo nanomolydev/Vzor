@@ -649,7 +649,7 @@ class TorrentAuto {
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
       tried.add(r.hash);
       try {
-        final files = _files[r.hash] ?? await Torrents.shared.open(r, timeout: const Duration(seconds: 60));
+        final files = _files[r.hash] ?? await Torrents.shared.open(r, timeout: const Duration(seconds: 100));
         _files[r.hash] = files;
         final f = fileFor(files, season, number, seasonPack: r.allSeasons.length == 1);
         if (f == null) {

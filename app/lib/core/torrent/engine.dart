@@ -556,10 +556,12 @@ class LibtorrentFlutter {
   ) {
     // Vzor: what says why peers don't come (trackers, DHT, the listen port, errors) goes to the
     // journal, a limited number per run.
-    if (_alertsLogged >= 300) return;
+    if (_alertsLogged >= 800) return;
     final msg = message.toDartString();
     final low = msg.toLowerCase();
     if (!_alertWords.any(low.contains)) return;
+    // Every DHT request says "get_peers": hundreds a minute, they hid the trackers' answers.
+    if (low.contains('outgoing dht') || low.contains('incoming dht')) return;
     _alertsLogged++;
     Diag.log('torrent', 'alert', {'type': type, 'tid': torrentId, 'msg': msg.length > 300 ? msg.substring(0, 300) : msg});
   }

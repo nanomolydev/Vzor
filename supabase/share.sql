@@ -11,6 +11,8 @@ create table if not exists public.shares (
 );
 
 alter table public.shares enable row level security;
+-- Rows stay behind the policies below; the role still needs the table rights themselves.
+grant select, insert, update, delete on public.shares to authenticated;
 
 drop policy if exists "own share: read" on public.shares;
 create policy "own share: read" on public.shares

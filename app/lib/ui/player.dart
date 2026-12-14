@@ -1911,8 +1911,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (o.provider == Provider.torrent) {
           // The release of this title and the file of this episode, found by the app.
           _closeTorrent();
-          if (!quiet) _notice('Ищу раздачу и серию в ней…');
-          final t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ);
+          // What it's doing, said as it goes (peers may take half a minute).
+          void say() {
+            if (mounted && current == o && !started) _notice(TorrentAuto.status.value);
+          }
+          TorrentAuto.status.addListener(say);
+          final ({String url, int stream, String hash}) t;
+          try {
+            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ);
+          } finally {
+            TorrentAuto.status.removeListener(say);
+          }
           if (!mounted || ep != episode || current != o) {
             TorrentAuto.close(t);
             return;

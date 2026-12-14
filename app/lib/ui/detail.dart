@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../core/downloads.dart';
+import '../core/torrents.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/site.dart';
@@ -53,6 +54,9 @@ class _DetailScreenState extends State<DetailScreen> {
   void initState() {
     super.initState();
     _load();
+    // TORRENT: the engine warms up its DHT while the page is looked at (peers come 20-45 s after
+    // a cold start), so a release answers sooner when picked.
+    if (Torrents.supported) Torrents.shared.start();
   }
 
   Future<void> _load() async {

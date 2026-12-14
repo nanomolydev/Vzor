@@ -135,7 +135,14 @@ class Torrents extends ChangeNotifier {
   }
 
   /// Starts the engine once; false (with [startError]) when this build has no engine.
-  Future<bool> start() async {
+  /// Started once; a second call while the first runs waits for it.
+  Future<bool>? _starting;
+  Future<bool> start() => _starting ??= _start().then((ok) {
+        if (!ok) _starting = null;
+        return ok;
+      });
+
+  Future<bool> _start() async {
     if (_engine != null) return true;
     try {
       _dir = '${(await getApplicationSupportDirectory()).path}/torrents';
@@ -265,14 +272,18 @@ class Torrents extends ChangeNotifier {
         return files;
       }
       await Future.delayed(const Duration(milliseconds: 500));
-      // Not one peer in 20 s: the network doesn't let torrents through (a VPN cutting trackers);
-      // waiting longer gives nothing.
-      if (DateTime.now().isAfter(until.subtract(timeout - const Duration(seconds: 20))) && (e.torrents[id]?.numPeers ?? 0) == 0) break;
+      final n = e.torrents[id]?.numPeers ?? 0;
+      if (n > 0) TorrentAuto.status.value = 'Пиров: $n, получаю список файлов…';
+      // Not one peer in 45 s: nothing more comes (the DHT gives peers in 20-45 s from a cold start).
+      if (DateTime.now().isAfter(until.subtract(timeout - const Duration(seconds: 45))) && (e.torrents[id]?.numPeers ?? 0) == 0) break;
     }
     Diag.log('torrent', 'no-metadata', {'hash': r.hash, 'peers': e.torrents[id]?.numPeers});
     final peers = e.torrents[id]?.numPeers ?? 0;
-    // Not left fetching in the background.
-    if (!_jobs.containsKey(r.hash)) remove(r.hash);
+    // Left looking for peers a while (the next try then finds its files at once); then let go,
+    // unless watched or kept by then.
+    Timer(const Duration(minutes: 5), () {
+      if (!_jobs.containsKey(r.hash) && !TorrentAuto._users.containsKey(r.hash)) remove(r.hash);
+    });
     if (peers == 0) throw const NoPeers();
     throw TimeoutException('Раздача не ответила: никто не раздаёт или сеть не пускает');
   }
@@ -477,6 +488,9 @@ class TorrentAuto {
   }
 
   /// A local address that plays episode [number] of [season] ([season] 0: the film).
+  /// What finding the video is doing now, for the player to show.
+  static final status = ValueNotifier<String>('');
+
   /// The releases found per title and season (for the quality menu).
   static final _lists = <String, List<TorrentRelease>>{};
 
@@ -499,7 +513,7 @@ class TorrentAuto {
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
       tried.add(r.hash);
       try {
-        final files = _files[r.hash] ?? await Torrents.shared.open(r, timeout: const Duration(seconds: 40));
+        final files = _files[r.hash] ?? await Torrents.shared.open(r, timeout: const Duration(seconds: 60));
         _files[r.hash] = files;
         final f = fileFor(files, season, number, seasonPack: r.allSeasons.length == 1);
         if (f == null) {
@@ -522,7 +536,9 @@ class TorrentAuto {
       final got = await tryRelease(known);
       if (got != null) return got;
     }
+    status.value = 'Ищу раздачи…';
     final all = await candidates(media.title, media.year, season);
+    if (all.isNotEmpty) status.value = 'Нашлось раздач: ${all.length}, жду пиров…';
     _lists['${media.url}|$season'] = all;
     for (final r in all) {
       qualityOf[r.hash] = r.quality;

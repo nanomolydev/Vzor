@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.11",
-          "buildVersion": "29.11",
-          "date": "2026-12-13",
-          "localizedDescription": "Бета 2.9.17-beta.11 (29.11): Моё: share a link to a page with your lists and recent watching [skip ci]",
+          "version": "2.9.17-beta.12",
+          "buildVersion": "29.12",
+          "date": "2026-12-14",
+          "localizedDescription": "Бета 2.9.17-beta.12 (29.12): Voice: \"Выйти из голоса\" works at once and stays off (a reconnect turned it back on) [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24539073,
+          "size": 24836270,
           "minOSVersion": "15.0"
         }
       ]

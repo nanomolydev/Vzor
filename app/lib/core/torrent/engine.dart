@@ -24,6 +24,9 @@ import 'models.dart';
 class TrackerManager {
   static final List<String> _extraTrackers = [];
 
+  /// Vzor: the built-in trackers (for giving them by IP, see Torrents).
+  static List<String> get builtIn => List.unmodifiable(_extraTrackers);
+
   /// Vzor: public trackers kept in the app (ngosang/trackerslist "best", December 2026), no request
   /// at start. Peers come mostly through DHT and from other peers anyway.
   static void useBuiltIn() {
@@ -432,6 +435,16 @@ class LibtorrentFlutter {
 
   /// Set download speed limit in bytes/sec (0 = unlimited).
   void setDownloadLimit(int bps) => _b.setDownloadLimit(_session, bps);
+
+  /// Vzor: DHT start nodes by IP ("1.2.3.4:6881,...").
+  void setDhtNodes(String nodes) {
+    final p = nodes.toNativeUtf8();
+    try {
+      _b.setDhtNodes(_session, p);
+    } finally {
+      calloc.free(p);
+    }
+  }
 
   /// Vzor: listen and go out on [ifaces] ("10.20.0.1:0"; '' for every address).
   void setListen(String ifaces) {

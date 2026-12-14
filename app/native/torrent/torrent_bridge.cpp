@@ -2777,6 +2777,30 @@ TORRENT_API void lt_set_listen_interfaces(lt_session_t session, const char* ifac
     to_sw(session)->session.apply_settings(sp);
 }
 
+// Vzor: DHT start nodes by IP ("1.2.3.4:6881,..."). A VPN that answers names with its own
+// addresses (fake IP) passes TCP but not UDP to them, so nodes given by name never answer.
+TORRENT_API void lt_set_dht_nodes(lt_session_t session, const char* nodes) {
+    if (!session || !nodes) return;
+    auto* sw = to_sw(session);
+    lt::settings_pack sp;
+    sp.set_str(lt::settings_pack::dht_bootstrap_nodes, nodes);
+    sw->session.apply_settings(sp);
+    std::string all(nodes);
+    size_t at = 0;
+    while (at < all.size()) {
+        size_t end = all.find(',', at);
+        if (end == std::string::npos) end = all.size();
+        std::string one = all.substr(at, end - at);
+        size_t colon = one.rfind(':');
+        if (colon != std::string::npos) {
+            try {
+                sw->session.add_dht_node({one.substr(0, colon), std::stoi(one.substr(colon + 1))});
+            } catch (...) {}
+        }
+        at = end + 1;
+    }
+}
+
 TORRENT_API void lt_set_upload_limit(lt_session_t session, int bps) {
     if (!session) return;
     lt::settings_pack sp;

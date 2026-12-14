@@ -363,6 +363,7 @@ class TorrentBridgeBindings {
   late final LtGetAllStreamStatuses getAllStreamStatuses;
   late final LtSetDownloadLimit setDownloadLimit;
   late final LtSetListen setListen;
+  late final LtSetListen setDhtNodes;
   late final LtSetUploadLimit setUploadLimit;
   late final LtPreloadStream preloadStream;
   late final LtSetCacheSettings setCacheSettings;
@@ -440,6 +441,7 @@ class TorrentBridgeBindings {
         .lookup<NativeFunction<_SetDownloadLimitN>>('lt_set_download_limit')
         .asFunction<LtSetDownloadLimit>();
     setListen = _lib.lookup<NativeFunction<_SetListenN>>('lt_set_listen_interfaces').asFunction<LtSetListen>();
+    setDhtNodes = _lib.lookup<NativeFunction<_SetListenN>>('lt_set_dht_nodes').asFunction<LtSetListen>();
     setUploadLimit = _lib
         .lookup<NativeFunction<_SetUploadLimitN>>('lt_set_upload_limit')
         .asFunction<LtSetUploadLimit>();

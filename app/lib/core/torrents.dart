@@ -154,11 +154,10 @@ class Torrents extends ChangeNotifier {
       // On the address the system goes out by. Left to itself, the engine sent from the network
       // card's address even when a VPN takes all traffic, and nothing came back: every tracker
       // "timed out", no peers.
-      final out = await _outAddress();
-      await LibtorrentFlutter.init(defaultSavePath: _dir, listenInterface: out == null ? '' : '$out:0');
-      _listen = out;
+      await LibtorrentFlutter.init(defaultSavePath: _dir);
       _engine = LibtorrentFlutter.instance;
-      Diag.log('torrent', 'engine', {'version': _engine!.libraryVersion, 'listen': out});
+      Diag.log('torrent', 'engine', {'version': _engine!.libraryVersion});
+      unawaited(_dhtByIp());
       _updates = _engine!.torrentUpdates.listen((_) => notifyListeners());
       return true;
     } catch (e) {
@@ -169,36 +168,74 @@ class Torrents extends ChangeNotifier {
   }
 
   /// Releases for a title, the best seeded first. [year] narrows to that year (±1) when given.
-  String? _listen;
+  /// Real addresses of hosts, found over HTTPS (DNS over HTTPS). A VPN that answers names with
+  /// its own addresses (fake IP: 198.18.x.x) lets TCP through to them but not UDP, so the DHT's
+  /// start nodes and UDP trackers given by name never answered: no peers at all. By IP they do
+  /// (a season 2 release: 45 peers in 2 s, files in 5 s, against none in 70 s).
+  static final _ips = <String, String>{};
 
-  /// The network changed since the engine started (a VPN on or off): it goes out by the new way.
-  Future<void> followNetwork() async {
-    final e = _engine;
-    if (e == null) return;
-    final out = await _outAddress();
-    if (out == null || out == _listen) return;
-    Diag.log('torrent', 'listen', {'was': _listen, 'now': out});
-    _listen = out;
-    e.setListen('$out:0');
-  }
-
-  /// The local address of a connection out to the internet (the VPN's when one is on).
-  static Future<String?> _outAddress() async {
-    for (final host in ['jr.maxvol.pro', 'one.one.one.one']) {
+  static Future<String?> ipOf(String host) async {
+    if (InternetAddress.tryParse(host) != null) return host;
+    final known = _ips[host];
+    if (known != null) return known;
+    for (final url in ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve']) {
+      final c = HttpClient()..connectionTimeout = const Duration(seconds: 4);
       try {
-        final s = await Socket.connect(host, 443, timeout: const Duration(seconds: 8));
-        final a = s.address;
-        s.destroy();
-        if (a.type != InternetAddressType.IPv4) continue;
-        // A VPN may show an address no interface has (198.20.x.x): the engine can't listen on
-        // it, so then it's left to choose itself.
-        final mine = await NetworkInterface.list(type: InternetAddressType.IPv4);
-        if (mine.any((i) => i.addresses.any((x) => x.address == a.address))) return a.address;
-        Diag.log('torrent', 'out-address-foreign', {'address': a.address});
+        final req = await c.getUrl(Uri.parse(url).replace(queryParameters: {'name': host, 'type': 'A'}));
+        req.headers.set('accept', 'application/dns-json');
+        final res = await req.close().timeout(const Duration(seconds: 6));
+        final j = jsonDecode(await res.transform(utf8.decoder).join()) as Map;
+        for (final a in (j['Answer'] as List? ?? const [])) {
+          if (a is Map && a['type'] == 1 && InternetAddress.tryParse('${a['data']}') != null) {
+            return _ips[host] = '${a['data']}';
+          }
+        }
         return null;
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        c.close(force: true);
+      }
     }
     return null;
+  }
+
+  static const _dhtRouters = [
+    ('router.bittorrent.com', 6881),
+    ('dht.transmissionbt.com', 6881),
+    ('router.utorrent.com', 6881),
+    ('dht.libtorrent.org', 25401),
+    ('dht.aelitis.com', 6881),
+  ];
+
+  Future<void> _dhtByIp() async {
+    final got = await Future.wait([for (final (h, p) in _dhtRouters) ipOf(h).then((ip) => ip == null ? null : '$ip:$p')]);
+    final nodes = got.whereType<String>().toSet().join(',');
+    Diag.log('torrent', 'dht-nodes', {'nodes': nodes});
+    if (nodes.isNotEmpty) _engine?.setDhtNodes(nodes);
+    // The built-in trackers' addresses too, so a release is added without waiting for them.
+    await Future.wait([
+      for (final t in TrackerManager.builtIn.where((t) => t.startsWith('udp://')))
+        if (Uri.tryParse(t)?.host case final h? when h.isNotEmpty) ipOf(h),
+    ]);
+  }
+
+  /// [magnet] with its UDP trackers and the built-in ones given by IP too (see [ipOf]).
+  static Future<String> withIps(String magnet) async {
+    final trackers = <String>{
+      for (final m in RegExp(r'[?&]tr=([^&]+)').allMatches(magnet)) Uri.decodeComponent(m.group(1)!),
+      ...TrackerManager.builtIn,
+    }.where((t) => t.startsWith('udp://')).toList();
+    final byIp = await Future.wait([
+      for (final t in trackers)
+        () async {
+          final u = Uri.tryParse(t);
+          if (u == null || u.host.isEmpty || InternetAddress.tryParse(u.host) != null) return null;
+          final ip = await ipOf(u.host).timeout(const Duration(seconds: 8), onTimeout: () => null);
+          return ip == null ? null : u.replace(host: ip).toString();
+        }(),
+    ]);
+    final add = byIp.whereType<String>().toSet();
+    return magnet + add.map((t) => '&tr=${Uri.encodeComponent(t)}').join();
   }
 
   /// Answers of the last half hour: the next episode doesn't search again.
@@ -257,7 +294,12 @@ class Torrents extends ChangeNotifier {
     final e = _engine!;
     var id = _ids[r.hash];
     if (id == null) {
-      id = e.addMagnet(r.magnet, _dir, !_jobs.containsKey(r.hash));
+      final magnet = await withIps(r.magnet);
+      if (_ids[r.hash] != null) {
+        id = _ids[r.hash]!;
+      } else {
+        id = e.addMagnet(magnet, _dir, !_jobs.containsKey(r.hash));
+      }
       _ids[r.hash] = id;
       Diag.log('torrent', 'added', {'hash': r.hash, 'title': r.title});
     }
@@ -506,7 +548,6 @@ class TorrentAuto {
   /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
   static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality}) async {
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
-    await Torrents.shared.followNetwork();
     final key = '${media.url}|$season|${quality ?? ''}';
     final tried = <String>{};
     var noPeers = 0;

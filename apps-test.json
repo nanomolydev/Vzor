@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.17",
-          "buildVersion": "29.17",
+          "version": "2.9.17-beta.18",
+          "buildVersion": "29.18",
           "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.17 (29.17): TORRENT on phones: the engine on the address the system goes out by (on every address the iPhone's peers never answered through the VPN: 0 peers in 45 s) [skip ci]",
+          "localizedDescription": "Бета 2.9.17-beta.18 (29.18): TORRENT speed: timeouts and request queue with room for a VPN's latency (86 peers gave 20-500 KB/s), the release with the most seeds counted from the tracker's numbers too and 8 s to answer [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 26329666,
+          "size": 26330034,
           "minOSVersion": "15.0"
         }
       ]

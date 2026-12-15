@@ -18,7 +18,7 @@ lint() { flatpak run --filesystem=host --command=flatpak-builder-lint org.flatpa
 rt=$(flatpak remote-ls --user flathub --runtime --columns=ref | sed -n 's#^runtime/org.gnome.Platform/x86_64/\([0-9][0-9]*\)$#\1#p' | sort -n | tail -1)
 echo "GNOME runtime $rt"
 
-w=$(mktemp -d)
+w=$(mktemp -d "${RUNNER_TEMP:-$HOME}/flatpak.XXXXXX")  # not /tmp: the builder runs in its sandbox, which does not see it
 cp "$root"/app/linux/flatpak/$id.desktop "$root"/app/linux/flatpak/$id.metainfo.xml "$w/"
 cp "$root/brand/vzor-icon.svg" "$root/brand/vzor-icon-256.png" "$w/"
 cp "$tgz" "$w/Vzor-linux-x64.tar.gz"

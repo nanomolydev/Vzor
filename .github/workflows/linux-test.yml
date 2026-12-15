@@ -74,12 +74,20 @@ jobs:
       - if: steps.lastapp.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: { path: app/AppDir, key: '${{ steps.lastapp.outputs.cache-primary-key }}' }
+      # The .deb installed by apt from a signed repository on clean systems (.github/deb-check.sh).
+      - name: Check the .deb
+        working-directory: .
+        run: |
+          for img in ubuntu:24.04 debian:12; do
+            echo "== $img"; docker run --rm -v "$PWD:/w" -w /w "$img" bash .github/deb-check.sh out/Vzor-linux-amd64.deb
+          done
       - name: Publish
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l out
+          cp out/Vzor-linux-amd64.deb out/Vzor-beta-linux-amd64.deb
           ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
           build="$ver.${{ github.run_number }}"
           msg="$(git log -1 --format=%s | cut -c1-200)"
@@ -87,5 +95,5 @@ jobs:
           cp out/Vzor-linux-x64.tar.gz out/Vzor-beta-linux-x64.tar.gz
           gh release view beta >/dev/null 2>&1 || \
             gh release create beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки"
-          gh release upload beta out/Vzor-beta-linux-x86_64.AppImage out/Vzor-beta-linux-x64.tar.gz --clobber
+          gh release upload beta out/Vzor-beta-linux-x86_64.AppImage out/Vzor-beta-linux-x64.tar.gz out/Vzor-beta-linux-amd64.deb --clobber
           gh release edit beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: Linux $build, $msg"

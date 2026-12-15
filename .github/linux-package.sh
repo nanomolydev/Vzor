@@ -54,3 +54,34 @@ cp -an AppDir/usr/lib/. pkg/bundle/lib/  # Flutter's own plugin files stay as th
 patchelf --set-rpath '$ORIGIN/lib' pkg/bundle/vzor
 if [ -f pkg/bundle/vzor-web ]; then patchelf --remove-rpath pkg/bundle/vzor-web; fi
 tar -C pkg -czf "$out/Vzor-linux-x64.tar.gz" bundle
+
+# The Debian/Ubuntu package (Vzor-linux-amd64.deb, also in the APT repository the release job
+# keeps, .github/apt-publish.sh): the same folder into /opt/vzor, "vzor" on the PATH, the menu
+# entry and the icon. WebKitGTK (vzor-web, the site's pages) and GTK come from the system.
+ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+d=$(mktemp -d)/vzor
+mkdir -p "$d/DEBIAN" "$d/opt/vzor" "$d/usr/bin" "$d/usr/share/applications" \
+  "$d/usr/share/icons/hicolor/scalable/apps" "$d/usr/share/icons/hicolor/256x256/apps"
+cp -a pkg/bundle/. "$d/opt/vzor/"
+ln -s /opt/vzor/vzor "$d/usr/bin/vzor"
+printf '[Desktop Entry]\nType=Application\nName=Vzor\nComment=Films, series and anime, watch together\nComment[ru]=Фильмы, сериалы и аниме, совместный просмотр\nExec=/opt/vzor/vzor %%U\nIcon=vzor\nCategories=AudioVideo;Video;Player;\nMimeType=x-scheme-handler/vzor;\nStartupWMClass=vzor\nTerminal=false\n' \
+  > "$d/usr/share/applications/vzor.desktop"
+cp ../brand/vzor-icon.svg "$d/usr/share/icons/hicolor/scalable/apps/vzor.svg"
+cp ../brand/vzor-icon-256.png "$d/usr/share/icons/hicolor/256x256/apps/vzor.png"
+cat > "$d/DEBIAN/control" <<CTL
+Package: vzor
+Version: $ver
+Architecture: amd64
+Maintainer: nanomolydev <nanomolydev@users.noreply.github.com>
+Installed-Size: $(du -sk "$d" | cut -f1)
+Depends: libc6 (>= 2.35), libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0, libasound2 | libasound2t64
+Recommends: libpulse0
+Section: video
+Priority: optional
+Homepage: https://nanomolydev.github.io/Vzor/
+Description: Films, series and anime without the site's ads, watch together
+ Vzor opens a film catalogue site in its own interface and plays the video in its
+ own player: downloads, picture in picture, rooms with a shared pause and voice chat.
+CTL
+dpkg-deb --root-owner-group -Zxz --build "$d" "$out/Vzor-linux-amd64.deb"
+dpkg-deb --info "$out/Vzor-linux-amd64.deb" | sed -n '1,12p'

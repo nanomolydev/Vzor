@@ -166,19 +166,57 @@ class Updater extends ChangeNotifier {
           : Platform.isMacOS
               ? 'Vzor-macos.dmg'
               : Platform.isWindows
-                  ? 'Vzor-windows.zip'
+                  // Installed by Vzor-windows-setup.exe (since 2.9.20): the installer again; a copy
+                  // unpacked from the zip by hand: the zip.
+                  ? (_bySetup ? 'Vzor-windows-setup.exe' : 'Vzor-windows.zip')
                   // Started from the AppImage (it sets APPIMAGE): the new AppImage.
                   : Platform.environment.containsKey('APPIMAGE')
                       ? 'Vzor-linux-x86_64.AppImage'
-                      : 'Vzor-linux-x64.tar.gz';
+                      // Installed from the .deb (/opt/vzor, apt upgrade updates it too).
+                      : Platform.resolvedExecutable.startsWith('/opt/vzor/')
+                          ? 'Vzor-linux-amd64.deb'
+                          : 'Vzor-linux-x64.tar.gz';
 
-  /// iOS: hands the IPA to LiveContainer; elsewhere the browser downloads the new build.
+  /// The installer's uninstaller next to vzor.exe (.github/windows-setup.iss).
+  static bool get _bySetup =>
+      Platform.isWindows && File('${File(Platform.resolvedExecutable).parent.path}\\unins000.exe').existsSync();
+
+  /// The Windows installer is being downloaded (the banner shows it instead of the button).
+  bool installing = false;
+
+  /// iOS: hands the IPA to LiveContainer; Windows installed by the installer: downloads it and
+  /// runs it silently (it closes Vzor, updates it and opens it again); elsewhere the browser
+  /// downloads the new build.
   Future<void> install() async {
+    if (installing) return;
     final url = '$release/$_file';
     Diag.log('app', 'update-install', {'file': _file});
     if (Platform.isIOS) {
       final lc = Uri.parse('livecontainer://install?url=${Uri.encodeComponent(url)}');
       if (await launchUrl(lc, mode: LaunchMode.externalApplication)) return;
+    }
+    if (_bySetup) {
+      installing = true;
+      notifyListeners();
+      try {
+        final setup = File('${Directory.systemTemp.path}\\Vzor-windows-setup.exe');
+        final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+        try {
+          final resp = await (await client.getUrl(Uri.parse(url))).close();
+          if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
+          await resp.pipe(setup.openWrite());
+        } finally {
+          client.close();
+        }
+        Diag.log('app', 'update-setup-run', {'bytes': setup.lengthSync()});
+        await Process.start(setup.path, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LAUNCH=1'],
+            mode: ProcessStartMode.detached);
+        exit(0);
+      } catch (e) {
+        Diag.log('app', 'update-setup-failed', {'error': '$e'});
+        installing = false;
+        notifyListeners();
+      }
     }
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }

@@ -313,11 +313,15 @@ jobs:
           bash ../.github/boost-headers.sh "$RUNNER_TEMP/boost"
           BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-windows.sh
           cp native/torrent/out/windows/vzortorrent.dll build/windows/x64/runner/Release/
+      # The zip and the installer (Vzor-windows-setup.exe, .github/windows-setup.iss).
       - if: steps.mode.outputs.mode != 'patch'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force ../out | Out-Null
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../out/Vzor-windows.zip
+          & ../.github/windows-package.ps1 -Src build/windows/x64/runner/Release -Version ('${{ steps.mode.outputs.ver }}' -replace '\+.*', '') -Out ../out
+      - if: steps.mode.outputs.mode != 'patch'
+        shell: pwsh
+        run: |
+          & ../.github/windows-setup-check.ps1 ../out/Vzor-windows-setup.exe
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: windows, path: out/* }
@@ -373,6 +377,14 @@ jobs:
       - if: steps.mode.outputs.mode != 'patch'
         continue-on-error: true
         run: bash ../.github/linux-package.sh ../out
+      # The .deb only if apt installs it on clean Ubuntu and Debian (.github/deb-check.sh).
+      - if: steps.mode.outputs.mode != 'patch' && hashFiles('out/Vzor-linux-amd64.deb') != ''
+        working-directory: .
+        run: |
+          for img in ubuntu:24.04 debian:12; do
+            docker run --rm -v "$PWD:/w" -w /w "$img" bash .github/deb-check.sh out/Vzor-linux-amd64.deb && continue
+            echo "::warning::the .deb failed on $img, not published"; rm -f out/Vzor-linux-amd64.deb; break
+          done
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: linux, path: out/* }
@@ -430,3 +442,10 @@ jobs:
             gh release download flutter-latest -p Vzor-ios-unsigned.ipa -p 'Vzor-macos.*' -D apple || true
           fi
           shopt -s nullglob; bash tools/release-numbered.sh "$ver" files/* apple/*
+      # The APT repository for Debian and Ubuntu (see the script).
+      - if: hashFiles('files/Vzor-linux-amd64.deb') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: bash .github/apt-publish.sh files/Vzor-linux-amd64.deb

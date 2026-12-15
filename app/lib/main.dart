@@ -356,8 +356,16 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                     ]),
                   ),
                   TextButton(
-                    onPressed: Updater.shared.available != null ? Updater.shared.install : () => restartForPatch(context),
-                    child: Text(Updater.shared.available != null ? 'Обновить' : 'Перезапустить'),
+                    onPressed: Updater.shared.installing
+                        ? null
+                        : Updater.shared.available != null
+                            ? Updater.shared.install
+                            : () => restartForPatch(context),
+                    child: Text(Updater.shared.installing
+                        ? 'Скачиваю…'
+                        : Updater.shared.available != null
+                            ? 'Обновить'
+                            : 'Перезапустить'),
                   ),
                   IconButton(
                     icon: const Icon(CupertinoIcons.xmark, size: 18, color: AppColors.secondary),

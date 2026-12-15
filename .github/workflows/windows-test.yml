@@ -1,7 +1,10 @@
 # A Windows test build: plain Flutter (no Shorebird), with the torrent engine
-# (native/torrent/build-windows.sh, kept in the cache after the first run). The zip goes to the
-# "beta" pre-release.
+# (native/torrent/build-windows.sh, kept in the cache after the first run). The zip and the
+# installer go to the "beta" pre-release, after the installer is checked (silent install, Vzor
+# starts, install over it, uninstall).
 # Run: gh workflow run windows-test.yml [-f ref=branch]
+# With "release" (e.g. 2.9.19): no build; the installer is made from that release's zip and goes
+# to that release (and to flutter-latest if that is still the latest Windows version).
 name: Windows test build
 
 on:
@@ -9,6 +12,10 @@ on:
     inputs:
       ref:
         description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+      release:
+        description: 'Only the installer for this released version, from its zip (e.g. 2.9.19)'
         required: false
         default: ''
 
@@ -21,6 +28,7 @@ concurrency:
 
 env:
   FLUTTER_VERSION: 3.47.9
+  RELEASE: ${{ github.event.inputs.release }}
 
 jobs:
   build:
@@ -31,25 +39,60 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: '${{ github.event.inputs.ref }}' }
-      - uses: subosito/flutter-action@v2
+      - if: env.RELEASE == ''
+        uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - run: bash ../.github/retry.sh flutter build windows --release
-      - uses: actions/cache@v4
+      - if: env.RELEASE == ''
+        run: bash ../.github/retry.sh flutter build windows --release
+      - if: env.RELEASE == ''
+        uses: actions/cache@v4
         with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-windows-2.0.11-v1 }
-      - uses: ilammy/msvc-dev-cmd@v1
-      - name: Torrent engine
+      - if: env.RELEASE == ''
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: env.RELEASE == ''
+        name: Torrent engine
         shell: bash
         run: |
           pip install -q ninja
           bash ../.github/boost-headers.sh "$RUNNER_TEMP/boost"
           BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-windows.sh
           cp native/torrent/out/windows/vzortorrent.dll build/windows/x64/runner/Release/
-      - shell: pwsh
+      - if: env.RELEASE != ''
+        name: The released zip
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          New-Item -ItemType Directory -Force ../out | Out-Null
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../out/Vzor-beta-windows.zip
+          gh release download "v$RELEASE" -R "$GITHUB_REPOSITORY" -p "Vzor-$RELEASE-windows.zip" -D "$RUNNER_TEMP"
+          mkdir -p build/windows/x64/runner/Release
+          unzip -q "$RUNNER_TEMP/Vzor-$RELEASE-windows.zip" -d build/windows/x64/runner/Release
+          ls build/windows/x64/runner/Release
+      - name: Zip and installer
+        shell: pwsh
+        run: |
+          $v = $env:RELEASE
+          if (-not $v) { $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value }
+          $name = if ($env:RELEASE) { "Vzor-$v" } else { 'Vzor-beta' }
+          & ../.github/windows-package.ps1 -Src build/windows/x64/runner/Release -Version $v -Out ../out -Name $name
+      # The installer as a user runs it, and as the app's updater and winget run it (silent).
+      - name: Check the installer
+        shell: pwsh
+        run: |
+          & ../.github/windows-setup-check.ps1 (Get-ChildItem ../out/*-windows-setup.exe)[0].FullName
       - name: Publish
         working-directory: .
         shell: bash
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release upload beta out/Vzor-beta-windows.zip --clobber -R "$GITHUB_REPOSITORY"
+        run: |
+          if [ -z "$RELEASE" ]; then
+            gh release upload beta out/Vzor-beta-windows.zip out/Vzor-beta-windows-setup.exe --clobber -R "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+          gh release upload "v$RELEASE" "out/Vzor-$RELEASE-windows-setup.exe" --clobber -R "$GITHUB_REPOSITORY"
+          gh release download flutter-latest -R "$GITHUB_REPOSITORY" -p latest.json -O latest.json
+          win=$(python -c "import json;j=json.load(open('latest.json'));print((j.get('platforms') or {}).get('windows') or j['version'])")
+          if [ "$win" = "$RELEASE" ]; then
+            cp "out/Vzor-$RELEASE-windows-setup.exe" out/Vzor-windows-setup.exe
+            gh release upload flutter-latest out/Vzor-windows-setup.exe --clobber -R "$GITHUB_REPOSITORY"
+          else
+            echo "flutter-latest has Windows $win, not $RELEASE: left as it is"
+          fi

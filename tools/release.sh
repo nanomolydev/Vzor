@@ -82,7 +82,9 @@ ditto "$NEW" /Applications/Vzor.app
 env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY -u NODE_USE_ENV_PROXY open -a /Applications/Vzor.app
 
 up flutter-latest -R "$REPO" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg" --clobber
-tools/release-numbered.sh "$ver" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg"
+# The numbered release (vX.Y.Z) gets these files on GitHub's side, in "Build Vzor" (flutter.yml),
+# not a second upload from here. A RESUME run with no GitHub build left to come puts them there itself.
+[ "${RESUME:-}" = 1 ] && [ "${NUMBERED:-}" = 1 ] && tools/release-numbered.sh "$ver" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg"
 gh release download flutter-latest -R "$REPO" -p latest.json -O "$OUT/old.json" --clobber 2>/dev/null || echo '{}' > "$OUT/old.json"
 VER="$ver" NOTES="$notes" O="$OUT" python3 - <<'PY'
 import json, os

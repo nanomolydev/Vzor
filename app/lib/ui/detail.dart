@@ -666,17 +666,23 @@ class _DownloadSheetState extends State<_DownloadSheet> {
 
   /// The qualities torrent releases come in, for the season shown (found when TORRENT is picked).
   List<int>? torrentHeights;
+  /// The dubs those releases have (0 in [torrentDub]: any).
+  List<String> torrentDubs = const [];
+  int torrentDub = 0;
   int? torrentSeason;
   String? torrentError;
 
   void _findTorrent(int sn) {
     torrentSeason = sn;
     torrentHeights = null;
+    torrentDubs = const [];
+    torrentDub = 0;
     torrentError = null;
     TorrentAuto.findQualities(widget.media, sn).then((qs) {
       if (!mounted || torrentSeason != sn) return;
       setState(() {
         torrentHeights = qs;
+        torrentDubs = TorrentAuto.dubs(widget.media, sn);
         if (height == null || !qs.contains(height)) height = qs.where((h) => h <= 1080).firstOrNull ?? qs.firstOrNull;
       });
     }, onError: (Object e) {
@@ -779,6 +785,19 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             }),
           ),
         ],
+        if (provider == Provider.torrent && torrentDubs.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          const Text('Озвучка', style: TextStyle(color: AppColors.secondary)),
+          DropdownButton<int>(
+            isExpanded: true,
+            value: torrentDub.clamp(0, torrentDubs.length),
+            items: [
+              const DropdownMenuItem(value: 0, child: Text('Любая (где больше раздающих)')),
+              for (var i = 0; i < torrentDubs.length; i++) DropdownMenuItem(value: i + 1, child: Text(torrentDubs[i])),
+            ],
+            onChanged: (v) => setState(() => torrentDub = v ?? 0),
+          ),
+        ],
         if (heights.length > 1) ...[
           const SizedBox(height: 14),
           const Text('Качество', style: TextStyle(color: AppColors.secondary)),
@@ -803,7 +822,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         if (provider == Provider.torrent && providers.contains(Provider.torrent))
           const Padding(
             padding: EdgeInsets.only(top: 10),
-            child: Text('Раздача найдётся сама, в выбранном качестве, со всеми её озвучками в файле. Качает сам торрент, со всех раздающих сразу.',
+            child: Text('Раздача найдётся сама, в выбранном качестве и с выбранной озвучкой, если такая есть; в файле все её озвучки. Качает сам торрент, со всех раздающих сразу.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (provider == Provider.torrent && providers.contains(Provider.torrent) && torrentHeights == null)
@@ -876,7 +895,9 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                     widget.media,
                     widget.content.episodes.where((e) => selected.contains(e.id)).toList(),
                     provider: provider!,
-                    dubName: dubs.isEmpty ? null : dubs[dub.clamp(0, dubs.length - 1)].name,
+                    dubName: provider == Provider.torrent
+                        ? (torrentDub > 0 && torrentDub <= torrentDubs.length ? torrentDubs[torrentDub - 1] : null)
+                        : dubs.isEmpty ? null : dubs[dub.clamp(0, dubs.length - 1)].name,
                     height: provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.torrent ? height : null,
                   );
                   Navigator.pop(context);

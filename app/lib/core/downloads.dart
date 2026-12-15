@@ -437,7 +437,7 @@ class DownloadCenter extends ChangeNotifier {
   Future<bool> _runTorrent(DownloadItem i, _Job job) async {
     final ({String url, int stream, String hash}) t;
     try {
-      t = await TorrentAuto.open(i.media, i.episode.season, i.episode.number, quality: i.height);
+      t = await TorrentAuto.open(i.media, i.episode.season, i.episode.number, quality: i.height, dub: i.dubName);
     } catch (e) {
       Diag.log('download', 'resolve-failed', {'provider': 'torrent', 'error': '$e'});
       _fail(i, 'Торрент: $e'.replaceAll('Exception: ', ''));

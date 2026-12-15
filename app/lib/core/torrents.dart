@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -47,6 +47,37 @@ class TorrentRelease {
   /// Seeds as far as they can be trusted: rutracker counts live ones (and its retrackers answer
   /// best), korsars and selezen give numbers far above what ever connects.
   double get weight => seeds * switch (tracker) { 'rutracker' => 2.0, 'korsars' || 'selezen' => 0.2, _ => 1.0 };
+
+  /// The dubs in it: the search's list, or the names in the title after its last "]" or "|"
+  /// ("DVO (Кубик в Кубе) + 4 x MVO (LostFilm, AlexFilm)", "WEB-DL 1080p | Кубик в кубе").
+  late final List<String> dubs = () {
+    final out = <String>[];
+    void add(String n) {
+      n = n.trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (n.length < 2 || !RegExp(r'[A-Za-zА-Яа-яЁё]').hasMatch(n)) return;
+      if (RegExp(r'^(\d+\s*x\s*)?(DVO|MVO|AVO|VO|Dub|Sub|Original|Eng|Rus)$', caseSensitive: false).hasMatch(n)) return;
+      if (!out.any((x) => x.toLowerCase() == n.toLowerCase())) out.add(n);
+    }
+    for (final v in voices) {
+      add(v);
+    }
+    if (out.isNotEmpty) return out;
+    final cut = [title.lastIndexOf(']'), title.lastIndexOf('|')].reduce(max);
+    if (cut < 0) return out;
+    final tail = title.substring(cut + 1);
+    final inBrackets = RegExp(r'\(([^)]*)\)').allMatches(tail).map((m) => m.group(1)!).toList();
+    for (final part in inBrackets.isEmpty ? [tail] : inBrackets) {
+      for (final n in part.split(RegExp(r'[,/]'))) {
+        add(n.replaceAll(RegExp(r'\b(WEB-DL|WEBRip|BDRip|HDTV|\d{3,4}p)\b', caseSensitive: false), ''));
+      }
+    }
+    return out;
+  }();
+
+  bool hasDub(String name) {
+    final n = name.toLowerCase();
+    return dubs.any((d) => d.toLowerCase().contains(n) || n.contains(d.toLowerCase()));
+  }
 
   /// The info hash, lower case (the same release from two trackers has the same one).
   String get hash => RegExp(r'btih:([0-9a-zA-Z]+)').firstMatch(magnet)?.group(1)?.toLowerCase() ?? '';
@@ -773,6 +804,21 @@ class TorrentAuto {
     return qualities(media, season);
   }
 
+  /// The dubs the found releases of this title and season have, the most common first.
+  static List<String> dubs(MediaItem media, int season) {
+    final l = _lists['${media.url}|$season'] ?? const <TorrentRelease>[];
+    final count = <String, int>{}, shown = <String, String>{};
+    for (final r in l) {
+      for (final d in r.dubs) {
+        final k = d.toLowerCase();
+        count[k] = (count[k] ?? 0) + 1;
+        shown.putIfAbsent(k, () => d);
+      }
+    }
+    final keys = count.keys.toList()..sort((a, b) => count[b]!.compareTo(count[a]!));
+    return [for (final k in keys) shown[k]!];
+  }
+
   /// The qualities the found releases of this title and season come in, best first.
   static List<int> qualities(MediaItem media, int season) {
     final l = _lists['${media.url}|$season'] ?? const [];
@@ -780,12 +826,13 @@ class TorrentAuto {
   }
 
   /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
-  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality}) async {
+  /// [dub]: the one picked for a download; releases that have it go first.
+  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub}) async {
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
     await Torrents.shared._dhtByIp();
     // The network may have changed since (the VPN on or off).
     if (Platform.isIOS || Platform.isAndroid) await Torrents.shared._bindOut();
-    final key = '${media.url}|$season|${quality ?? ''}';
+    final key = '${media.url}|$season|${quality ?? ''}|${dub ?? ''}';
     final tried = <String>{};
     var noPeers = 0;
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
@@ -823,7 +870,9 @@ class TorrentAuto {
     for (final r in all) {
       qualityOf[r.hash] = r.quality;
     }
-    final ordered = quality == null ? all : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
+    final byQuality = quality == null ? all : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
+    final ordered = dub == null ? byQuality : [...byQuality.where((r) => r.hasDub(dub)), ...byQuality.where((r) => !r.hasDub(dub))];
+    if (dub != null) Diag.log('torrent', 'dub', {'asked': dub, 'with': all.where((r) => r.hasDub(dub)).length});
     final list = ordered.where((r) => !tried.contains(r.hash)).take(6).toList();
     // Three at once. The quality picked in the menu is tried on its own first: mixed with others
     // a 4K release with 2 peers lost to a 1080p one with 38.
@@ -833,8 +882,12 @@ class TorrentAuto {
         groups.add(l.skip(i).take(3).toList());
       }
     }
-    if (quality != null) {
-      final picked = ordered.where((r) => r.quality == quality && !tried.contains(r.hash)).take(3).toList();
+    if (quality != null || dub != null) {
+      // The quality and dub asked for, on their own first.
+      final picked = ordered
+          .where((r) => !tried.contains(r.hash) && (quality == null || r.quality == quality) && (dub == null || r.hasDub(dub)))
+          .take(3)
+          .toList();
       chunk(picked);
       chunk(list.where((r) => !picked.contains(r)).toList());
     } else {
@@ -845,8 +898,15 @@ class TorrentAuto {
       noPeers = 0;
       final results = <int, ({String url, int stream, String hash})?>{};
       final done = Completer<void>();
+      String? decided;
       for (var k = 0; k < group.length; k++) {
         tryRelease(group[k]).then((got) {
+          // Answered after the choice: let go, or it downloaded its start beside the one playing
+          // (a release with 550 seeds came 50 s late and took bandwidth, 15.12).
+          if (decided != null) {
+            if (got != null && got.hash != decided) close(got);
+            return;
+          }
           results[k] = got;
           if (done.isCompleted) return;
           // The best answered, or all did.
@@ -875,6 +935,7 @@ class TorrentAuto {
       }
       final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => score(b).compareTo(score(a)));
       final win = answered.firstOrNull;
+      decided = win?.hash ?? '';
       for (final g in answered.skip(1)) {
         close(g);
       }

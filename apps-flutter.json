@@ -14,11 +14,11 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17",
-          "date": "2026-12-10",
-          "localizedDescription": "Merge main (beta entries of apps-test.json) [skip ci]",
+          "version": "2.9.18",
+          "date": "2026-12-15",
+          "localizedDescription": "2.9.18 [skip ci]",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/flutter-latest/Vzor-ios-unsigned.ipa",
-          "size": 24516306,
+          "size": 26340971,
           "minOSVersion": "15.0"
         }
       ]

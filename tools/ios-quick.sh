@@ -118,9 +118,18 @@ echo "$build" > "$D/last.build"
 echo "Packed $ver ($build): $(( $(date +%s) - T0 )) s"
 
 msg="$(git log -1 --format=%s | cut -c1-200)"
-gh release upload beta -R "$REPO" "$OUT/Vzor-beta-ios.ipa" --clobber
+# Under a name of its own, the old one kept until the list points here: with --clobber a dropped
+# upload left the beta without any iPhone file (15.12). A few tries: uploads from here break off.
+NAME="Vzor-beta-ios-$build.ipa"
+cp "$OUT/Vzor-beta-ios.ipa" "$OUT/$NAME"
+ok=0
+for try in 1 2 3 4 5; do
+  if gh release upload beta -R "$REPO" "$OUT/$NAME" --clobber; then ok=1; break; fi
+  echo "upload failed ($try), again" >&2; sleep 10
+done
+[ $ok = 1 ] || { echo "The upload failed 5 times: the beta stays as it was." >&2; exit 1; }
 gh release edit beta -R "$REPO" --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: iPhone $ver ($build), собрана на Mac, $msg" >/dev/null
-SIZE=$(stat -f%z "$OUT/Vzor-beta-ios.ipa") VER="$ver" BUILD="$build" MSG="$msg" F="$OUT/apps-test.json" python3 - <<'PY'
+NAME="$NAME" SIZE=$(stat -f%z "$OUT/Vzor-beta-ios.ipa") VER="$ver" BUILD="$build" MSG="$msg" F="$OUT/apps-test.json" python3 - <<'PY'
 import json, os, datetime
 p = os.environ['F']
 src = json.load(open(p))
@@ -131,6 +140,7 @@ v.update({
     'date': datetime.date.today().isoformat(),
     'localizedDescription': 'Бета ' + os.environ['VER'] + ' (' + os.environ['BUILD'] + '): ' + os.environ['MSG'],
     'size': int(os.environ['SIZE']),
+    'downloadURL': 'https://github.com/nanomolydev/vzor/releases/download/beta/' + os.environ['NAME'],
 })
 src['apps'][0]['versions'] = [v]
 src['apps'][0]['bundleIdentifier'] = 'com.nanomolydev.vzor'  # the app's id from 2.9.18 on
@@ -139,4 +149,7 @@ open(p, 'a').write('\n')
 PY
 gh api -X PUT "repos/$REPO/contents/apps-test.json" -f message="apps-test.json: beta $ver ($build) [skip ci]" \
   -f content="$(base64 -i "$OUT/apps-test.json")" -f sha="$SHA" -f branch=main -q .commit.sha >/dev/null
+# The older iPhone files go once the list points to the new one.
+gh release view beta -R "$REPO" --json assets -q '.assets[].name' | grep '^Vzor-beta-ios.*\.ipa$' | grep -vx "$NAME" \
+  | while read -r old; do gh release delete-asset beta "$old" -R "$REPO" -y >/dev/null || true; done
 echo "Done: beta $ver ($build) in $(( $(date +%s) - T0 )) s"

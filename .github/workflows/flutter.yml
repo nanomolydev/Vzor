@@ -86,6 +86,15 @@ jobs:
         with: { distribution: temurin, java-version: '17', cache: gradle }
       # The torrent engine (native/torrent/build-android.sh): libtorrent for arm64 and armv7 into
       # jniLibs, kept between runs (built once, ~10 min).
+      # Vzor's signing key (see android/app/build.gradle.kts): the same for every release.
+      - name: Signing key
+        env: { KS: '${{ secrets.ANDROID_KEYSTORE_B64 }}', KP: '${{ secrets.ANDROID_KEYSTORE_PASSWORD }}' }
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/vzor.p12"
+            echo "VZOR_KEYSTORE=$RUNNER_TEMP/vzor.p12" >> "$GITHUB_ENV"
+            echo "VZOR_KEYSTORE_PASSWORD=$KP" >> "$GITHUB_ENV"
+          else echo "::warning::no ANDROID_KEYSTORE_B64: signed with a debug key"; fi
       - uses: actions/cache@v4
         with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-android-2.0.11-v1 }
       - name: Torrent engine

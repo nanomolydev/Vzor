@@ -8,8 +8,13 @@ set -euo pipefail
 tgz=$(realpath "$1"); mkdir -p "$2"; out=$(realpath "$2")
 root=$(cd "$(dirname "$0")/.." && pwd)
 id=io.github.nanomolydev.Vzor
-command -v flatpak-builder >/dev/null || { sudo apt-get update -q >/dev/null; sudo apt-get install -yq flatpak flatpak-builder appstream >/dev/null; }
+command -v flatpak >/dev/null || { sudo apt-get update -q >/dev/null; sudo apt-get install -yq flatpak >/dev/null; }
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+# The builder from Flathub: Ubuntu's flatpak-builder is too old for current runtimes (it calls
+# appstream-compose, gone from them), and this one has Flathub's own linter.
+flatpak install --user -y --noninteractive flathub org.flatpak.Builder >/dev/null
+fb() { flatpak run --filesystem=host org.flatpak.Builder "$@"; }
+lint() { flatpak run --filesystem=host --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
 rt=$(flatpak remote-ls --user flathub --runtime --columns=ref | sed -n 's#^runtime/org.gnome.Platform/x86_64/\([0-9][0-9]*\)$#\1#p' | sort -n | tail -1)
 echo "GNOME runtime $rt"
 
@@ -21,12 +26,16 @@ ver=$(grep -m1 '^version:' "$root/app/pubspec.yaml" | sed 's/version: *//; s/+.*
 sed -i "s/@VERSION@/$ver/; s/@DATE@/$(date -u +%F)/" "$w/$id.metainfo.xml"
 sed "s/@RUNTIME@/$rt/; s#@BUNDLE@#{type: archive, path: Vzor-linux-x64.tar.gz, strip-components: 0}#" \
   "$root/app/linux/flatpak/$id.yml" > "$w/$id.yml"
-# Ubuntu 22.04's appstreamcli predates <developer> and vcs-browser, which Flathub wants: warnings only.
-appstreamcli validate --no-net "$w/$id.metainfo.xml" || echo "::warning::appstreamcli (old) has remarks on the metainfo"
-desktop-file-validate "$w/$id.desktop" 2>/dev/null || true
+flatpak run --filesystem=host --command=appstreamcli org.flatpak.Builder validate --no-net "$w/$id.metainfo.xml" ||
+  { echo "metainfo does not validate"; exit 1; }
 
 cd "$w"
-flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo build "$id.yml" 2>&1 | tail -5
+fb --user --install-deps-from=flathub --force-clean --repo=repo build "$id.yml" 2>&1 | tail -5
+test -d repo/refs || { echo "the build made no repository"; exit 1; }
+# Flathub's linter on the manifest and the built repository (remarks shown, not fatal here: some
+# only matter for the Flathub submission, e.g. building from the release URL).
+lint manifest "$id.yml" || echo "::warning::flatpak-builder-lint has remarks on the manifest"
+lint repo repo || echo "::warning::flatpak-builder-lint has remarks on the build"
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "$out/Vzor-linux-x86_64.flatpak" "$id"
 flatpak install --user -y --noninteractive "$out/Vzor-linux-x86_64.flatpak" >/dev/null
 missing=$(flatpak run --command=sh "$id" -c 'for f in /app/vzor/vzor /app/vzor/vzor-web /app/vzor/lib/*.so*; do [ -f "$f" ] && ldd "$f" 2>/dev/null | grep "not found" | sed "s#^#$(basename "$f"): #"; done' | sort -u || true)

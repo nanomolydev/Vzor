@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.20",
-          "buildVersion": "29.20",
+          "version": "2.9.17-beta.21",
+          "buildVersion": "29.21",
           "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.20 (29.20): TORRENT: the whole peer stream encrypted when the peer can (only the handshake was, and a provider throttled 34 peers to 1-15 KB/s without a VPN); Windows engine build takes libtorrent's definitions f",
+          "localizedDescription": "Бета 2.9.17-beta.21 (29.21): TORRENT with alignment: its reads go to the stream server marked as beside the player (?side=1), which neither moves the player's place nor drops its reader for them; before, three of them made the ju",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 26332756,
+          "size": 26334123,
           "minOSVersion": "15.0"
         }
       ]

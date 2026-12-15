@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.18",
-          "buildVersion": "29.18",
+          "version": "2.9.17-beta.20",
+          "buildVersion": "29.20",
           "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.18 (29.18): TORRENT speed: timeouts and request queue with room for a VPN's latency (86 peers gave 20-500 KB/s), the release with the most seeds counted from the tracker's numbers too and 8 s to answer [skip ci]",
+          "localizedDescription": "Бета 2.9.17-beta.20 (29.20): TORRENT: the whole peer stream encrypted when the peer can (only the handshake was, and a provider throttled 34 peers to 1-15 KB/s without a VPN); Windows engine build takes libtorrent's definitions f",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 26330034,
+          "size": 26332756,
           "minOSVersion": "15.0"
         }
       ]

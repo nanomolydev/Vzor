@@ -77,6 +77,12 @@ jobs:
         shell: pwsh
         run: |
           & ../.github/windows-setup-check.ps1 (Get-ChildItem ../out/*-windows-setup.exe)[0].FullName
+      # The command from the site (irm .../install.ps1 | iex) on this machine, both PowerShells.
+      - name: Check the one-command install
+        if: env.RELEASE != ''
+        shell: pwsh
+        run: |
+          & ../.github/windows-oneliner-check.ps1
       - name: Publish
         working-directory: .
         shell: bash

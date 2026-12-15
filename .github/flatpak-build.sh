@@ -12,11 +12,15 @@ command -v flatpak >/dev/null || { sudo apt-get update -q >/dev/null; sudo apt-g
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 # The builder from Flathub: Ubuntu's flatpak-builder is too old for current runtimes (it calls
 # appstream-compose, gone from them), and this one has Flathub's own linter.
+command -v dbus-run-session >/dev/null || sudo apt-get install -yq dbus >/dev/null
 flatpak install --user -y --noninteractive flathub org.flatpak.Builder >/dev/null
-fb() { flatpak run --filesystem=host org.flatpak.Builder "$@"; }
-lint() { flatpak run --filesystem=host --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
+# A CI machine has no session bus, which the builder wants: one for each run.
+fb() { dbus-run-session -- flatpak run --filesystem=host org.flatpak.Builder "$@"; }
+lint() { dbus-run-session -- flatpak run --filesystem=host --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
 rt=$(flatpak remote-ls --user flathub --runtime --columns=ref | sed -n 's#^runtime/org.gnome.Platform/x86_64/\([0-9][0-9]*\)$#\1#p' | sort -n | tail -1)
 echo "GNOME runtime $rt"
+# Installed here rather than by the builder from inside its sandbox.
+flatpak install --user -y --noninteractive flathub "org.gnome.Platform//$rt" "org.gnome.Sdk//$rt" >/dev/null
 
 w=$(mktemp -d "${RUNNER_TEMP:-$HOME}/flatpak.XXXXXX")  # not /tmp: the builder runs in its sandbox, which does not see it
 cp "$root"/app/linux/flatpak/$id.desktop "$root"/app/linux/flatpak/$id.metainfo.xml "$w/"
@@ -26,11 +30,11 @@ ver=$(grep -m1 '^version:' "$root/app/pubspec.yaml" | sed 's/version: *//; s/+.*
 sed -i "s/@VERSION@/$ver/; s/@DATE@/$(date -u +%F)/" "$w/$id.metainfo.xml"
 sed "s/@RUNTIME@/$rt/; s#@BUNDLE@#{type: archive, path: Vzor-linux-x64.tar.gz, strip-components: 0}#" \
   "$root/app/linux/flatpak/$id.yml" > "$w/$id.yml"
-flatpak run --filesystem=host --command=appstreamcli org.flatpak.Builder validate --no-net "$w/$id.metainfo.xml" ||
+dbus-run-session -- flatpak run --filesystem=host --command=appstreamcli org.flatpak.Builder validate --no-net "$w/$id.metainfo.xml" ||
   { echo "metainfo does not validate"; exit 1; }
 
 cd "$w"
-fb --user --install-deps-from=flathub --force-clean --repo=repo build "$id.yml" 2>&1 | tail -5
+fb --user --force-clean --repo=repo build "$id.yml" 2>&1 | tail -5
 test -d repo/refs || { echo "the build made no repository"; exit 1; }
 # Flathub's linter on the manifest and the built repository (remarks shown, not fatal here: some
 # only matter for the Flathub submission, e.g. building from the release URL).

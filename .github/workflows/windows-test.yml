@@ -88,7 +88,7 @@ jobs:
           fi
           gh release upload "v$RELEASE" "out/Vzor-$RELEASE-windows-setup.exe" --clobber -R "$GITHUB_REPOSITORY"
           gh release download flutter-latest -R "$GITHUB_REPOSITORY" -p latest.json -O latest.json
-          win=$(python -c "import json;j=json.load(open('latest.json'));print((j.get('platforms') or {}).get('windows') or j['version'])")
+          win=$(python -c "import json;j=json.load(open('latest.json',encoding='utf-8'));print((j.get('platforms') or {}).get('windows') or j['version'])")
           if [ "$win" = "$RELEASE" ]; then
             cp "out/Vzor-$RELEASE-windows-setup.exe" out/Vzor-windows-setup.exe
             gh release upload flutter-latest out/Vzor-windows-setup.exe --clobber -R "$GITHUB_REPOSITORY"

@@ -2,7 +2,8 @@
 # releases have them. When the native parts (plugins, linux/, Flutter, the packing script) are the
 # same as last time, only the Dart code is compiled and put into the last packed app (about
 # 3 minutes instead of 10 for a full build).
-# Both files go to the "beta" pre-release.
+# The AppImage, the archive, the .deb (installed by apt on clean Ubuntu and Debian first) and the
+# Flatpak (checked in its sandbox) go to the "beta" pre-release.
 # Run: gh workflow run linux-test.yml [-f ref=branch]
 name: Linux test build
 
@@ -81,6 +82,10 @@ jobs:
           for img in ubuntu:24.04 debian:12; do
             echo "== $img"; docker run --rm -v "$PWD:/w" -w /w "$img" bash .github/deb-check.sh out/Vzor-linux-amd64.deb
           done
+      # Flatpak from the same archive on the GNOME runtime, checked in the sandbox.
+      - name: Flatpak
+        working-directory: .
+        run: bash .github/flatpak-build.sh out/Vzor-linux-x64.tar.gz out
       - name: Publish
         working-directory: .
         env:
@@ -88,6 +93,7 @@ jobs:
         run: |
           ls -l out
           cp out/Vzor-linux-amd64.deb out/Vzor-beta-linux-amd64.deb
+          cp out/Vzor-linux-x86_64.flatpak out/Vzor-beta-linux-x86_64.flatpak
           ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
           build="$ver.${{ github.run_number }}"
           msg="$(git log -1 --format=%s | cut -c1-200)"
@@ -95,5 +101,5 @@ jobs:
           cp out/Vzor-linux-x64.tar.gz out/Vzor-beta-linux-x64.tar.gz
           gh release view beta >/dev/null 2>&1 || \
             gh release create beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки"
-          gh release upload beta out/Vzor-beta-linux-x86_64.AppImage out/Vzor-beta-linux-x64.tar.gz out/Vzor-beta-linux-amd64.deb --clobber
+          gh release upload beta out/Vzor-beta-linux-x86_64.AppImage out/Vzor-beta-linux-x64.tar.gz out/Vzor-beta-linux-amd64.deb out/Vzor-beta-linux-x86_64.flatpak --clobber
           gh release edit beta --prerelease --title "Vzor beta" --notes "Бета-сборки: самые свежие правки. Последняя: Linux $build, $msg"

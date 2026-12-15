@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nanomolydev.Vzor</id>
+  <name>Vzor</name>
+  <summary>Films, series and anime, watch together</summary>
+  <summary xml:lang="ru">Фильмы, сериалы и аниме, совместный просмотр</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.nanomolydev">
+    <name>nanomolydev</name>
+  </developer>
+  <description>
+    <p>Vzor opens a film catalogue site in its own interface and plays the video in its own player, without the site's ads around it. Pages and players load on the device, like in a browser; Vzor itself stores and shares no video.</p>
+    <ul>
+      <li>Its own player with several sources, quality and dubbing choice</li>
+      <li>Downloads to watch offline</li>
+      <li>Rooms: watch together with a shared pause and voice chat</li>
+      <li>Lists and history shared between your devices</li>
+    </ul>
+    <p xml:lang="ru">Vzor открывает каталог сайта-кинотеки в своём интерфейсе и играет видео в своём плеере, без рекламы сайта вокруг. Страницы и плееры сайта загружаются прямо на устройстве, как в браузере. Само приложение видео не хранит и не раздаёт.</p>
+  </description>
+  <launchable type="desktop-id">io.github.nanomolydev.Vzor.desktop</launchable>
+  <url type="homepage">https://nanomolydev.github.io/Vzor/</url>
+  <url type="bugtracker">https://github.com/nanomolydev/Vzor/issues</url>
+  <url type="vcs-browser">https://github.com/nanomolydev/Vzor</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://nanomolydev.github.io/Vzor/shots/player.jpg</image>
+      <caption>The player</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://nanomolydev.github.io/Vzor/shots/home.jpg</image>
+      <caption>The catalogue</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://nanomolydev.github.io/Vzor/shots/series.jpg</image>
+      <caption>A series page</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

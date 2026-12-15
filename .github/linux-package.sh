@@ -64,8 +64,8 @@ mkdir -p "$d/DEBIAN" "$d/opt/vzor" "$d/usr/bin" "$d/usr/share/applications" \
   "$d/usr/share/icons/hicolor/scalable/apps" "$d/usr/share/icons/hicolor/256x256/apps"
 cp -a pkg/bundle/. "$d/opt/vzor/"
 ln -s /opt/vzor/vzor "$d/usr/bin/vzor"
-printf '[Desktop Entry]\nType=Application\nName=Vzor\nComment=Films, series and anime, watch together\nComment[ru]=Фильмы, сериалы и аниме, совместный просмотр\nExec=/opt/vzor/vzor %%U\nIcon=vzor\nCategories=AudioVideo;Video;Player;\nMimeType=x-scheme-handler/vzor;\nStartupWMClass=vzor\nTerminal=false\n' \
-  > "$d/usr/share/applications/vzor.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Vzor\nComment=Films, series and anime, watch together\nComment[ru]=Фильмы, сериалы и аниме, совместный просмотр\nExec=/opt/vzor/vzor %%U\nIcon=vzor\nCategories=AudioVideo;Video;Player;\nMimeType=x-scheme-handler/vzor;\nTerminal=false\n' \
+  > "$d/usr/share/applications/com.nanomolydev.vzor.desktop"
 cp ../brand/vzor-icon.svg "$d/usr/share/icons/hicolor/scalable/apps/vzor.svg"
 cp ../brand/vzor-icon-256.png "$d/usr/share/icons/hicolor/256x256/apps/vzor.png"
 cat > "$d/DEBIAN/control" <<CTL

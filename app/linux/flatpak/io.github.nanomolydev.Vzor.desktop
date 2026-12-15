@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Vzor
+Comment=Films, series and anime, watch together
+Comment[ru]=Фильмы, сериалы и аниме, совместный просмотр
+Exec=vzor %U
+Icon=io.github.nanomolydev.Vzor
+Categories=AudioVideo;Video;Player;
+Keywords=films;series;anime;player;watch together;фильмы;сериалы;аниме;
+MimeType=x-scheme-handler/vzor;
+StartupWMClass=com.nanomolydev.vzor
+Terminal=false

@@ -1,0 +1,37 @@
+# Flatpak of the Linux build (.github/flatpak-build.sh fills @RUNTIME@ and the source).
+# The same folder as Vzor-linux-x64.tar.gz (mpv and its libraries inside) into /app/vzor; GTK and
+# WebKitGTK 4.1 (vzor-web, the site's pages) come from the GNOME runtime.
+app-id: io.github.nanomolydev.Vzor
+runtime: org.gnome.Platform
+runtime-version: '@RUNTIME@'
+sdk: org.gnome.Sdk
+command: vzor
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.ScreenSaver
+modules:
+  - name: vzor
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/vzor /app/bin
+      - cp -a bundle/. /app/vzor/
+      - ln -s /app/vzor/vzor /app/bin/vzor
+      - install -Dm644 io.github.nanomolydev.Vzor.desktop /app/share/applications/io.github.nanomolydev.Vzor.desktop
+      - install -Dm644 io.github.nanomolydev.Vzor.metainfo.xml /app/share/metainfo/io.github.nanomolydev.Vzor.metainfo.xml
+      - install -Dm644 vzor-icon.svg /app/share/icons/hicolor/scalable/apps/io.github.nanomolydev.Vzor.svg
+      - install -Dm644 vzor-icon-256.png /app/share/icons/hicolor/256x256/apps/io.github.nanomolydev.Vzor.png
+    sources:
+      - @BUNDLE@
+      - type: file
+        path: io.github.nanomolydev.Vzor.desktop
+      - type: file
+        path: io.github.nanomolydev.Vzor.metainfo.xml
+      - type: file
+        path: vzor-icon.svg
+      - type: file
+        path: vzor-icon-256.png

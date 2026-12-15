@@ -74,7 +74,7 @@ Version: $ver
 Architecture: amd64
 Maintainer: nanomolydev <nanomolydev@users.noreply.github.com>
 Installed-Size: $(du -sk "$d" | cut -f1)
-Depends: libc6 (>= 2.35), libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0, libasound2 | libasound2t64
+Depends: libc6 (>= 2.35), libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0, libasound2 | libasound2t64, libjack-jackd2-0 | libjack0
 Recommends: libpulse0
 Section: video
 Priority: optional

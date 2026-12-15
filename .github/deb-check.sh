@@ -22,7 +22,7 @@ need 'dpkg -s vzor | grep -q "Status: install ok installed"' "vzor $(dpkg-query 
 need '[ "$(readlink -f /usr/bin/vzor)" = /opt/vzor/vzor ]' '/usr/bin/vzor'
 need '[ -f /usr/share/applications/com.nanomolydev.vzor.desktop ] && [ -f /usr/share/icons/hicolor/scalable/apps/vzor.svg ]' 'menu entry and icon'
 need '[ -f /opt/vzor/lib/libapp.so ] && [ -f /opt/vzor/lib/libvzortorrent.so ]' 'app code and the torrent engine'
-missing=$( (ldd /opt/vzor/vzor; ldd /opt/vzor/vzor-web 2>/dev/null; for l in /opt/vzor/lib/*.so*; do ldd "$l"; done) | grep 'not found' | sort -u || true)
+missing=$(for f in /opt/vzor/vzor /opt/vzor/vzor-web /opt/vzor/lib/*.so*; do [ -f "$f" ] && ldd "$f" 2>/dev/null | grep 'not found' | sed "s#^#$(basename "$f"): #"; done | sort -u || true)
 need '[ -z "$missing" ]' "all libraries found${missing:+: $missing}"
 apt-get remove -yq vzor >/dev/null
 need '[ ! -e /opt/vzor/vzor ]' 'removed'

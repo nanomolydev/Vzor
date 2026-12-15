@@ -28,7 +28,7 @@ cd "$w"
 flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo build "$id.yml" 2>&1 | tail -5
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "$out/Vzor-linux-x86_64.flatpak" "$id"
 flatpak install --user -y --noninteractive "$out/Vzor-linux-x86_64.flatpak" >/dev/null
-missing=$(flatpak run --command=sh "$id" -c 'ldd /app/vzor/vzor; ldd /app/vzor/vzor-web 2>/dev/null; for l in /app/vzor/lib/*.so*; do ldd "$l"; done' | grep 'not found' | sort -u || true)
+missing=$(flatpak run --command=sh "$id" -c 'for f in /app/vzor/vzor /app/vzor/vzor-web /app/vzor/lib/*.so*; do [ -f "$f" ] && ldd "$f" 2>/dev/null | grep "not found" | sed "s#^#$(basename "$f"): #"; done' | sort -u || true)
 if [ -n "$missing" ]; then echo "FAILED: libraries not found in the sandbox:"; echo "$missing"; exit 1; fi
 echo "ok: all libraries resolve in the sandbox"
 flatpak run --command=sh "$id" -c 'ls /app/vzor/lib/libapp.so /app/vzor/lib/libvzortorrent.so /app/bin/vzor'

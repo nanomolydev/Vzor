@@ -38,7 +38,9 @@ DEFS=$(grep -m1 INTERFACE_COMPILE_DEFINITIONS "$T" | sed 's/^[^"]*"//; s/"[^"]*$
   | grep -v '[$<>]' | grep . | sed 's/^/-D/' | tr '\n' ' ')  # -D: Git Bash would take /D for a path
 echo "libtorrent definitions: $DEFS"
 ls "$INST/lib"
-cl //nologo //O2 //EHsc //std:c++17 //MT //LD //DTORRENT_BRIDGE_EXPORTS $DEFS //I"$INST/include" //I"$BOOST" \
-  torrent_bridge.cpp "$INST/lib/torrent-rasterbar.lib" ws2_32.lib iphlpapi.lib mswsock.lib advapi32.lib \
-  dbghelp.lib crypt32.lib bcrypt.lib //Fe"$OUT/vzortorrent.dll" //link //NOLOGO
+# Windows paths for cl (Git Bash would hand it /c/Users/..., which it can't read), dash options.
+W() { cygpath -m "$1"; }
+cl -nologo -O2 -EHsc -std:c++17 -MT -LD -DTORRENT_BRIDGE_EXPORTS $DEFS -I"$(W "$INST/include")" -I"$(W "$BOOST")" \
+  torrent_bridge.cpp "$(W "$INST/lib/torrent-rasterbar.lib")" ws2_32.lib iphlpapi.lib mswsock.lib advapi32.lib \
+  dbghelp.lib crypt32.lib bcrypt.lib -Fe"$(W "$OUT/vzortorrent.dll")" -link -NOLOGO
 ls -la "$OUT"

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vzor для Mac, Windows и Linux: скачать и установить</title>
-<meta name="description" content="Скачать Vzor для компьютера: Mac (DMG, PKG), Windows (ZIP) и Linux (AppImage). Фильмы, сериалы и аниме без рекламы сайта, картинка в картинке, совместный просмотр.">
+<meta name="description" content="Скачать Vzor для компьютера: Mac (DMG, PKG), Windows (установщик, ZIP) и Linux (AppImage). Фильмы, сериалы и аниме без рекламы сайта, картинка в картинке, совместный просмотр.">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#0D0D0F">
 <link rel="canonical" href="https://nanomolydev.github.io/Vzor/computer/">
@@ -16,7 +16,7 @@
 <meta property="og:locale" content="ru_RU">
 <meta property="og:site_name" content="Vzor">
 <meta property="og:title" content="Vzor для Mac, Windows и Linux: скачать и установить">
-<meta property="og:description" content="Скачать Vzor для компьютера: Mac (DMG, PKG), Windows (ZIP) и Linux (AppImage). Фильмы, сериалы и аниме без рекламы сайта, картинка в картинке, совместный просмотр.">
+<meta property="og:description" content="Скачать Vzor для компьютера: Mac (DMG, PKG), Windows (установщик, ZIP) и Linux (AppImage). Фильмы, сериалы и аниме без рекламы сайта, картинка в картинке, совместный просмотр.">
 <meta property="og:url" content="https://nanomolydev.github.io/Vzor/computer/">
 <meta property="og:image" content="https://nanomolydev.github.io/Vzor/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -45,10 +45,13 @@
   </ol>
 
   <h2>Windows</h2>
-  <div class="btns"><a class="btn primary" href="https://github.com/nanomolydev/Vzor/releases/download/flutter-latest/Vzor-windows.zip">Скачать .zip</a></div>
+  <div class="btns"><a class="btn primary" href="https://github.com/nanomolydev/Vzor/releases/download/flutter-latest/Vzor-windows-setup.exe">Скачать установщик</a><a class="btn" href="https://github.com/nanomolydev/Vzor/releases/download/flutter-latest/Vzor-windows.zip">Архив .zip</a></div>
+  <p>Или одной командой в PowerShell (правый клик по «Пуску», «Терминал»):</p>
+  <p><code>irm https://nanomolydev.github.io/Vzor/install.ps1 | iex</code></p>
   <ol>
-    <li>Распакуй архив в любую папку.</li>
-    <li>Запусти <code>vzor.exe</code>. Если Windows покажет «Windows защитила ваш компьютер», нажми «Подробнее» и «Выполнить в любом случае».</li>
+    <li>Установщик ставит Vzor без прав администратора, добавляет в меню «Пуск» и в «Приложения» (оттуда же удаляется).</li>
+    <li>Если Windows покажет «Windows защитила ваш компьютер», нажми «Подробнее» и «Выполнить в любом случае». Команда в PowerShell этого окна не вызывает.</li>
+    <li>Архив: распакуй в любую папку и запусти <code>vzor.exe</code>.</li>
   </ol>
 
   <h2>Linux</h2>

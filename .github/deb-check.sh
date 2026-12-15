@@ -21,7 +21,7 @@ need() { if eval "$1"; then echo "ok: $2"; else echo "FAILED: $2"; exit 1; fi; }
 need 'dpkg -s vzor | grep -q "Status: install ok installed"' "vzor $(dpkg-query -W -f='${Version}' vzor) installed by apt"
 need '[ "$(readlink -f /usr/bin/vzor)" = /opt/vzor/vzor ]' '/usr/bin/vzor'
 need '[ -f /usr/share/applications/com.nanomolydev.vzor.desktop ] && [ -f /usr/share/icons/hicolor/scalable/apps/vzor.svg ]' 'menu entry and icon'
-need '[ -f /opt/vzor/data/app.so ] && [ -f /opt/vzor/lib/libvzortorrent.so ]' 'app code and the torrent engine'
+need '[ -f /opt/vzor/lib/libapp.so ] && [ -f /opt/vzor/lib/libvzortorrent.so ]' 'app code and the torrent engine'
 missing=$( (ldd /opt/vzor/vzor; ldd /opt/vzor/vzor-web 2>/dev/null; for l in /opt/vzor/lib/*.so*; do ldd "$l"; done) | grep 'not found' | sort -u || true)
 need '[ -z "$missing" ]' "all libraries found${missing:+: $missing}"
 apt-get remove -yq vzor >/dev/null

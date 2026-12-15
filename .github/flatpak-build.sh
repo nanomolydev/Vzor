@@ -31,5 +31,5 @@ flatpak install --user -y --noninteractive "$out/Vzor-linux-x86_64.flatpak" >/de
 missing=$(flatpak run --command=sh "$id" -c 'ldd /app/vzor/vzor; ldd /app/vzor/vzor-web 2>/dev/null; for l in /app/vzor/lib/*.so*; do ldd "$l"; done' | grep 'not found' | sort -u || true)
 if [ -n "$missing" ]; then echo "FAILED: libraries not found in the sandbox:"; echo "$missing"; exit 1; fi
 echo "ok: all libraries resolve in the sandbox"
-flatpak run --command=sh "$id" -c 'ls /app/vzor/data/app.so /app/vzor/lib/libvzortorrent.so /app/bin/vzor'
+flatpak run --command=sh "$id" -c 'ls /app/vzor/lib/libapp.so /app/vzor/lib/libvzortorrent.so /app/bin/vzor'
 ls -l "$out/Vzor-linux-x86_64.flatpak"

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Android: the APK for both processors ($1) into $2 as Vzor-android-universal.apk, and cut from it
-# one per processor (Vzor-android-arm64.apk, Vzor-android-armv7.apk): the other processor's native
+# Android: the APK for both processors ($1) into $2 as Vzor-android-universal.apk (x86 left out), and
+# cut from it one per processor (Vzor-android-arm64.apk, Vzor-android-armv7.apk): the other processor's native
 # libraries taken out, then aligned and signed again with the same key (the build's debug key, as
 # the release is signed). The app's own code is the very same file in each, so Shorebird's patches
 # apply to all three.
@@ -14,18 +14,23 @@ if [ -n "${VZOR_KEYSTORE:-}" ] && [ -f "$VZOR_KEYSTORE" ]; then
 else
   SIGN=(--ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey)
 fi
-cp "$src" "$out/Vzor-android-universal.apk"
-cut() {  # cut <abi to drop> <name>
-  local t; t=$(mktemp -d)
+# x86 goes from all of them: --target-platform leaves out only Flutter's own x86 libraries, the
+# plugins (mpv, WebRTC...) brought theirs anyway, 33 MB that no phone or TV uses (2.9.19's test).
+cut() {  # cut <name> <abi to drop>...
+  local t name=$1; shift; t=$(mktemp -d)
   cp "$src" "$t/in.apk"
-  zip -q -d "$t/in.apk" "lib/$1/*" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.MF" >/dev/null || true
+  local pats=()
+  for a in x86 x86_64 "$@"; do pats+=("lib/$a/*"); done
+  zip -q -d "$t/in.apk" "${pats[@]}" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.MF" >/dev/null || true
   "$BT/zipalign" -p -f 4 "$t/in.apk" "$t/aligned.apk"
-  "$BT/apksigner" sign "${SIGN[@]}" --out "$out/$2" "$t/aligned.apk"
-  "$BT/apksigner" verify "$out/$2"
+  "$BT/apksigner" sign "${SIGN[@]}" --out "$out/$name" "$t/aligned.apk"
+  "$BT/apksigner" verify "$out/$name"
+  rm -f "$out/$name.idsig"
   rm -rf "$t"
 }
-cut armeabi-v7a Vzor-android-arm64.apk
-cut arm64-v8a Vzor-android-armv7.apk
+cut Vzor-android-universal.apk
+cut Vzor-android-arm64.apk armeabi-v7a
+cut Vzor-android-armv7.apk arm64-v8a
 ls -la "$out"
 "$BT/apksigner" verify --print-certs "$out/Vzor-android-arm64.apk" | grep -i "certificate dn" | head -1
 unzip -l "$out/Vzor-android-arm64.apk" | grep -c 'lib/arm64-v8a/' || true

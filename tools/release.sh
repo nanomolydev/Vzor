@@ -17,6 +17,8 @@ export HOME=/Users/emil
 unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY all_proxy ALL_PROXY
 REPO=nanomolydev/Vzor
 T0=$(date +%s)
+# Uploads from here break off now and then: a few tries each.
+up() { for t in 1 2 3 4 5; do gh release upload "$@" && return 0; echo "upload failed ($t), again" >&2; sleep 10; done; return 1; }
 
 [ "$(git rev-parse --abbrev-ref HEAD)" = beta ] || { echo "Run it on the beta branch." >&2; exit 1; }
 git diff --quiet && git diff --cached --quiet || { echo "Uncommitted changes: commit them on beta first." >&2; exit 1; }
@@ -70,7 +72,7 @@ mv /Applications/Vzor.app /tmp/Vzor-old.app
 ditto "$NEW" /Applications/Vzor.app
 env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY -u NODE_USE_ENV_PROXY open -a /Applications/Vzor.app
 
-gh release upload flutter-latest -R "$REPO" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg" --clobber
+up flutter-latest -R "$REPO" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg" --clobber
 tools/release-numbered.sh "$ver" "$OUT/Vzor-ios-unsigned.ipa" "$OUT/Vzor-macos.dmg" "$OUT/Vzor-macos.pkg"
 gh release download flutter-latest -R "$REPO" -p latest.json -O "$OUT/old.json" --clobber 2>/dev/null || echo '{}' > "$OUT/old.json"
 VER="$ver" NOTES="$notes" O="$OUT" python3 - <<'PY'
@@ -82,7 +84,7 @@ plats['ios'] = plats['macos'] = os.environ['VER']
 json.dump({'version': old.get('version', os.environ['VER']), 'notes': os.environ['NOTES'], 'platforms': plats},
           open(o + '/latest.json', 'w'), ensure_ascii=False)
 PY
-gh release upload flutter-latest -R "$REPO" "$OUT/latest.json" --clobber
+up flutter-latest -R "$REPO" "$OUT/latest.json" --clobber
 gh release edit flutter-latest -R "$REPO" --title "Обновления Vzor (сейчас $ver)" --latest=false >/dev/null
 
 # The LiveContainer source, on main through the API (this checkout stays on beta).

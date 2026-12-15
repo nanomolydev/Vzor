@@ -17,5 +17,5 @@ done
 gh release view "v$ver" -R "$REPO" >/dev/null 2>&1 ||
   gh release create "v$ver" -R "$REPO" --target main --title "Vzor $ver" --latest \
     --notes "Vzor $ver. Файлы для всех устройств; приложение обновляется само." >/dev/null
-gh release upload "v$ver" -R "$REPO" "$dir"/* --clobber
+for t in 1 2 3 4 5; do gh release upload "v$ver" -R "$REPO" "$dir"/* --clobber && break; echo "upload failed ($t), again" >&2; sleep 10; done
 echo "Release v$ver: $(ls "$dir" | tr '\n' ' ')"

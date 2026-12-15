@@ -63,8 +63,7 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release download "v$RELEASE" -R "$GITHUB_REPOSITORY" -p "Vzor-$RELEASE-windows.zip" -D "$RUNNER_TEMP"
-          mkdir -p build/windows/x64/runner/Release
-          unzip -q "$RUNNER_TEMP/Vzor-$RELEASE-windows.zip" -d build/windows/x64/runner/Release
+          pwsh -NoProfile -Command "Expand-Archive -Path '$RUNNER_TEMP/Vzor-$RELEASE-windows.zip' -DestinationPath build/windows/x64/runner/Release -Force"
           ls build/windows/x64/runner/Release
       - name: Zip and installer
         shell: pwsh

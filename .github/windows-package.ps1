@@ -31,7 +31,7 @@ if (-not (Test-Path $iscc)) {
   $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 }
 $icon = Join-Path $PSScriptRoot '..\app\windows\runner\resources\app_icon.ico'
-& $iscc /Q "/DVer=$Version" "/DSrc=$Src" "/DOut=$Out" "/DIcon=$((Resolve-Path $icon).Path)" (Join-Path $PSScriptRoot 'windows-setup.iss')
+& $iscc /Q "/DVzorVer=$Version" "/DVzorSrc=$Src" "/DVzorOut=$Out" "/DVzorIcon=$((Resolve-Path $icon).Path)" (Join-Path $PSScriptRoot 'windows-setup.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 if ($Name -ne 'Vzor') { Move-Item -Force (Join-Path $Out 'Vzor-windows-setup.exe') (Join-Path $Out "$Name-windows-setup.exe") }
 Get-ChildItem $Out | Format-Table Name, Length

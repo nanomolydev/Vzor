@@ -1,5 +1,5 @@
 ; The Windows installer (Inno Setup 6), built by .github/windows-package.ps1:
-;   ISCC /DVer=2.9.20 /DSrc=<built app folder> /DOut=<output folder> /DIcon=<app_icon.ico> windows-setup.iss
+;   ISCC /DVzorVer=2.9.20 /DVzorSrc=<built app folder> /DVzorOut=<output folder> /DVzorIcon=<app_icon.ico> windows-setup.iss
 ; Installs for the current user only (no administrator prompt) into
 ; %LOCALAPPDATA%\Programs\Vzor, with a Start menu shortcut and an uninstaller in "Apps".
 ; A newer installer run over it replaces the files in place (same AppId); lists, history and
@@ -7,20 +7,20 @@
 ; The app's updater runs it as: Vzor-windows-setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /LAUNCH=1
 ; (/LAUNCH=1 opens Vzor again when the silent install finishes). winget runs it with /VERYSILENT.
 
-#ifndef Ver
-  #error Pass the version: /DVer=x.y.z
+#ifndef VzorVer
+  #error Pass the version: /DVzorVer=x.y.z
 #endif
 
 [Setup]
 AppId={{98EE938B-FB9D-4B4F-B0B9-87EB0E7E2D2E}
 AppName=Vzor
-AppVersion={#Ver}
-AppVerName=Vzor {#Ver}
+AppVersion={#VzorVer}
+AppVerName=Vzor {#VzorVer}
 AppPublisher=nanomolydev
 AppPublisherURL=https://nanomolydev.github.io/Vzor/
 AppSupportURL=https://github.com/nanomolydev/Vzor/issues
 AppUpdatesURL=https://github.com/nanomolydev/Vzor/releases
-VersionInfoVersion={#Ver}
+VersionInfoVersion={#VzorVer}
 DefaultDirName={localappdata}\Programs\Vzor
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -29,9 +29,9 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-OutputDir={#Out}
+OutputDir={#VzorOut}
 OutputBaseFilename=Vzor-windows-setup
-SetupIconFile={#Icon}
+SetupIconFile={#VzorIcon}
 UninstallDisplayIcon={app}\vzor.exe
 UninstallDisplayName=Vzor
 Compression=lzma2/max
@@ -53,7 +53,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\data"
 
 [Files]
-Source: "{#Src}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#VzorSrc}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Registry]
 ; vzor:// room links (lib/core/links.dart registers them on start): removed with the app.

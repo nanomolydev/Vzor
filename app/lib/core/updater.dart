@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -159,7 +160,9 @@ class Updater extends ChangeNotifier {
   String get _file => Platform.isIOS
       ? 'Vzor-ios-unsigned.ipa'
       : Platform.isAndroid
-          ? 'Vzor-android-arm64.apk'
+          // The APK for this processor (one per processor since 2.9.19; before, both names were
+          // the same file for all of them).
+          ? (Abi.current() == Abi.androidArm ? 'Vzor-android-armv7.apk' : 'Vzor-android-arm64.apk')
           : Platform.isMacOS
               ? 'Vzor-macos.dmg'
               : Platform.isWindows

@@ -20,9 +20,10 @@ T0=$(date +%s)
 # Uploads from here break off now and then: a few tries each.
 up() { for t in 1 2 3 4 5; do gh release upload "$@" && return 0; echo "upload failed ($t), again" >&2; sleep 10; done; return 1; }
 
-[ "$(git rev-parse --abbrev-ref HEAD)" = beta ] || { echo "Run it on the beta branch." >&2; exit 1; }
+# The full name: the short one is "heads/beta", the release tag "beta" having the same name.
+[ "$(git symbolic-ref HEAD)" = refs/heads/beta ] || { echo "Run it on the beta branch." >&2; exit 1; }
 git diff --quiet && git diff --cached --quiet || { echo "Uncommitted changes: commit them on beta first." >&2; exit 1; }
-git fetch -q origin main beta
+git fetch -q origin main refs/heads/beta
 git merge-base --is-ancestor origin/main HEAD || { echo "main has commits beta lacks: git merge origin/main into beta first." >&2; exit 1; }
 
 cur=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
@@ -39,7 +40,7 @@ git commit -q -m "$ver [skip ci]
 Released from beta.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-git push -q origin beta 2>&1 | grep -v -e moved -e Vzor.git || true
+git push -q origin refs/heads/beta:refs/heads/beta 2>&1 | grep -v -e moved -e Vzor.git || true
 git push -q origin HEAD:main 2>&1 | grep -v -e moved -e Vzor.git || true
 
 OUT=$(mktemp -d /tmp/vzrel.XXXXXX)

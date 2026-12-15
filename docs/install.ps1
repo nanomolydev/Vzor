@@ -13,7 +13,9 @@
   Write-Host 'Vzor: downloading...'
   Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing
   Write-Host 'Vzor: installing...'
-  $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LAUNCH=1' -Wait -PassThru
+  # Not -Wait: it would also wait for Vzor, which the installer opens at the end.
+  $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LAUNCH=1' -PassThru
+  $p.WaitForExit()
   Remove-Item $setup -ErrorAction SilentlyContinue
   if ($p.ExitCode -ne 0) { Write-Host "Vzor: the installer failed (code $($p.ExitCode))." -ForegroundColor Red; return }
   Write-Host 'Vzor: installed. Start menu: Vzor.' -ForegroundColor Green

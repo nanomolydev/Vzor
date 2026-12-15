@@ -29,11 +29,26 @@ android {
         versionName = flutter.versionName
     }
 
+    // Vzor's own key (GitHub secrets ANDROID_KEYSTORE_B64 / _PASSWORD, put in VZOR_KEYSTORE by the
+    // builds): every release with the same key, so a new version installs over the old one. Before,
+    // each build signed with a new debug key and Android refused the update.
+    val vzorKeystore = System.getenv("VZOR_KEYSTORE")
+    signingConfigs {
+        if (vzorKeystore != null && file(vzorKeystore).exists()) {
+            create("vzor") {
+                storeFile = file(vzorKeystore)
+                storeType = "pkcs12"
+                storePassword = System.getenv("VZOR_KEYSTORE_PASSWORD")
+                keyAlias = "vzor"
+                keyPassword = System.getenv("VZOR_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without the key (a build on a computer of one's own): the debug key, as before.
+            signingConfig = signingConfigs.findByName("vzor") ?: signingConfigs.getByName("debug")
         }
     }
 }

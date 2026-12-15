@@ -402,7 +402,9 @@ jobs:
           # its own under "platforms" (Platform.operatingSystem names, read by the app's updater).
           ver=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//; s/+.*//')
           gh release download flutter-latest -p latest.json -O old.json 2>/dev/null || echo '{}' > old.json
-          VER="$ver" NOTES="$(git log -1 --format=%s)" python3 - <<'PY'
+          # What changed, for people (release-notes.txt; the last commit's subject if there is none).
+          NOTES_TEXT="$(cat release-notes.txt 2>/dev/null || git log -1 --format=%s)"
+          VER="$ver" NOTES="$NOTES_TEXT" python3 - <<'PY'
           import json, os
           old = json.load(open('old.json'))
           names = ['android', 'ios', 'macos', 'windows', 'linux']

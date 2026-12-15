@@ -340,9 +340,19 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                         const Text('Перезапусти Vzor, чтобы применить. Скачивать ничего не нужно.',
                             maxLines: 2, style: TextStyle(fontSize: 12, color: AppColors.secondary))
                       else if (Updater.shared.available!.notes.isNotEmpty)
-                        Text(Updater.shared.available!.notes,
-                            maxLines: 2, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: AppColors.secondary)),
+                        // Two lines here; the whole list of what changed on a tap.
+                        GestureDetector(
+                          onTap: () => _whatsNew(context, Updater.shared.available!),
+                          child: Text.rich(
+                            TextSpan(children: [
+                              TextSpan(text: Updater.shared.available!.notes.split('\n').first),
+                              const TextSpan(text: '  Подробнее', style: TextStyle(color: AppColors.accent)),
+                            ]),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: AppColors.secondary),
+                          ),
+                        ),
                     ]),
                   ),
                   TextButton(
@@ -442,6 +452,43 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
 
 
 /// Applies a downloaded code patch: Android relaunches itself, elsewhere the app closes and is opened again.
+/// What changed in [u], all of it (the update banner shows two lines).
+void _whatsNew(BuildContext context, Update u) {
+  showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1C1C1E),
+    builder: (context) => SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Что нового в ${u.version}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        for (final line in u.notes.split('\n').where((l) => l.trim().isNotEmpty))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('•  ', style: TextStyle(color: AppColors.accent)),
+              Expanded(child: Text(line.trim(), style: const TextStyle(fontSize: 14, height: 1.35))),
+            ]),
+          ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
+            onPressed: () {
+              Navigator.pop(context);
+              Updater.shared.install();
+            },
+            child: const Text('Обновить'),
+          ),
+        ),
+      ]),
+    ),
+  );
+}
+
 Future<void> restartForPatch(BuildContext context) async {
   if (await Updater.shared.restart()) return;
   if (!context.mounted) return;

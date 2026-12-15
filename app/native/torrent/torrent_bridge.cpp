@@ -1372,14 +1372,16 @@ static bool serve_range(StreamEngine* s, TorrReader* reader, socket_t cli,
         }
 
         if (!have_it && side) {
-            // Wanted, after the player's: normal priority, no deadline, a few ahead; a piece the
-            // player already asked for keeps its higher priority.
-            for (int i = 0; i <= 4 && p + i <= s->end_piece; ++i) {
-                try {
-                    auto cur = s->handle.piece_priority(lt::piece_index_t(p + i));
-                    if (cur < lt::default_priority) s->handle.piece_priority(lt::piece_index_t(p + i), lt::default_priority);
-                } catch (...) {}
-            }
+            // Wanted only after the player's: the lowest priority, no deadline, one piece at a
+            // time, and only once the player is playing (at normal priority, five pieces each,
+            // three such readers made the player's jump take 110 s instead of 13, 15.12). A piece
+            // the player already asked for keeps its priority.
+            for (int w = 0; w < 300 && s->active.load() && s->stream_state.load() != LT_STREAM_READY; ++w)
+                std::this_thread::sleep_for(chr::milliseconds(100));
+            try {
+                auto cur = s->handle.piece_priority(lt::piece_index_t(p));
+                if (cur < lt::low_priority) s->handle.piece_priority(lt::piece_index_t(p), lt::low_priority);
+            } catch (...) {}
             std::unique_lock<std::mutex> lk(s->piece_mu);
             bool ok = s->piece_cv.wait_for(lk, chr::seconds(120), [&] {
                 return !s->active.load() || s->pieces_have.count(p) > 0;

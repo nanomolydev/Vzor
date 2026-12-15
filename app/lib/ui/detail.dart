@@ -108,6 +108,10 @@ class _DetailScreenState extends State<DetailScreen> {
         }
       });
       Library.shared.refresh(media, totalEpisodes: c.movie != null ? null : c.episodes.length);
+      // TORRENT: the releases of the season to be watched found and their file lists taken now,
+      // so pressing play skips that wait (see TorrentAuto.warm).
+      final resume = _resumeEpisode;
+      if (resume != null) TorrentAuto.warm(media, resume.season);
     } catch (e) {
       if (mounted && run == _streamsRun) setState(() => streamError = e);
     }

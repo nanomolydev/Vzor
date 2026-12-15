@@ -804,6 +804,38 @@ class TorrentAuto {
     return qualities(media, season);
   }
 
+  static final _warmed = <String>{};
+
+  /// While a title's page is looked at: its releases for [season] found and the best few given
+  /// their file lists ahead (nothing downloads: no file is wanted yet). Pressing play then skips
+  /// the 20-85 s of search and metadata, and the release with the most seeds wins instead of the
+  /// one that answered first (a 6-seed one played while the 550-seed one came 85 s late, 15.12).
+  static Future<void> warm(MediaItem media, int season) async {
+    if (!Torrents.supported || !_warmed.add('${media.url}|$season')) return;
+    try {
+      if (!await Torrents.shared.start()) return;
+      final all = await candidates(media.title, media.year, season);
+      _lists['${media.url}|$season'] = all;
+      for (final r in all) {
+        qualityOf[r.hash] = r.quality;
+      }
+      final top = ([...all]..sort((a, b) => b.weight.compareTo(a.weight))).take(4).toList();
+      Diag.log('torrent', 'warm', {'title': media.title, 'season': season, 'found': all.length, 'top': top.map((r) => r.seeds).toList()});
+      for (final r in top) {
+        unawaited(Torrents.shared.open(r).then((files) {
+          _files[r.hash] = files;
+          // Not played within 10 minutes: let go.
+          Timer(const Duration(minutes: 10), () {
+            if (!Torrents.shared._jobs.containsKey(r.hash) && !_users.containsKey(r.hash)) Torrents.shared.remove(r.hash);
+          });
+        }, onError: (Object _) {}));
+      }
+    } catch (e) {
+      _warmed.remove('${media.url}|$season');
+      Diag.log('torrent', 'warm-failed', {'error': '$e'});
+    }
+  }
+
   /// The dubs the found releases of this title and season have, the most common first.
   static List<String> dubs(MediaItem media, int season) {
     final l = _lists['${media.url}|$season'] ?? const <TorrentRelease>[];

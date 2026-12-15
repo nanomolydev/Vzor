@@ -31,9 +31,13 @@ if [ ! -f "$INST/lib/torrent-rasterbar.lib" ]; then
   cmake --build "$CACHE/build-windows-x64" --parallel 4 >/dev/null
   cmake --install "$CACHE/build-windows-x64" >/dev/null
 fi
-PC="$INST/lib/pkgconfig/libtorrent-rasterbar.pc"
-cat "$PC"
-DEFS=$(grep '^Cflags:' "$PC" | tr ' ' '\n' | grep '^-D' | sed 's/^-D/\/D/' | tr '\n' ' ')
+# The same definitions libtorrent was built with, or the ABI differs. MSVC builds have no
+# pkg-config file: CMake's exported target lists them (generator expressions left out).
+T=$(ls "$INST"/lib/cmake/LibtorrentRasterbar/LibtorrentRasterbarTargets.cmake)
+DEFS=$(grep -m1 INTERFACE_COMPILE_DEFINITIONS "$T" | sed 's/^[^"]*"//; s/"[^"]*$//' | tr ';' '\n' \
+  | grep -v '[$<>]' | grep . | sed 's/^/-D/' | tr '\n' ' ')  # -D: Git Bash would take /D for a path
+echo "libtorrent definitions: $DEFS"
+ls "$INST/lib"
 cl //nologo //O2 //EHsc //std:c++17 //MT //LD //DTORRENT_BRIDGE_EXPORTS $DEFS //I"$INST/include" //I"$BOOST" \
   torrent_bridge.cpp "$INST/lib/torrent-rasterbar.lib" ws2_32.lib iphlpapi.lib mswsock.lib advapi32.lib \
   dbghelp.lib crypt32.lib bcrypt.lib //Fe"$OUT/vzortorrent.dll" //link //NOLOGO

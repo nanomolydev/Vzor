@@ -2083,7 +2083,9 @@ TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
         // it (header-only is the libtorrent default and is weaker against
         // DPI). This is the actual ISP-throttling-bypass knob.
         sp.set_int (lt::settings_pack::allowed_enc_level, lt::settings_pack::pe_both);
-        sp.set_bool(lt::settings_pack::prefer_rc4,         false);
+        // Vzor: and preferred, or "both" settled on the plain stream: without a VPN the provider
+        // let 34 peers give 1-15 KB/s while its other filtering reset KINOGO's links (15.12).
+        sp.set_bool(lt::settings_pack::prefer_rc4,         true);
         sp.set_int (lt::settings_pack::mixed_mode_algorithm, lt::settings_pack::peer_proportional);
 
         // ── reciprocity boost ──

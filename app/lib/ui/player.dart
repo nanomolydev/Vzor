@@ -706,8 +706,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Measures where [from]'s scene at [at] is in [to], remembers it both ways and returns it. With
   /// an earlier measure of the pair it looks where that one says the scene should be, at its speed.
   Future<Fit?> _measure(Provider from, Provider to, double at) async {
-    // Never read a torrent beside the film (see _alignAfterSwitch): its stream broke.
-    if (from == Provider.torrent || to == Provider.torrent) return null;
     final k = _offKey(from, to);
     final notBefore = _measureFailed[k];
     if (notBefore != null && DateTime.now().isBefore(notBefore)) return null;
@@ -866,13 +864,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _alignAfterSwitch(Provider from, Duration at) async {
     final to = _myProv;
     if (to == null || to == from || party.active) return;
-    // Not on a torrent: its three probe reads (a minute and more around the place) took the
-    // bandwidth of the few seconds that were needed, the stream server dropped every reader, the
-    // jump to minute 36 failed and the player read the file from its start (15.12).
-    if (to == Provider.torrent || from == Provider.torrent) {
-      Diag.log('align', 'skipped', {'why': 'torrent'});
-      return;
-    }
     final o = current;
     final fit = await _measure(from, to, at.inMilliseconds / 1000);
     if (fit == null || !mounted || current != o) return;

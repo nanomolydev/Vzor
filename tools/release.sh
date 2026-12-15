@@ -31,7 +31,7 @@ curver=${cur%+*}; curbuild=${cur#*+}
 if [ "${RESUME:-}" = 1 ]; then
   # RESUME=1: the version already went up and out (an upload broke off): build and publish it again.
   ver=$curver; build=$curbuild
-  notes=$(git log -1 --format=%s HEAD~1 2>/dev/null | head -1)
+  notes=$(cat release-notes.txt 2>/dev/null || git log -1 --format=%s HEAD~1)
   echo "Release $ver ($build) again"
 else
 ver=${1:-$(echo "$curver" | awk -F. '{print $1"."$2"."$3+1}')}
@@ -39,7 +39,8 @@ build=$((curbuild + 1))
 echo "Release $ver ($build), was $cur"
 
 sed -i '' "s/^version: .*/version: $ver+$build/" app/pubspec.yaml
-notes=$(git log -1 --format=%s origin/main..HEAD 2>/dev/null | head -1)
+# What changed, for people: release-notes.txt (written for each release), else the last subject.
+notes=$(cat release-notes.txt 2>/dev/null || git log -1 --format=%s origin/main..HEAD | head -1)
 git add app/pubspec.yaml
 git commit -q -m "$ver [skip ci]
 

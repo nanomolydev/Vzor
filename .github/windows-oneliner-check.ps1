@@ -3,7 +3,10 @@
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Vzor'
 foreach ($shell in 'powershell.exe', 'pwsh.exe') {
-  & $shell -NoProfile -Command 'irm https://nanomolydev.github.io/Vzor/install.ps1 | iex'
+  # Must come back on its own while Vzor (opened by the installer) keeps running.
+  $job = Start-Job { & $using:shell -NoProfile -Command 'irm https://nanomolydev.github.io/Vzor/install.ps1 | iex' }
+  if (-not (Wait-Job $job -Timeout 300)) { throw "FAILED: $shell did not return within 5 minutes" }
+  Receive-Job $job
   if (-not (Test-Path (Join-Path $dir 'vzor.exe'))) { throw "FAILED: $shell did not install Vzor" }
   Write-Host "ok: installed by the one-command install in $shell"
   Get-Process vzor -ErrorAction SilentlyContinue | Stop-Process -Force

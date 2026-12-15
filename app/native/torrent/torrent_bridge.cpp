@@ -1227,7 +1227,7 @@ static bool wait_for_piece(StreamEngine* s, int piece, int timeout_ms,
 // Read piece data directly from libtorrent disk storage.
 // Like lt2http: storage()->readv() : reads downloaded piece data.
 static ReadResult read_piece_data(StreamEngine* s, int piece,
-                                  int timeout_ms = 5000, int gen = -1) {
+                                  int timeout_ms = 5000, int gen = -1, bool side = false) {
     if (gen < 0) gen = s->seek_generation.load();
 
     // Check hot piece cache first : instant for re-reads
@@ -1265,7 +1265,7 @@ static ReadResult read_piece_data(StreamEngine* s, int piece,
     if (s->read_cv.wait_for(lk, chr::milliseconds(timeout_ms),
             [&]{ return !s->active.load()
                      || s->read_results.count(piece) > 0
-                     || s->seek_generation.load() != gen; })) {
+                     || (!side && s->seek_generation.load() != gen); })) {
         auto it = s->read_results.find(piece);
         if (it != s->read_results.end()) {
             ReadResult r = std::move(it->second);
@@ -1331,13 +1331,18 @@ static int send_all(socket_t sock, const char* data, int len) {
 // For each piece: wait until downloaded (have_piece), read via read_piece,
 // send to socket. Only prioritize current piece + 2 ahead.
 // This eliminates the complex async cache pipeline that caused seek delays.
+// Vzor: [side] is a reader beside the player (the app's dub alignment, "?side=1" in its link): it
+// neither moves the player's place nor gives up when the player jumps, and asks for its pieces
+// without deadlines, so the player's own come first. Before, every such read counted as the
+// player's jump: the player's reader was dropped, its jump to minute 36 failed and it read the
+// file from the start (15.12).
 static bool serve_range(StreamEngine* s, TorrReader* reader, socket_t cli,
-                        int64_t range_start, int64_t range_end) {
+                        int64_t range_start, int64_t range_end, bool side = false) {
     int my_gen = s->seek_generation.load();
     int64_t cursor = range_start;
-    TB_LOG("serve_range: start=%lld end=%lld gen=%d", (long long)range_start, (long long)range_end, my_gen);
+    TB_LOG("serve_range: start=%lld end=%lld gen=%d side=%d", (long long)range_start, (long long)range_end, my_gen, side ? 1 : 0);
 
-    bool is_tail = (range_start > s->file_size - s->piece_length * 10);
+    bool is_tail = side || (range_start > s->file_size - s->piece_length * 10);
 
     if (!is_tail) {
         reader->offset = range_start;
@@ -1346,7 +1351,7 @@ static bool serve_range(StreamEngine* s, TorrReader* reader, socket_t cli,
     }
 
     while (cursor <= range_end && s->active.load()) {
-        if (s->seek_generation.load() != my_gen) return false;
+        if (!side && s->seek_generation.load() != my_gen) return false;
 
         int p = std::clamp(s->byte_to_piece(cursor), s->start_piece, s->end_piece);
 
@@ -1366,7 +1371,21 @@ static bool serve_range(StreamEngine* s, TorrReader* reader, socket_t cli,
             have_it = s->pieces_have.count(p) > 0;
         }
 
-        if (!have_it) {
+        if (!have_it && side) {
+            // Wanted, after the player's: normal priority, no deadline, a few ahead; a piece the
+            // player already asked for keeps its higher priority.
+            for (int i = 0; i <= 4 && p + i <= s->end_piece; ++i) {
+                try {
+                    auto cur = s->handle.piece_priority(lt::piece_index_t(p + i));
+                    if (cur < lt::default_priority) s->handle.piece_priority(lt::piece_index_t(p + i), lt::default_priority);
+                } catch (...) {}
+            }
+            std::unique_lock<std::mutex> lk(s->piece_mu);
+            bool ok = s->piece_cv.wait_for(lk, chr::seconds(120), [&] {
+                return !s->active.load() || s->pieces_have.count(p) > 0;
+            });
+            if (!ok || !s->active.load() || s->pieces_have.count(p) == 0) return false;
+        } else if (!have_it) {
             // Wider deadline pipeline: current + 16 pieces with stagger.
             // The deadline picker orders by deadline, so i=0 still gets
             // priority : the extra entries just keep peer request queues
@@ -1416,7 +1435,7 @@ static bool serve_range(StreamEngine* s, TorrReader* reader, socket_t cli,
         // ── piece is downloaded : read data directly via read_piece ──
         // Like lt2http: storage()->readv(b, p, offset, ...)
         // We use read_piece_data which does read_piece → waits for data
-        ReadResult rd = read_piece_data(s, p, 10000, my_gen);
+        ReadResult rd = read_piece_data(s, p, 10000, my_gen, side);
         if (!rd.ok || rd.data.empty()) {
             TB_LOG("serve_range: read_piece_data FAILED piece=%d", p);
             return false;
@@ -1472,6 +1491,8 @@ static bool serve_range(StreamEngine* s, TorrReader* reader, socket_t cli,
             reader->last_access = TorrReader::now_unix();
             s->read_head.store(cursor);
         }
+
+        if (side) continue;  // the rest is the player's own bookkeeping
 
         if (s->stream_state.load() != LT_STREAM_READY)
             s->stream_state.store(LT_STREAM_READY);
@@ -1615,9 +1636,11 @@ static void handle_connection(StreamEngine* s, socket_t cli, int reader_id) {
             // connections (unlike batch-resetting ALL pieces to dont_download).
             int64_t old_head = s->read_head.load();
             bool is_tail_req = (rstart > fsz - s->piece_length * 10);
+            // Vzor: a reader beside the player (see serve_range): never a jump of the player.
+            const bool side_req = req.substr(0, req.find("\r\n")).find("side=1") != std::string::npos;
             TB_LOG("handle_conn: rstart=%lld rend=%lld old_head=%lld is_tail=%d",
                    (long long)rstart, (long long)rend, (long long)old_head, is_tail_req?1:0);
-            if (!is_tail_req && old_head > 0 && std::abs(rstart - old_head) > 65536) {
+            if (!side_req && !is_tail_req && old_head > 0 && std::abs(rstart - old_head) > 65536) {
                 int new_gen = s->seek_generation.fetch_add(1) + 1;
                 TB_LOG("SEEK DETECTED: old_head=%lld new_pos=%lld seek_piece=%d gen=%d",
                        (long long)old_head, (long long)rstart,
@@ -1723,7 +1746,7 @@ static void handle_connection(StreamEngine* s, socket_t cli, int reader_id) {
 
             if (is_get) {
                 TB_LOG("handle_conn: calling serve_range rstart=%lld rend=%lld", (long long)rstart, (long long)rend);
-                bool sr_ok = serve_range(s, reader, cli, rstart, rend);
+                bool sr_ok = serve_range(s, reader, cli, rstart, rend, side_req);
                 TB_LOG("handle_conn: serve_range returned %d", (int)sr_ok);
                 if (!sr_ok) goto cleanup;
             }

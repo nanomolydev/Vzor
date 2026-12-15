@@ -635,6 +635,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final low = _kinotonLow(key: key);
       if (low != null) return low;
     }
+    // The torrent: straight from its stream server, marked as a reader beside the player, so the
+    // player's own reading and jumps go on (it dropped them, and the film was read from the start).
+    if (p == Provider.torrent) {
+      final t = _torrent;
+      if (t == null) return null;
+      final id = _playingProv == p ? player.state.track.audio.id : 'auto';
+      return AlignSource('${t.url}?side=1', const {}, audio: id == 'auto' || id == 'no' ? null : id);
+    }
     // CCDN: every dub is a track of the same file; the one asked for by its number.
     final ti = p == Provider.collaps ? _dubIndex(p, key) : -1;
     final track = ti >= 0 ? '${ti + 1}' : null;

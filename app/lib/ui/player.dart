@@ -3008,11 +3008,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           VideoFit.stretch => BoxFit.fill,
                           _ => BoxFit.contain,
                         },
-                        aspectRatio: switch (fit) {
-                          VideoFit.wide => 16 / 9,
-                          VideoFit.square => 4 / 3,
-                          _ => null,
-                        },
                       ),
                     ),
                     ),

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -97,6 +98,35 @@ class RatingBadge extends StatelessWidget {
       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
       child: Text(r.toStringAsFixed(1), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
     );
+  }
+}
+
+/// Focus frames only after the arrows or Tab were pressed, gone at the next tap or click. Flutter
+/// counts a Mac's mouse as "keyboard" use: every click left an orange frame and an orange shade
+/// on what was clicked (15.12).
+class KeyNav {
+  static bool _started = false;
+  static final _keys = {
+    LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.tab,
+  };
+
+  static void init() {
+    if (_started) return;
+    _started = true;
+    _set(false);
+    HardwareKeyboard.instance.addHandler((e) {
+      if (e is KeyDownEvent && _keys.contains(e.logicalKey)) _set(true);
+      return false;
+    });
+    GestureBinding.instance.pointerRouter.addGlobalRoute((e) {
+      if (e is PointerDownEvent) _set(false);
+    });
+  }
+
+  static void _set(bool keys) {
+    final want = keys ? FocusHighlightStrategy.alwaysTraditional : FocusHighlightStrategy.alwaysTouch;
+    if (FocusManager.instance.highlightStrategy != want) FocusManager.instance.highlightStrategy = want;
   }
 }
 

@@ -55,6 +55,7 @@ Future<void> main(List<String> args) async {
   await FloatWindow.init();
   await Diag.start();
   Pip.init();
+  KeyNav.init();
   if (OldId.result != null) Diag.log('app', 'old-id', OldId.result!);
   // Errors nobody caught go to the log too: a screen that failed to build was only a blank one.
   final shown = FlutterError.onError;
@@ -124,6 +125,11 @@ class VzorApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,
+        // Presses shade white, not in the accent: an orange flash on every button looked odd.
+        splashColor: const Color(0x1AFFFFFF),
+        highlightColor: const Color(0x0FFFFFFF),
+        hoverColor: const Color(0x0AFFFFFF),
+        focusColor: const Color(0x1FFFFFFF),
         scaffoldBackgroundColor: AppColors.bg,
         canvasColor: AppColors.bg,
         appBarTheme: const AppBarTheme(

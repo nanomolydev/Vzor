@@ -28,6 +28,12 @@ git merge-base --is-ancestor origin/main HEAD || { echo "main has commits beta l
 
 cur=$(grep -m1 '^version:' app/pubspec.yaml | sed 's/version: *//')
 curver=${cur%+*}; curbuild=${cur#*+}
+if [ "${RESUME:-}" = 1 ]; then
+  # RESUME=1: the version already went up and out (an upload broke off): build and publish it again.
+  ver=$curver; build=$curbuild
+  notes=$(git log -1 --format=%s HEAD~1 2>/dev/null | head -1)
+  echo "Release $ver ($build) again"
+else
 ver=${1:-$(echo "$curver" | awk -F. '{print $1"."$2"."$3+1}')}
 build=$((curbuild + 1))
 echo "Release $ver ($build), was $cur"
@@ -42,6 +48,7 @@ Released from beta.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push -q origin refs/heads/beta:refs/heads/beta 2>&1 | grep -v -e moved -e Vzor.git || true
 git push -q origin HEAD:main 2>&1 | grep -v -e moved -e Vzor.git || true
+fi
 
 OUT=$(mktemp -d /tmp/vzrel.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
@@ -107,5 +114,5 @@ gh api -X PUT "repos/$REPO/contents/apps-flutter.json" -f message="apps-flutter.
 git pull -q --rebase origin main 2>/dev/null || true   # beta takes the source update too
 echo "iPhone and Mac $ver are out: $(( $(date +%s) - T0 )) s"
 
-gh workflow run flutter.yml -R "$REPO" --ref main -f platforms="android windows linux"
+[ "${RESUME:-}" = 1 ] || gh workflow run flutter.yml -R "$REPO" --ref main -f platforms="android windows linux"
 echo "Build Vzor started for Android, Windows, Linux (~10 min)."

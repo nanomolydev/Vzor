@@ -69,6 +69,22 @@ class SiteClient {
           ]),
           action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
         ),
+        // The site's counters: Yandex Metrica with Webvisor records every change of the page and
+        // kept the hidden tabs busy (a weak TV box felt it everywhere). Nothing here needs them; the
+        // Cloudflare check is on challenges.cloudflare.com and stays. One rule each: WebKit's
+        // filters take no "a|b".
+        for (final host in const [
+          r'mc\.yandex\.',
+          r'mc\.webvisor\.',
+          r'counter\.yadro\.ru',
+          r'static\.cloudflareinsights\.com',
+          r'googletagmanager\.com',
+          r'google-analytics\.com',
+        ])
+          ContentBlocker(
+            trigger: ContentBlockerTrigger(urlFilter: '^https?://[^/]*$host'),
+            action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+          ),
       ];
 
   Future<_Loader> _acquire() async {

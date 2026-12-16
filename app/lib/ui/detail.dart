@@ -30,6 +30,15 @@ class _DetailScreenState extends State<DetailScreen> {
   Object? streamError;
   bool loadingStreams = false;
   int season = 0;
+  /// On a TV the remote starts on the play button, once it can be pressed.
+  final _playFocus = FocusNode(debugLabel: 'play');
+  bool _playFocused = false;
+
+  @override
+  void dispose() {
+    _playFocus.dispose();
+    super.dispose();
+  }
 
   String get url => widget.item.url;
 
@@ -372,6 +381,12 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         );
+    if (Orientation2.tv && resume != null && !_playFocused) {
+      _playFocused = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) _playFocus.requestFocus();
+      });
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
@@ -383,6 +398,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
+              focusNode: _playFocus,
               onPressed: resume == null ? null : () => _play(resume),
               icon: loadingStreams
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))

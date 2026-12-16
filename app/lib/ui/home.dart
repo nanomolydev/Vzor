@@ -207,7 +207,10 @@ class _HeroPagerState extends State<HeroPager> {
           onPageChanged: (i) => setState(() => index = i),
           itemBuilder: (c, i) {
             final item = widget.items[i];
-            return GestureDetector(
+            // Only the page on screen takes the focus, not its neighbours at the edges.
+            return ExcludeFocus(
+              excluding: i != index,
+              child: GestureDetector(
               onTap: () => openMedia(context, item),
               child: Stack(fit: StackFit.expand, children: [
                 NetImage(item.poster, fallback: item.thumb, fit: BoxFit.cover),
@@ -265,6 +268,7 @@ class _HeroPagerState extends State<HeroPager> {
                   ]),
                 ),
               ]),
+              ),
             );
           },
         ),

@@ -93,6 +93,7 @@ Future<void> main(List<String> args) async {
     // Linux: the system's libmpv in use (main.cc), or "bundled".
     if (Platform.isLinux) 'mpv': Platform.environment['VZOR_MPV'],
   });
+  await Orientation2.detect();
   Orientation2.app();
   runApp(const VzorApp());
   if (AutoTest.on) {
@@ -279,11 +280,16 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  // Hidden tabs stay built but out of reach of the remote: Offstage alone leaves them focusable,
+  // so the arrows wandered into them (the login field of the profile tab opened the keyboard).
   Widget _tab(int i, Widget root) => Offstage(
         offstage: tab != i,
-        child: TickerMode(
-          enabled: tab == i,
-          child: Navigator(key: keys[i], onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root)),
+        child: ExcludeFocus(
+          excluding: tab != i,
+          child: TickerMode(
+            enabled: tab == i,
+            child: Navigator(key: keys[i], onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => root)),
+          ),
         ),
       );
 

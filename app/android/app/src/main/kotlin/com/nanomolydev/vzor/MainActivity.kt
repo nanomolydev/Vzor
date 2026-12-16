@@ -79,6 +79,14 @@ class MainActivity : FlutterActivity() {
             if (call.method == "restart") {
                 result.success(true)
                 relaunch()
+            } else if (call.method == "isTv") {
+                // A TV or set-top box: the TV UI mode, the TV launcher feature, or no touchscreen.
+                val ui = getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager
+                result.success(
+                    ui.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+                        packageManager.hasSystemFeature("android.software.leanback") ||
+                        !packageManager.hasSystemFeature("android.hardware.touchscreen")
+                )
             } else {
                 result.notImplemented()
             }

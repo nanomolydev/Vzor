@@ -475,13 +475,29 @@ String formatMinutes(double s) {
 }
 
 
-/// Phones keep the app upright; the player may turn. Tablets and computers turn freely.
+/// Phones keep the app upright; the player may turn. Tablets, computers and TVs turn freely.
 class Orientation2 {
+  /// An Android TV or set-top box: a 1080p TV is only 540 logical pixels tall, so the size alone
+  /// would take it for a phone and lock it upright (a narrow strip in the middle of the screen).
+  static bool tv = false;
+
   static bool get phone {
     final views = WidgetsBinding.instance.platformDispatcher.views;
-    if (views.isEmpty || !(Platform.isIOS || Platform.isAndroid)) return false;
+    if (tv || views.isEmpty || !(Platform.isIOS || Platform.isAndroid)) return false;
     final v = views.first;
     return v.physicalSize.shortestSide / v.devicePixelRatio < 600;
+  }
+
+  /// Asks Android whether this is a TV. An older app without that answer: a screen wider than tall
+  /// at launch counts as one (phones start upright).
+  static Future<void> detect() async {
+    if (!Platform.isAndroid) return;
+    try {
+      tv = await const MethodChannel('vzor/app').invokeMethod<bool>('isTv') ?? false;
+    } catch (_) {
+      final views = WidgetsBinding.instance.platformDispatcher.views;
+      tv = views.isNotEmpty && views.first.physicalSize.width > views.first.physicalSize.height;
+    }
   }
 
   static void app() {

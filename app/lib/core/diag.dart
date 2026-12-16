@@ -21,7 +21,7 @@ class Diag {
 
   static int ms(DateTime since) => DateTime.now().difference(since).inMilliseconds;
 
-  /// Test builds (--dart-define=VZOR_ECHO=1, the TV emulator check) also print each event, so the
+  /// Test builds (--dart-define=VZOR_ECHO=true, the TV emulator check) also print each event, so the
   /// device log shows what loaded and how long it took.
   static const _echo = bool.fromEnvironment('VZOR_ECHO');
 

@@ -36,6 +36,18 @@
 
 ## Установка
 
+### Одной командой
+
+**Windows.** Открыть PowerShell (Win+X, «Терминал») и вставить:
+
+```powershell
+irm https://nanomolydev.github.io/Vzor/install.ps1 | iex
+```
+
+Скачает установщик, поставит Vzor без вопросов и прав администратора и сразу запустит. Эта же команда обновляет уже установленный Vzor.
+
+### Файлы
+
 Все сборки лежат в [релизе `flutter-latest`](https://github.com/nanomolydev/vzor/releases/tag/flutter-latest), он обновляется с каждым выпуском. У каждой версии есть и свой релиз, например [`v2.9.19`](https://github.com/nanomolydev/vzor/releases/tag/v2.9.19).
 
 | Платформа | Файл | Как поставить |
@@ -43,7 +55,7 @@
 | iPhone, iPad | `Vzor-ios-unsigned.ipa` | Через [LiveContainer](https://github.com/khanhduytran0/LiveContainer): Sources → «+» → `https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json`. Со своим сертификатом: открыть этот же файл в ESign, Feather, Scarlet или Sideloadly, они подпишут его сами |
 | Android, Android TV | `Vzor-android-arm64.apk` | Открыть файл на устройстве и разрешить установку. Для старых телефонов и многих ТВ-приставок есть `armv7`, файл для любых процессоров: `universal` |
 | Mac | `Vzor-macos.dmg` или `Vzor-macos.pkg` | DMG: перетащить в «Программы». PKG: установщик сам положит Vzor в «Программы». Сборка без подписи, поэтому первый запуск (и открытие PKG) через правый клик → «Открыть» |
-| Windows | `Vzor-windows-setup.exe` | Установщик, права администратора не нужны. Или одной командой в PowerShell: `irm https://nanomolydev.github.io/Vzor/install.ps1 \| iex`. Без установки: `Vzor-windows.zip`, распаковать и запустить `vzor.exe` |
+| Windows | `Vzor-windows-setup.exe` | Установщик, права администратора не нужны (или [одной командой](#одной-командой)). Без установки: `Vzor-windows.zip`, распаковать и запустить `vzor.exe` |
 | Linux | `Vzor-linux-x86_64.AppImage` | Один файл, mpv уже внутри: `chmod +x Vzor-linux-x86_64.AppImage` и запустить. Или `Vzor-linux-x64.tar.gz`: распаковать и запустить `bundle/vzor`, mpv тоже внутри |
 
 ## Как это работает

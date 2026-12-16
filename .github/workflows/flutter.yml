@@ -18,6 +18,11 @@ on:
         description: 'Flutter revision for Shorebird (all systems of one version must use the same; empty: Shorebird default)'
         required: false
         default: ''
+      allow_native_diffs:
+        description: 'Patch even though native code changed (only when the Dart side copes without the new native part)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -136,7 +141,7 @@ jobs:
           git tag "sb-android-${{ steps.mode.outputs.ver }}" && { git push origin "sb-android-${{ steps.mode.outputs.ver }}" || echo "::warning::tag sb-android-${{ steps.mode.outputs.ver }} not pushed, push it by hand"; }
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: bash ../.github/retry.sh shorebird patch android --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch android --release-version='${{ steps.mode.outputs.ver }}' --no-confirm${{ github.event.inputs.allow_native_diffs == 'true' && ' --allow-native-diffs' || '' }} -- --no-tree-shake-icons
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
@@ -179,7 +184,7 @@ jobs:
           git tag "sb-macos-${{ steps.macmode.outputs.ver }}" && { git push origin "sb-macos-${{ steps.macmode.outputs.ver }}" || echo "::warning::tag sb-macos-${{ steps.macmode.outputs.ver }} not pushed, push it by hand"; }
       - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: bash ../.github/retry.sh shorebird patch macos --release-version='${{ steps.macmode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch macos --release-version='${{ steps.macmode.outputs.ver }}' --no-confirm${{ github.event.inputs.allow_native_diffs == 'true' && ' --allow-native-diffs' || '' }} -- --no-tree-shake-icons
       - if: contains(needs.plan.outputs.platforms, ' macos ') && steps.macmode.outputs.mode != 'patch'
         run: |
           mkdir -p ../out dmg
@@ -234,7 +239,7 @@ jobs:
           git tag "sb-ios-${{ steps.iosmode.outputs.ver }}" && { git push origin "sb-ios-${{ steps.iosmode.outputs.ver }}" || echo "::warning::tag sb-ios-${{ steps.iosmode.outputs.ver }} not pushed, push it by hand"; }
       - if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode == 'patch'"
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: bash ../.github/retry.sh shorebird patch ios --release-version='${{ steps.iosmode.outputs.ver }}' --no-codesign --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch ios --release-version='${{ steps.iosmode.outputs.ver }}' --no-codesign --no-confirm${{ github.event.inputs.allow_native_diffs == 'true' && ' --allow-native-diffs' || '' }} -- --no-tree-shake-icons
       - name: Publish IPA and update LiveContainer source
         if: "!cancelled() && contains(needs.plan.outputs.platforms, ' ios ') && steps.iosmode.outputs.mode != 'patch'"
         working-directory: .
@@ -299,7 +304,7 @@ jobs:
       - if: steps.mode.outputs.mode == 'patch'
         shell: bash
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: bash ../.github/retry.sh shorebird patch windows --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch windows --release-version='${{ steps.mode.outputs.ver }}' --no-confirm${{ github.event.inputs.allow_native_diffs == 'true' && ' --allow-native-diffs' || '' }} -- --no-tree-shake-icons
       # The torrent engine (native/torrent/build-windows.sh) next to vzor.exe.
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/cache@v4
@@ -360,7 +365,7 @@ jobs:
           git tag "sb-linux-${{ steps.mode.outputs.ver }}" && { git push origin "sb-linux-${{ steps.mode.outputs.ver }}" || echo "::warning::tag sb-linux-${{ steps.mode.outputs.ver }} not pushed, push it by hand"; }
       - if: steps.mode.outputs.mode == 'patch'
         env: { SHOREBIRD_TOKEN: '${{ secrets.SHOREBIRD_TOKEN }}' }
-        run: bash ../.github/retry.sh shorebird patch linux --release-version='${{ steps.mode.outputs.ver }}' --no-confirm -- --no-tree-shake-icons
+        run: bash ../.github/retry.sh shorebird patch linux --release-version='${{ steps.mode.outputs.ver }}' --no-confirm${{ github.event.inputs.allow_native_diffs == 'true' && ' --allow-native-diffs' || '' }} -- --no-tree-shake-icons
       # The torrent engine (native/torrent/build-linux.sh), which linux-package.sh puts in.
       - if: steps.mode.outputs.mode != 'patch'
         uses: actions/cache@v4

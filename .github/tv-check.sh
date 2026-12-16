@@ -1,0 +1,31 @@
+#!/bin/bash
+# Runs in the Android TV emulator (tv-test.yml): installs Vzor, drives it with the remote's keys
+# only (D-pad, OK, Back) and saves a screenshot after each step to $1, with the log.
+out=${1:-tvshots}; mkdir -p "$out"
+apk=$(ls out/*.apk | head -1)
+adb wait-for-device
+adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+adb shell settings put global window_animation_scale 0
+adb install -r -g "$apk" >/dev/null && echo "installed $apk"
+adb logcat -c
+start=$(date +%s)
+adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1
+n=0
+shot() { n=$((n+1)); f=$(printf '%s/%02d-%s.png' "$out" $n "$1"); adb exec-out screencap -p > "$f"; echo "shot $f (+$(( $(date +%s) - start ))s)"; }
+key() { adb shell input keyevent "$1"; sleep "${2:-2}"; }
+sleep 8; shot start
+sleep 12; shot after20s
+# The remote: every step is a key, and a screenshot shows where the focus went.
+for step in DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_CENTER; do key KEYCODE_$step; shot "$step"; done
+sleep 6; shot opened
+for step in DPAD_DOWN DPAD_DOWN DPAD_CENTER; do key KEYCODE_$step; shot "$step"; done
+sleep 6; shot after-ok
+key KEYCODE_BACK; shot back
+key KEYCODE_BACK; shot back2
+key KEYCODE_DPAD_UP; shot up
+key KEYCODE_DPAD_LEFT; shot left
+key KEYCODE_DPAD_CENTER 4; shot left-ok
+adb logcat -d > "$out/logcat.txt"
+grep -E 'flutter|vzor|FATAL|AndroidRuntime' "$out/logcat.txt" | tail -80 > "$out/logcat-vzor.txt"
+adb shell dumpsys meminfo com.nanomolydev.vzor | grep -E 'TOTAL|Native Heap' | head -3
+echo done

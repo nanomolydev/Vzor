@@ -1,0 +1,67 @@
+# Vzor in the Android TV emulator, driven by the remote's keys only (.github/tv-check.sh): an x86_64
+# test APK (plain Flutter, the torrent engine built for x86_64 too), screenshots after each key
+# and the log as the "tv" artifact.
+# Run: gh workflow run tv-test.yml [-f ref=branch]
+name: Android TV test
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+      api:
+        description: 'Android TV API level'
+        required: false
+        default: '36'
+
+concurrency:
+  group: tv-test
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  tv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-android-x86_64-2.0.11-v1 }
+      - name: Torrent engine (x86_64)
+        working-directory: app
+        run: |
+          sudo apt-get install -y -q libboost-dev ninja-build >/dev/null
+          mkdir -p "$RUNNER_TEMP/boost" && cp -r /usr/include/boost "$RUNNER_TEMP/boost/"
+          ABIS=x86_64 BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-android.sh
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: APK (x86_64)
+        working-directory: app
+        run: |
+          flutter config --no-analytics >/dev/null
+          bash ../.github/retry.sh flutter build apk --release --target-platform android-x64
+          mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
+          ls -la ../out
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ github.event.inputs.api || '36' }}
+          target: android-tv
+          arch: x86_64
+          profile: tv_1080p
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash .github/tv-check.sh tvshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: tv, path: tvshots, if-no-files-found: ignore }

@@ -21,8 +21,14 @@ class Diag {
 
   static int ms(DateTime since) => DateTime.now().difference(since).inMilliseconds;
 
+  /// Test builds (--dart-define=VZOR_ECHO=1, the TV emulator check) also print each event, so the
+  /// device log shows what loaded and how long it took.
+  static const _echo = bool.fromEnvironment('VZOR_ECHO');
+
   static void log(String c, String m, [Map<String, dynamic> data = const {}]) {
     final e = {'t': DateTime.now().toUtc().toIso8601String(), 'c': c, 'm': m, for (final k in data.keys) k: short(data[k])};
+    // ignore: avoid_print
+    if (_echo) print('VZOR ${jsonEncode(e, toEncodable: (o) => '$o')}');
     _recent.add(e);
     if (_recent.length > 300) _recent.removeAt(0);
     if (_file == null) return;

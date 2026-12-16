@@ -27,5 +27,8 @@ key KEYCODE_DPAD_LEFT; shot left
 key KEYCODE_DPAD_CENTER 4; shot left-ok
 adb logcat -d > "$out/logcat.txt"
 grep -E 'flutter|vzor|FATAL|AndroidRuntime' "$out/logcat.txt" | tail -80 > "$out/logcat-vzor.txt"
+# The app's own events (VZOR_ECHO build): what loaded and how long it took.
+grep -o 'VZOR {.*' "$out/logcat.txt" > "$out/events.txt"; echo "events: $(wc -l < "$out/events.txt")"
+grep -E '"c":"(site|http|dns|app)"' "$out/events.txt" | head -60
 adb shell dumpsys meminfo com.nanomolydev.vzor | grep -E 'TOTAL|Native Heap' | head -3
 echo done

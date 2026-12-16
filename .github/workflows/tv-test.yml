@@ -45,7 +45,7 @@ jobs:
         working-directory: app
         run: |
           flutter config --no-analytics >/dev/null
-          bash ../.github/retry.sh flutter build apk --release --target-platform android-x64
+          bash ../.github/retry.sh flutter build apk --release --target-platform android-x64 --dart-define=VZOR_ECHO=1
           mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
           ls -la ../out
       - name: KVM

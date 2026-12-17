@@ -5,6 +5,10 @@
 <h1 align="center">Vzor</h1>
 
 <p align="center">
+  <a href="https://t.me/vzor_app"><img src="https://img.shields.io/badge/Telegram-@vzor__app-26A5E4?logo=telegram&logoColor=white" alt="Telegram: @vzor_app"></a>
+</p>
+
+<p align="center">
   Бесплатное приложение для фильмов, сериалов, мультфильмов и аниме без рекламы: iPhone, Android и Android TV, Mac, Windows и Linux.<br>
   Свой плеер с торрентами, совместный просмотр с голосовым чатом, загрузки целых сезонов, синхронизация «Моего» между устройствами.
 </p>

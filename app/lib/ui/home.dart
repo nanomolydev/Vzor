@@ -36,12 +36,22 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
   bool loading = false;
   Object? error;
+  /// Tries again by itself while something on the screen stayed empty (no internet yet, a VPN
+  /// switched on a moment later, a slow check): a TV remote has no pull to refresh.
+  Timer? _again;
+  int _tries = 0;
 
   @override
   void initState() {
     super.initState();
     _restore();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _again?.cancel();
+    super.dispose();
   }
 
   void _restore() {
@@ -56,8 +66,9 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _load({bool force = false}) async {
+  Future<void> _load({bool force = false, bool quiet = false}) async {
     if (loading) return;
+    _again?.cancel();
     setState(() {
       loading = true;
       error = null;
@@ -66,7 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await Future.wait([
       () async {
         try {
-          final p = await SiteClient.shared.page('${SiteClient.base}/', maxAge: maxAge);
+          final p = await SiteClient.shared.page('${SiteClient.base}/', maxAge: maxAge, quiet: quiet);
           if (!mounted) return;
           setState(() {
             carousel = p.carousel;
@@ -79,13 +90,23 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final r in rows)
         () async {
           try {
-            final p = await SiteClient.shared.page('${SiteClient.base}${r.path}', maxAge: maxAge);
+            final p = await SiteClient.shared.page('${SiteClient.base}${r.path}', maxAge: maxAge, quiet: quiet);
             if (mounted) setState(() => r.items = p.cards);
           } catch (_) {}
         }(),
     ]);
     if (!mounted) return;
     setState(() => loading = false);
+    if (latest.isEmpty || rows.any((r) => r.items.isEmpty)) {
+      // 5, 10, 20, 40 s, then every minute; quiet, so no "not a robot" window pops up each time.
+      final wait = Duration(seconds: _tries < 4 ? 5 << _tries : 60);
+      _tries++;
+      _again = Timer(wait, () {
+        if (mounted) _load(force: true, quiet: true);
+      });
+    } else {
+      _tries = 0;
+    }
     DiskStore.save('home_flutter', {
       'carousel': carousel.map((e) => e.toJson()).toList(),
       'latest': latest.map((e) => e.toJson()).toList(),

@@ -118,8 +118,9 @@ class SiteClient {
     final l = await _acquire();
     try {
       var page = await l.load(url);
-      // Cloudflare usually lets a real browser through by itself after a few seconds.
-      for (var i = 0; i < 8 && SiteParser.isChallenge(page); i++) {
+      // Cloudflare usually lets a real browser through by itself after a few seconds; a weak TV
+      // box behind a VPN can take far longer, and the window asked for it again and again (18.12).
+      for (var i = 0; i < 25 && SiteParser.isChallenge(page); i++) {
         await Future.delayed(const Duration(seconds: 1));
         page = await l.html();
       }

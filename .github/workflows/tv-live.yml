@@ -1,0 +1,70 @@
+# Vzor in an Android TV emulator to try by hand from a Mac: the emulator's adb is reachable over a
+# bore.pub tunnel, its address printed in the log and the run summary. On the Mac:
+#   adb connect bore.pub:PORT && scrcpy -s bore.pub:PORT
+# (arrows, Enter = OK, Esc/Backspace = Back). The emulator keeps running for the given minutes.
+# Run: gh workflow run tv-live.yml [-f ref=branch] [-f minutes=60]
+name: Android TV live
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+      minutes:
+        description: 'How long the emulator stays up'
+        required: false
+        default: '60'
+
+concurrency:
+  group: tv-live
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-android-x86_64-2.0.11-v1 }
+      - name: Torrent engine (x86_64)
+        working-directory: app
+        run: |
+          sudo apt-get install -y -q libboost-dev ninja-build >/dev/null
+          mkdir -p "$RUNNER_TEMP/boost" && cp -r /usr/include/boost "$RUNNER_TEMP/boost/"
+          ABIS=x86_64 BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-android.sh
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: APK (x86_64)
+        working-directory: app
+        run: |
+          flutter config --no-analytics >/dev/null
+          bash ../.github/retry.sh flutter build apk --release --target-platform android-x64
+          mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
+      - name: Tunnel tool
+        run: |
+          curl -fsSL https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz | tar xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/bore" --version
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env: { MINUTES: '${{ github.event.inputs.minutes || 60 }}' }
+        with:
+          api-level: 36
+          target: android-tv
+          arch: x86_64
+          profile: tv_1080p
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash .github/tv-live.sh

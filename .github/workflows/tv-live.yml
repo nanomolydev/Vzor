@@ -1,6 +1,7 @@
 # Vzor in an Android TV emulator to try by hand from a Mac: the emulator's adb is reachable over a
 # bore.pub tunnel, its address printed in the log and the run summary. On the Mac:
 #   adb connect bore.pub:PORT && scrcpy -s bore.pub:PORT
+# The tunnel asks bore.pub for a fixed port (tv-live.sh), so the address is known before the run.
 # (arrows, Enter = OK, Esc/Backspace = Back). The emulator keeps running for the given minutes.
 # Run: gh workflow run tv-live.yml [-f ref=branch] [-f minutes=60]
 name: Android TV live

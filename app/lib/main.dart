@@ -295,7 +295,8 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 800;
+    // A TV always gets the side rail: the remote reaches it with Left from anywhere.
+    final wide = Orientation2.tv || MediaQuery.sizeOf(context).width >= 800;
     const dest = [
       (CupertinoIcons.house, CupertinoIcons.house_fill, 'Главная'),
       (CupertinoIcons.search, CupertinoIcons.search, 'Поиск'),

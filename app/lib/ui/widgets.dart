@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/diag.dart';
 import '../core/models.dart';
 import '../core/posters.dart';
 import '../core/settings.dart';
@@ -488,16 +489,21 @@ class Orientation2 {
     return v.physicalSize.shortestSide / v.devicePixelRatio < 600;
   }
 
-  /// Asks Android whether this is a TV. An older app without that answer: a screen wider than tall
-  /// at launch counts as one (phones start upright).
+  /// Asks Android whether this is a TV; a screen wider than tall at launch counts as one too
+  /// (phones start upright). Some set-top boxes claim a touchscreen and no TV mode, and were
+  /// locked upright on the TV (18.12).
   static Future<void> detect() async {
     if (!Platform.isAndroid) return;
+    var native = false;
     try {
-      tv = await const MethodChannel('vzor/app').invokeMethod<bool>('isTv') ?? false;
+      native = await const MethodChannel('vzor/app').invokeMethod<bool>('isTv') ?? false;
     } catch (_) {
-      final views = WidgetsBinding.instance.platformDispatcher.views;
-      tv = views.isNotEmpty && views.first.physicalSize.width > views.first.physicalSize.height;
+      // An older app without that answer: the screen's shape alone.
     }
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    final size = views.isEmpty ? Size.zero : views.first.physicalSize;
+    tv = native || size.width > size.height;
+    Diag.log('app', 'tv', {'native': native, 'w': size.width, 'h': size.height, 'tv': tv});
   }
 
   static void app() {

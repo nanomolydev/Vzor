@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -176,6 +177,9 @@ class RootScreen extends StatefulWidget {
 class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   int tab = 0;
   final keys = List.generate(5, (_) => GlobalKey<NavigatorState>());
+  /// The side rail's own focus zone: a remote's Left at the edge of a screen jumps into it, its
+  /// Right jumps back (each tab is a Navigator with a focus scope arrows alone never leave).
+  final _rail = FocusScopeNode(debugLabel: 'rail');
   bool showingVerification = false;
   bool showingOffer = false;
 
@@ -292,6 +296,28 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
           ),
         ),
       );
+
+  /// Left at the left edge of a screen goes to the rail; Right in the rail goes back to the tab.
+  KeyEventResult _edgeKey(KeyEvent e, {required bool left}) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final want = left ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight;
+    if (e.logicalKey != want) return KeyEventResult.ignored;
+    final f = FocusManager.instance.primaryFocus;
+    if (f != null && f.focusInDirection(left ? TraversalDirection.left : TraversalDirection.right)) {
+      return KeyEventResult.handled;
+    }
+    if (left) {
+      _rail.requestFocus();
+      if (_rail.focusedChild == null) _rail.nextFocus();
+    } else {
+      final scope = keys[tab].currentState?.focusNode;
+      if (scope == null) return KeyEventResult.ignored;
+      scope.requestFocus();
+      // Nothing focused in the tab yet: its first control.
+      if (FocusManager.instance.primaryFocus == scope) scope.nextFocus();
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -431,7 +457,10 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
           return wide
               ? Scaffold(
                   body: Row(children: [
-                    NavigationRail(
+                    FocusScope(
+                      node: _rail,
+                      onKeyEvent: (_, e) => _edgeKey(e, left: false),
+                      child: NavigationRail(
                       backgroundColor: const Color(0xFF141416),
                       selectedIndex: tab,
                       onDestinationSelected: select,
@@ -445,7 +474,15 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                           NavigationRailDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: Text(dest[i].$3)),
                       ],
                     ),
-                    Expanded(child: body),
+                    ),
+                    Expanded(
+                      child: Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: (_, e) => _edgeKey(e, left: true),
+                        child: body,
+                      ),
+                    ),
                   ]),
                 )
               : Scaffold(

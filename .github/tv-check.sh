@@ -25,6 +25,12 @@ key KEYCODE_BACK; shot back2
 key KEYCODE_DPAD_UP; shot up
 key KEYCODE_DPAD_LEFT; shot left
 key KEYCODE_DPAD_CENTER 4; shot left-ok
+# The side rail: Left from the edge of a screen gets there, Down + OK opens Search, Right goes back.
+key KEYCODE_BACK; shot back3
+for i in 1 2 3 4 5 6; do key KEYCODE_DPAD_LEFT 1; done; shot rail
+key KEYCODE_DPAD_DOWN; shot rail-down
+key KEYCODE_DPAD_CENTER 3; shot rail-search
+key KEYCODE_DPAD_RIGHT; shot rail-right
 adb logcat -d > "$out/logcat.txt"
 grep -E 'flutter|vzor|FATAL|AndroidRuntime' "$out/logcat.txt" | tail -80 > "$out/logcat-vzor.txt"
 # The app's own events (VZOR_ECHO build): what loaded and how long it took.

@@ -1,6 +1,5 @@
 # Vzor in an Android TV emulator to try by hand from a Mac: the emulator's adb is reachable over a
-# bore.pub tunnel, its address printed in the log and the run summary. On the Mac:
-#   adb connect bore.pub:PORT && scrcpy -s bore.pub:PORT
+# Cloudflare quick tunnel, its name in the commit's "tv-live" status (see tv-live.sh for the Mac side).
 # (arrows, Enter = OK, Esc/Backspace = Back). The emulator keeps running for the given minutes.
 # Run: gh workflow run tv-live.yml [-f ref=branch] [-f minutes=60]
 name: Android TV live
@@ -28,6 +27,7 @@ jobs:
   tv:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    permissions: { contents: read, statuses: write }
     steps:
       - uses: actions/checkout@v4
         with: { ref: '${{ github.event.inputs.ref }}' }
@@ -51,15 +51,17 @@ jobs:
           mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
       - name: Tunnel tool
         run: |
-          curl -fsSL https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz | tar xz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/bore" --version
+          curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x "$RUNNER_TEMP/cloudflared" && "$RUNNER_TEMP/cloudflared" --version
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Emulator
         uses: reactivecircus/android-emulator-runner@v2
-        env: { MINUTES: '${{ github.event.inputs.minutes || 60 }}' }
+        env:
+          MINUTES: '${{ github.event.inputs.minutes || 60 }}'
+          GH_TOKEN: '${{ github.token }}'
         with:
           api-level: 36
           target: android-tv

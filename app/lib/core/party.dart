@@ -243,7 +243,23 @@ class WatchParty extends ChangeNotifier {
     // as soon as it does, see [_open]), and so is one when the connection drops.
     _broadcast('hello', {'ask': true});
     final again = Timer.periodic(const Duration(seconds: 2), (_) => _broadcast('hello', {'ask': true}));
-    final s = await w.future.timeout(const Duration(seconds: 12), onTimeout: () => null);
+    // 12 s for the room's host to answer, counted from when the server let us in: a connection
+    // that went silent is made again first (through the relay where the network needs it), and
+    // the first try failed with "not found" meanwhile (19.12). 35 s at most in all.
+    Timer? afterJoin;
+    void joined() {
+      if (connected && afterJoin == null) {
+        afterJoin = Timer(const Duration(seconds: 12), () {
+          if (!w.isCompleted) w.complete(null);
+        });
+      }
+    }
+
+    addListener(joined);
+    joined();
+    final s = await w.future.timeout(const Duration(seconds: 35), onTimeout: () => null);
+    removeListener(joined);
+    afterJoin?.cancel();
     again.cancel();
     _waiting = null;
     if (s == null) {
@@ -537,10 +553,11 @@ class _Socket {
       // No answer to the join: the connection opened and went silent (Russia without a VPN, 19.12:
       // it waited for ever). Closed, the network checked again, and connected anew.
       _noReply?.cancel();
-      _noReply = Timer(const Duration(seconds: 10), () {
+      _noReply = Timer(const Duration(seconds: 6), () {
         if (_closed || !identical(_ws, ws)) return;
         Diag.log('party', 'no-reply', {'attempt': _attempts});
-        SiteRelay.shared.recheck();
+        // The next try through the relay (ready before it starts, 2 s on).
+        unawaited(SiteRelay.shared.cloudStalled());
         ws.close();
       });
     } catch (e) {

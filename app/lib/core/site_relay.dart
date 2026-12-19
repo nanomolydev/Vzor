@@ -59,14 +59,21 @@ r8+L
   static Future<bool> _downloads(String url, {Map<String, String> headers = const {}}) async {
     final c = HttpClient()
       ..findProxy = ((_) => 'DIRECT')
-      ..connectionTimeout = const Duration(seconds: 6);
+      ..connectionTimeout = const Duration(seconds: 4);
+    // 5 s for all of it: a stopped connection is not waited for long (the check took 9 s).
+    final until = DateTime.now().add(const Duration(seconds: 5));
+    Duration left() {
+      final d = until.difference(DateTime.now());
+      return d.isNegative ? Duration.zero : d;
+    }
+
     try {
-      final req = await c.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 6));
+      final req = await c.getUrl(Uri.parse(url)).timeout(left());
       headers.forEach(req.headers.set);
       req.headers.set('User-Agent', 'Mozilla/5.0');
-      final resp = await req.close().timeout(const Duration(seconds: 8));
+      final resp = await req.close().timeout(left());
       var n = 0;
-      await resp.forEach((b) => n += b.length).timeout(const Duration(seconds: 8));
+      await resp.forEach((b) => n += b.length).timeout(left());
       return resp.statusCode != 200 || n >= 20000;
     } catch (_) {
       return false;
@@ -122,6 +129,22 @@ r8+L
     await _set(on);
   }
 
+  /// Supabase's live connection opened straight and never answered (a watch party's join): it
+  /// goes through the relay from now on, for half an hour at least, whatever the downloads say
+  /// (on 19.12 they went straight while the live connection didn't, and the first join failed).
+  Future<void> cloudStalled() async {
+    _stalled = DateTime.now();
+    if (_cloudActive) return;
+    if (!await _reaches(() => _relay().timeout(const Duration(seconds: 8)))) return;
+    await _listen();
+    _cloudActive = true;
+    Diag.log('relay', 'cloud-stalled', {});
+    DiskStore.save('relay', {'site': _active, 'cloud': true});
+  }
+
+  DateTime? _stalled;
+  bool get _stalledLately => _stalled != null && DateTime.now().difference(_stalled!) < const Duration(minutes: 30);
+
   /// Again after a failed or slow page, at most every 6 s (the network may have changed).
   void recheck() {
     if (DateTime.now().difference(_checked) < const Duration(seconds: 6)) return;
@@ -134,13 +157,13 @@ r8+L
     final both = await Future.wait([_downloads(_siteProbe), _downloads(_cloudProbeUrl, headers: {'apikey': Supabase.defaultKey})]);
     final direct = both[0], cloudDirect = both[1];
     var relay = false;
-    if (!direct || !cloudDirect) {
+    if (!direct || !cloudDirect || _stalledLately) {
       relay = await _reaches(() => _relay().timeout(const Duration(seconds: 8)));
     }
     // Where the site is cut off, Supabase goes through the relay as well even when a download
     // from it went straight: its live connection (watch parties, sync) opened and then never got
     // an answer there (19.12), and through the relay it does.
-    final use = !direct && relay, cloudUse = (!cloudDirect || !direct) && relay;
+    final use = !direct && relay, cloudUse = (!cloudDirect || !direct || _stalledLately) && relay;
     if (use != _active || cloudUse != _cloudActive || _proxied == null) {
       Diag.log('relay', 'check', {
         'direct': direct,

@@ -10,7 +10,8 @@ extern "C" {
 void vzor_denoise_set_enabled(int enabled);
 int vzor_denoise_enabled(void);
 
-/// Bypass: RNNoise doesn't run at all (no noise removal, no speech detection; voice reads -1).
+/// Bypass: RNNoise doesn't run at all (no noise removal, no speech detection, no voice gate:
+/// the mic as it is; voice reads -1).
 void vzor_denoise_set_bypass(int bypass);
 
 /// Held voice over the last 0.5 s, 0..1: the longest stretch RNNoise calls voice whose loudness holds
@@ -18,7 +19,7 @@ void vzor_denoise_set_bypass(int bypass);
 float vzor_denoise_voice(void);
 
 /// One 10 ms mono frame of float samples in int16 range (WebRTC's capture format), changed in
-/// place. Any of WebRTC's rates (16, 32, 48 kHz...); other frame sizes are left untouched.
+/// place: noise removed (when on) and silent while nobody speaks (the voice gate). Any of WebRTC's rates (16, 32, 48 kHz...); other frame sizes are left untouched.
 void vzor_denoise_process(float* samples, int frames, int sample_rate);
 
 #ifdef __cplusplus

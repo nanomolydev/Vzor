@@ -209,7 +209,7 @@ class Settings extends ChangeNotifier {
 
 /// How hard the microphone is cleaned up before it goes to friends.
 enum NoiseMode {
-  off('Выкл.', 'Микрофон как есть, без обработки шума'),
+  off('Выкл.', 'Микрофон как есть: без обработки шума и без голосовой активации (фильм из колонок тоже слышно)'),
   normal('Обычное', 'Убирает ровный шум: вентилятор, улицу, гул'),
   /// RNNoise, a small neural network, on top of the normal one: keyboard, street, fan, dishes.
   strong('Нейросеть', 'Убирает клавиатуру, улицу, вентилятор, посуду: как Krisp в Discord');

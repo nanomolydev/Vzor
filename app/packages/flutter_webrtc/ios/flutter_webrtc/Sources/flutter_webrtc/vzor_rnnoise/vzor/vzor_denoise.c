@@ -27,6 +27,55 @@ static int run = 0;
 static float run_peak = 0;
 static float last_in = 0, last_out = 0; /* continuity for the resampler between frames */
 
+/* Voice gate (Discord's "voice activity"): the mic sends only while this person speaks. The film
+ * leaking from the speakers into the mic (its dialogue too, which noise removal keeps as voice) went
+ * to the friends all the time; now only under one's own speech, when the film is ducked anyway.
+ * A voice at the mic is louder than the film's voices from the speakers: [others] follows how loud
+ * the voices are that the gate let by (the film's), and the gate opens on GATE_OPEN frames of voice
+ * GATE_ABOVE over them; it stays open GATE_HANG frames after the last voice, and fades in and out
+ * so nothing clicks. With no film [others] sinks back within some seconds. */
+#define GATE_OPEN 3      /* 30 ms */
+#define GATE_HANG 50     /* 500 ms */
+#define GATE_ABOVE 8.0f  /* dB over the film's voices to open */
+#define GATE_KEEP 2.0f   /* dB over them to stay open */
+#define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
+static float others = GATE_MIN;
+static int gate_run = 0, gate_hang = 0;
+static float gain = 0, gain_to = 0;
+
+static void gate_update(float p, float db) {
+  float need = others + GATE_ABOVE;
+  int voice_now = p > 0.6f && db > GATE_MIN;
+  int open = voice_now && db > need;
+  gate_run = open ? gate_run + 1 : 0;
+  if (gate_run >= GATE_OPEN || (gain_to > 0 && p > 0.4f && db > others + GATE_KEEP)) {
+    gate_hang = GATE_HANG;
+  } else if (gate_hang > 0) {
+    gate_hang--;
+  }
+  if (voice_now) {
+    /* A voice no louder than the others: the film's (or someone far away), followed within about
+     * 0.5 s. A louder one is most likely this person, followed only slowly (about 10 s): a film
+     * that opened the gate at its start still raises it soon enough to be kept out. */
+    float rate = db < need ? (db > others ? 0.02f : 0.005f) : 0.001f;
+    others += (db - others) * rate;
+  } else {
+    /* Down to the minimum in about 20 s with no voices. */
+    others += (GATE_MIN - others) * 0.0005f;
+  }
+  gain_to = gate_hang > 0 ? 1.0f : 0.0f;
+}
+
+/* The gate's gain on one frame: up in about 5 ms, down in about 60 ms. */
+static void gate_apply(float* x, int n) {
+  float up = 1.0f / (n * 0.5f), down = 1.0f / (n * 6.0f);
+  for (int i = 0; i < n; i++) {
+    if (gain < gain_to) gain = gain + up > gain_to ? gain_to : gain + up;
+    else if (gain > gain_to) gain = gain - down < gain_to ? gain_to : gain - down;
+    x[i] *= gain;
+  }
+}
+
 void vzor_denoise_set_enabled(int on) { enabled = on ? 1 : 0; }
 void vzor_denoise_set_bypass(int on) {
   bypass = on ? 1 : 0;
@@ -89,12 +138,15 @@ void vzor_denoise_process(float* x, int frames, int rate) {
     if (runs[i] > longest) longest = runs[i];
   }
   voice = longest >= FULL_RUN ? 1.0f : (float)longest / FULL_RUN;
+  gate_update(p, db);
 
-  if (!enabled) return;
-  if (frames == RN_FRAME) {
-    memcpy(x, out, sizeof(out));
-  } else {
-    resample(out, RN_FRAME, last_out, x, frames);
+  if (enabled) {
+    if (frames == RN_FRAME) {
+      memcpy(x, out, sizeof(out));
+    } else {
+      resample(out, RN_FRAME, last_out, x, frames);
+    }
+    last_out = out[RN_FRAME - 1];
   }
-  last_out = out[RN_FRAME - 1];
+  gate_apply(x, frames);
 }

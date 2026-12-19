@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.7",
-          "buildVersion": "31.7",
+          "version": "2.9.19-beta.8",
+          "buildVersion": "31.8",
           "date": "2026-12-19",
-          "localizedDescription": "Бета 2.9.19-beta.7 (31.7): Relay check: a real download straight (a poster of the site, 40 KB from Supabase's relay_probe) instead of a handshake: in Russia Supabase's handshake went and then the connection stopped (sync and wa",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.7.ipa",
-          "size": 26389049,
+          "localizedDescription": "Бета 2.9.19-beta.8 (31.8): Watch party without a VPN: where the site is cut off, Supabase goes through the relay too (its live connection opened straight and never answered the join); a join with no answer in 10 s is closed, th",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.8.ipa",
+          "size": 26387738,
           "minOSVersion": "15.0"
         }
       ]

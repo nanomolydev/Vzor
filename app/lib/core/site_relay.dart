@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import 'account.dart' show Supabase;
 import 'diag.dart';
 import 'library.dart' show DiskStore;
 
@@ -47,6 +48,33 @@ r8+L
   static const cloud = ['supabase.co'];
   static const _cloudProbe = 'fpzaiysqbblkdtryqzle.supabase.co';
 
+  /// What the checks download straight: more than the first 16 KB. In Russia a connection to a
+  /// site behind Cloudflare may open and then stop after about 16 KB (Supabase on 19.12: the
+  /// handshake went, the sync and the party didn't), so a handshake alone proved nothing.
+  static const _siteProbe = 'https://kinogo-films.vip/uploads/posts/2023-02/1675962033-553231959-vsya-pravda-o-medvedyah.webp';
+  static const _cloudProbeUrl = 'https://$_cloudProbe/rest/v1/rpc/relay_probe';
+
+  /// [url] answers straight within a few seconds, all of it (a 200 of at least 20 KB, or any other
+  /// answer when the file is gone).
+  static Future<bool> _downloads(String url, {Map<String, String> headers = const {}}) async {
+    final c = HttpClient()
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await c.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 6));
+      headers.forEach(req.headers.set);
+      req.headers.set('User-Agent', 'Mozilla/5.0');
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      var n = 0;
+      await resp.forEach((b) => n += b.length).timeout(const Duration(seconds: 8));
+      return resp.statusCode != 200 || n >= 20000;
+    } catch (_) {
+      return false;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
   static bool _in(List<String> list, String host) {
     final h = host.toLowerCase();
     return list.any((d) => h == d || h.endsWith('.$d'));
@@ -67,7 +95,7 @@ r8+L
 
   /// Waits for the first check (at most a few seconds): the first page then goes the right way.
   Future<void> ready() async {
-    _watch ??= Timer.periodic(const Duration(minutes: 1), (_) => recheck());
+    _watch ??= Timer.periodic(const Duration(minutes: 3), (_) => recheck());
     if (_checking == null) {
       // The way that worked last time, at once; the check runs alongside (waiting for it first
       // made the home page a second slower with a VPN, 19.12). Only the very first start waits.
@@ -88,7 +116,11 @@ r8+L
   Timer? _watch;
 
   /// Tests: the relay on or off without the check.
-  Future<void> force(bool on) => _set(on);
+  Future<void> force(bool on, {bool cloud = false}) async {
+    _cloudActive = cloud;
+    if (cloud) await _listen();
+    await _set(on);
+  }
 
   /// Again after a failed or slow page, at most every 6 s (the network may have changed).
   void recheck() {
@@ -99,8 +131,7 @@ r8+L
   Future<void> _check() async {
     _checked = DateTime.now();
     final started = DateTime.now();
-    Future<bool> straight(String host) => _reaches(() => SecureSocket.connect(host, 443, timeout: const Duration(seconds: 6)));
-    final both = await Future.wait([straight(domains.first), straight(_cloudProbe)]);
+    final both = await Future.wait([_downloads(_siteProbe), _downloads(_cloudProbeUrl, headers: {'apikey': Supabase.defaultKey})]);
     final direct = both[0], cloudDirect = both[1];
     var relay = false;
     if (!direct || !cloudDirect) {

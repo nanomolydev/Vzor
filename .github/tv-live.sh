@@ -16,8 +16,10 @@ status() {
 }
 tunnel() {
   nohup "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url tcp://127.0.0.1:5556 > "$RUNNER_TEMP/cf.log" 2>&1 &
-  for i in $(seq 1 60); do grep -q 'trycloudflare\.com' "$RUNNER_TEMP/cf.log" && break; sleep 1; done
-  host=$(grep -o '[a-z0-9-]*\.trycloudflare\.com' "$RUNNER_TEMP/cf.log" | grep -v '^api\.' | head -1)
+  # Its first line already names trycloudflare.com; the tunnel's own https:// address comes a few
+  # seconds later.
+  for i in $(seq 1 90); do grep -qE 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cf.log" && break; sleep 1; done
+  host=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cf.log" | head -1 | sed 's#https://##')
   echo "TUNNEL $host"
   status pending "$host"
 }

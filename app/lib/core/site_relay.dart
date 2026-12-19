@@ -1,0 +1,261 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+import 'diag.dart';
+
+/// The film site through a server of ours outside Russia, when the site can't be reached straight.
+///
+/// In Russia the site's name is cut off on the way: a TLS handshake naming it ends in a forged
+/// "protocol version" alert, in Chrome too (Emil's mobile internet, 19.12). The video players are
+/// not cut, and turn foreign addresses away besides. So only the site's own connections go through
+/// the relay, over TLS to it (a plain CONNECT naming the site is cut off as well), and everything
+/// else stays straight. The relay (tools/site-relay) passes only the site and Cloudflare's check.
+///
+/// A small proxy on 127.0.0.1 does the tunnelling: the web views and HttpClients send their CONNECT
+/// to it, and it tunnels the site's hosts and connects the rest itself.
+class SiteRelay {
+  SiteRelay._();
+  static final shared = SiteRelay._();
+
+  static const _relayHost = '82.40.58.150';
+  static const _relayPort = 8120;
+
+  /// The relay's own certificate (made for it, ten years): checked byte for byte instead of a CA.
+  static const _cert = '''-----BEGIN CERTIFICATE-----
+MIIBfzCCASWgAwIBAgIUFoZdgJN1CrvxwpZdL8zfWqsZHi4wCgYIKoZIzj0EAwIw
+FTETMBEGA1UEAwwKdnpvci1yZWxheTAeFw0yNjEyMTkxMTI0NTNaFw0zNjEyMTYx
+MTI0NTNaMBUxEzARBgNVBAMMCnZ6b3ItcmVsYXkwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAARSD1klZUYp0qOM5gOIOOl78nV88fC+wpTP8v9+oCh7EugwSrYEaY6I
+nu7pvp7yLJ7rX42hs1lz88Z4ooFhUphEo1MwUTAdBgNVHQ4EFgQUQL1yF/Szzn/l
+tcEjhLtFoMWW/38wHwYDVR0jBBgwFoAUQL1yF/Szzn/ltcEjhLtFoMWW/38wDwYD
+VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA0R0dd6cb57f2NTc26VXb
+dLo44hHU1n9pxEDDhqNlzH8CIETTbvwIVnEM0eWAKL8Fl4hcJCEYTthWbQD5F4Gb
+r8+L
+-----END CERTIFICATE-----''';
+
+  static const domains = ['kinogo-films.vip', 'challenges.cloudflare.com'];
+  static bool handles(String host) {
+    final h = host.toLowerCase();
+    return domains.any((d) => h == d || h.endsWith('.$d'));
+  }
+
+  /// The site goes through the relay now.
+  bool get active => _active;
+  bool _active = false;
+
+  int? _port;
+  ServerSocket? _server;
+  Future<void>? _checking;
+  DateTime _checked = DateTime(2000);
+
+  /// Waits for the first check (at most a few seconds): the first page then goes the right way.
+  Future<void> ready() async {
+    final c = _checking ??= _check();
+    await c.timeout(const Duration(seconds: 12), onTimeout: () {});
+  }
+
+  /// Tests: the relay on or off without the check.
+  Future<void> force(bool on) => _set(on);
+
+  /// Again after a failed page, at most once a minute (the network may have changed).
+  void recheck() {
+    if (DateTime.now().difference(_checked) < const Duration(minutes: 1)) return;
+    _checking = _check();
+  }
+
+  Future<void> _check() async {
+    _checked = DateTime.now();
+    final started = DateTime.now();
+    final direct = await _reaches(() => SecureSocket.connect(domains.first, 443, timeout: const Duration(seconds: 6)));
+    var use = false;
+    if (!direct) {
+      use = await _reaches(() => _relay().timeout(const Duration(seconds: 8)));
+    }
+    Diag.log('relay', 'check', {'direct': direct, 'relay': use, 'ms': DateTime.now().difference(started).inMilliseconds});
+    await _set(use);
+  }
+
+  static Future<bool> _reaches(Future<Socket> Function() open) async {
+    try {
+      final s = await open();
+      s.destroy();
+      return true;
+    } catch (e) {
+      Diag.log('relay', 'unreachable', {'error': '$e'.split('\n').first});
+      return false;
+    }
+  }
+
+  static Future<SecureSocket> _relay() => SecureSocket.connect(_relayHost, _relayPort,
+      timeout: const Duration(seconds: 8), onBadCertificate: (c) => c.pem.trim() == _cert.trim());
+
+  Future<void> _set(bool on) async {
+    if (on) await _listen();
+    if (on == _active && _proxied == on) return;
+    _active = on;
+    await _webViews(on);
+  }
+
+  bool? _proxied;
+
+  /// The web views' proxy: only the site's domains, to the local proxy.
+  Future<void> _webViews(bool on) async {
+    if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
+    try {
+      final c = ProxyController.instance();
+      if (!on) {
+        if (_proxied == true) await c.clearProxyOverride();
+        _proxied = false;
+        return;
+      }
+      final url = 'http://127.0.0.1:$_port';
+      if (Platform.isAndroid) {
+        // Reverse bypass: the listed hosts are the only ones proxied. Without it everything goes to
+        // the local proxy, which connects the rest straight itself.
+        final reverse = await WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS);
+        await c.setProxyOverride(
+            settings: ProxySettings(
+          proxyRules: [ProxyRule(url: url)],
+          bypassRules: reverse ? [for (final d in domains) ...[d, '*.$d']] : const [],
+          reverseBypassEnabled: reverse,
+        ));
+      } else {
+        await c.setProxyOverride(settings: ProxySettings(proxyRules: [ProxyRule(url: url, matchDomains: domains)]));
+      }
+      _proxied = true;
+      Diag.log('relay', 'web-views', {'on': true});
+    } catch (e) {
+      Diag.log('relay', 'web-views-failed', {'error': '$e'});
+    }
+  }
+
+  /// For HttpClient.findProxy: the site's hosts through the local proxy while active.
+  String findProxy(Uri uri) => _active && _port != null && handles(uri.host) ? 'PROXY 127.0.0.1:$_port' : 'DIRECT';
+
+  /// For a connectionFactory: a socket already tunnelled to [host]:[port] (TLS still to be put on
+  /// it by the caller, with the site's own name).
+  Future<Socket> connect(String host, int port) async {
+    final r = await _relay();
+    final done = Completer<void>();
+    final head = <int>[];
+    final rest = StreamController<List<int>>();
+    late StreamSubscription<List<int>> sub;
+    sub = r.listen((data) {
+      if (done.isCompleted) {
+        rest.add(data);
+        return;
+      }
+      head.addAll(data);
+      final text = latin1.decode(head, allowInvalid: true);
+      final end = text.indexOf('\r\n\r\n');
+      if (end < 0) return;
+      if (!text.startsWith(RegExp(r'HTTP/1\.[01] 200'))) {
+        done.completeError(SocketException('relay: ${text.split('\r\n').first}'));
+        return;
+      }
+      done.complete();
+      if (head.length > end + 4) rest.add(head.sublist(end + 4));
+    }, onError: (Object e) {
+      if (!done.isCompleted) done.completeError(e);
+      rest.addError(e);
+    }, onDone: () {
+      if (!done.isCompleted) done.completeError(const SocketException('relay closed'));
+      rest.close();
+    });
+    r.write('CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n');
+    try {
+      await done.future.timeout(const Duration(seconds: 10));
+    } catch (_) {
+      await sub.cancel();
+      r.destroy();
+      rethrow;
+    }
+    // The tunnel as a plain Socket the caller can put TLS on: a local pair, one end piped to it.
+    final local = await _pair(rest.stream, r);
+    return local;
+  }
+
+  /// A connected local socket whose other end reads [from] and writes into [to].
+  Future<Socket> _pair(Stream<List<int>> from, Socket to) async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final accepted = server.first;
+    final client = await Socket.connect(InternetAddress.loopbackIPv4, server.port);
+    final other = await accepted;
+    await server.close();
+    from.listen(other.add, onDone: () => other.destroy(), onError: (_) => other.destroy());
+    other.listen(to.add, onDone: () => to.destroy(), onError: (_) => to.destroy());
+    return client;
+  }
+
+  Future<void> _listen() async {
+    if (_server != null) return;
+    final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    _server = s;
+    _port = s.port;
+    s.listen(_serve);
+    Diag.log('relay', 'listening', {'port': _port});
+  }
+
+  /// One client of the local proxy: its CONNECT line, then a tunnel (the site) or a straight
+  /// connection (anything else).
+  void _serve(Socket client) {
+    final head = <int>[];
+    late StreamSubscription<List<int>> sub;
+    var started = false;
+    sub = client.listen((data) async {
+      if (started) return;
+      head.addAll(data);
+      final text = latin1.decode(head, allowInvalid: true);
+      final end = text.indexOf('\r\n\r\n');
+      if (end < 0) {
+        if (head.length > 16384) client.destroy();
+        return;
+      }
+      started = true;
+      sub.pause();
+      final m = RegExp(r'^CONNECT ([^\s:]+):(\d+) HTTP/1\.[01]').firstMatch(text);
+      if (m == null) {
+        client.write('HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+        await client.flush();
+        client.destroy();
+        return;
+      }
+      final host = m.group(1)!, port = int.parse(m.group(2)!);
+      final extra = head.length > end + 4 ? head.sublist(end + 4) : const <int>[];
+      Socket up;
+      try {
+        if (handles(host)) {
+          up = await connect(host, port);
+        } else {
+          up = await Socket.connect(host, port, timeout: const Duration(seconds: 12));
+        }
+      } catch (e) {
+        Diag.log('relay', 'tunnel-failed', {'host': host, 'error': '$e'.split('\n').first});
+        client.write('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+        await client.flush();
+        client.destroy();
+        return;
+      }
+      client.write('HTTP/1.1 200 Connection established\r\n\r\n');
+      if (extra.isNotEmpty) up.add(extra);
+      up.listen(client.add, onDone: () => client.destroy(), onError: (_) => client.destroy());
+      sub.onData(up.add);
+      sub.onDone(() => up.destroy());
+      sub.onError((_) => up.destroy());
+      sub.resume();
+    }, onError: (_) => client.destroy());
+  }
+}
+
+/// Every HttpClient made after start (images included) asks [SiteRelay] for the site's proxy.
+class RelayHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final c = super.createHttpClient(context);
+    c.findProxy = (uri) => SiteRelay.shared.findProxy(uri);
+    return c;
+  }
+}

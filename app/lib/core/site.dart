@@ -11,6 +11,7 @@ import 'diag.dart';
 import 'linux_web.dart';
 import 'models.dart';
 import 'net.dart';
+import 'site_relay.dart';
 import 'parser.dart';
 import 'posters.dart';
 
@@ -249,6 +250,8 @@ class SiteClient {
 
   Future<PageData> _load(String url, String key, {bool quiet = false}) async {
     final started = DateTime.now();
+    // Straight or through the relay: decided before the first page (and its web views).
+    await SiteRelay.shared.ready();
     try {
       final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _viaLinux(url, quiet: quiet);
       final data = SiteParser.parse(text, url);
@@ -257,6 +260,7 @@ class SiteClient {
       return data;
     } catch (e) {
       Diag.log('site', 'page-failed', {'path': Uri.parse(url).path, 'error': '$e', 'ms': Diag.ms(started)});
+      SiteRelay.shared.recheck();
       rethrow;
     }
   }

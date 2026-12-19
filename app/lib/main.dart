@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
@@ -32,6 +33,7 @@ import 'core/updater.dart';
 import 'ui/catalog.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/home.dart';
+import 'core/site_relay.dart';
 import 'ui/library_screen.dart';
 import 'ui/settings_screen.dart';
 import 'ui/splash.dart';
@@ -69,6 +71,9 @@ Future<void> main(List<String> args) async {
     return false;
   };
   await DiskStore.init();
+  // The film site through our relay where it is cut off (Russia), checked right away.
+  HttpOverrides.global = RelayHttpOverrides();
+  unawaited(SiteRelay.shared.ready());
   Tombstones.load();
   WatchHistory.shared.load();
   Library.shared.load();

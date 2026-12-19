@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'models.dart';
 import 'diag.dart';
+import 'site_relay.dart';
 
 class Net {
   static const ua =
@@ -19,13 +20,18 @@ class Net {
   static final HttpClient _client = HttpClient()
     ..userAgent = ua
     ..connectionTimeout = const Duration(seconds: 12)
+    // The site's relay is done in the connection itself (Dns._connect), not by a proxy.
+    ..findProxy = _direct
     ..connectionFactory = Dns.connect;
 
   /// Same as [_client] but never uses IPv6: kinoton's IPv6 hosts often hang.
   static final HttpClient _v4 = HttpClient()
     ..userAgent = ua
     ..connectionTimeout = const Duration(seconds: 12)
+    ..findProxy = _direct
     ..connectionFactory = Dns.connectV4;
+
+  static String _direct(Uri _) => 'DIRECT';
 
   static Future<({int status, String body, Uri url})> get(
     String url, {
@@ -143,6 +149,10 @@ class Dns {
 
   static Future<ConnectionTask<Socket>> _connect(Uri uri, {required bool v4}) async {
     final port = uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
+    if (uri.scheme == 'https' && SiteRelay.shared.active && SiteRelay.handles(uri.host)) {
+      final tunnel = SiteRelay.shared.connect(uri.host, port);
+      return ConnectionTask.fromSocket(tunnel.then((s) => SecureSocket.secure(s, host: uri.host)), () {});
+    }
     final Object to;
     if (InternetAddress.tryParse(uri.host) != null) {
       to = uri.host;

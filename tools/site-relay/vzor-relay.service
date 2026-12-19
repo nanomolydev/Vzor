@@ -1,0 +1,14 @@
+[Unit]
+Description=Vzor site relay (CONNECT proxy for the film site only)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/vzor-relay/relay.py
+Environment=PORT=8119
+Restart=always
+RestartSec=3
+DynamicUser=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

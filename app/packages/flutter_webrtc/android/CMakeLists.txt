@@ -9,6 +9,7 @@ add_library(vzor_denoise SHARED
   src/main/cpp/vzor_jni.c
   ${VZ}/vzor_denoise.c
   ${VZ}/vzor_echo.c
+  ${VZ}/vzor_gtcrn.c
   ${RN}/src/denoise.c
   ${RN}/src/rnn.c
   ${RN}/src/pitch.c

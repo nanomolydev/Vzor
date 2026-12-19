@@ -1,0 +1,6 @@
+GTCRN speech enhancement (https://github.com/Xiaobin-Rong/gtcrn, MIT, see LICENSE), the streaming
+model trained on DNS3 (stream/onnx_models/gtcrn_simple.onnx), turned into plain C by gen.py:
+  python gen.py gtcrn_simple.onnx gtcrn_model.inc
+Checked against onnxruntime on 313 frames of noisy speech with the caches carried over: largest
+difference 5e-7 of the peak. The .inc is included by ../vzor/vzor_gtcrn.c (one file, so no build
+compiles it on its own).

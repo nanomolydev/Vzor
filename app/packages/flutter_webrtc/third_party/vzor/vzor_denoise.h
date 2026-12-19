@@ -10,6 +10,12 @@ extern "C" {
 void vzor_denoise_set_enabled(int enabled);
 int vzor_denoise_enabled(void);
 
+/// GTCRN for the voice band with "strong" removal (on by default; see vzor_gtcrn.h).
+void vzor_denoise_set_gtcrn(int on);
+
+/// The voice gate (on by default; off for tests that measure noise removal alone).
+void vzor_denoise_set_gate(int on);
+
 /// Bypass: RNNoise doesn't run at all (no noise removal, no speech detection, no voice gate:
 /// the mic as it is; voice reads -1).
 void vzor_denoise_set_bypass(int bypass);

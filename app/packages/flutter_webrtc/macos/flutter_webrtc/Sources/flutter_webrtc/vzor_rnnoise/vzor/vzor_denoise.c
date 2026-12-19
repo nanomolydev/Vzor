@@ -5,6 +5,7 @@
 
 #include "rnnoise.h"
 #include "vzor_echo.h"
+#include "vzor_gtcrn.h"
 
 #define RN_FRAME 480 /* RNNoise works on 10 ms at 48 kHz */
 #define MAX_FRAME 960
@@ -78,6 +79,9 @@ static void gate_apply(float* x, int n) {
 }
 
 void vzor_denoise_set_enabled(int on) { enabled = on ? 1 : 0; }
+static volatile int gtcrn = 1, gate = 1;
+void vzor_denoise_set_gtcrn(int on) { gtcrn = on ? 1 : 0; }
+void vzor_denoise_set_gate(int on) { gate = on ? 1 : 0; }
 void vzor_denoise_set_bypass(int on) {
   bypass = on ? 1 : 0;
   if (bypass) voice = -1;
@@ -111,7 +115,8 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   }
   if (!st) return;
 
-  float in[RN_FRAME], out[RN_FRAME];
+  float in[RN_FRAME], out[RN_FRAME], mic[MAX_FRAME];
+  memcpy(mic, x, sizeof(float) * frames);
   if (frames == RN_FRAME) {
     memcpy(in, x, sizeof(in));
   } else {
@@ -150,6 +155,8 @@ void vzor_denoise_process(float* x, int frames, int rate) {
       resample(out, RN_FRAME, last_out, x, frames);
     }
     last_out = out[RN_FRAME - 1];
+    /* GTCRN for the voice band, RNNoise above it (see vzor_gtcrn.c). */
+    if (gtcrn && vzor_gtcrn_supported(rate)) vzor_gtcrn_process(mic, x, x, frames, rate);
   }
-  gate_apply(x, frames);
+  if (gate) gate_apply(x, frames);
 }

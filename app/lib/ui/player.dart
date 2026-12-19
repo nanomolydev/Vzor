@@ -28,6 +28,8 @@ import 'player_host.dart';
 import '../core/aligner.dart';
 import '../core/alloha.dart';
 import '../core/feedback.dart';
+import '../core/soundtrack.dart' show SoundtrackPlayer;
+import '../core/recognizer.dart';
 import '../core/film_tap.dart';
 import '../core/progressive.dart';
 import 'avatar.dart';
@@ -1787,6 +1789,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     MediaProxy.shared.acdnPlaylistFetch = null;
     MediaProxy.shared.acdnFetch = null;
     unawaited(AllohaClient.closeWebView());
+    if (Platform.isMacOS) Recognizer.shared.stop();
     player.dispose();
     super.dispose();
   }
@@ -2360,6 +2363,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     Pip.armIos(url, o.offline ? const {} : headers, (at?.inMilliseconds ?? 0) / 1000, false);
     await player.open(o.offline ? Media(url, start: at) : Media(url, httpHeaders: headers, start: at));
+    if (Platform.isMacOS) {
+      Recognizer.shared.watch(() {
+        final s = player.state;
+        return (src: mounted ? _tapSource() : null, moment: s.position.inMilliseconds / 1000, playing: s.playing && !s.buffering);
+      });
+    }
     } finally {
       if (current == o) _opening = false;
     }
@@ -3154,6 +3163,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: Text(n.$2, style: const TextStyle(color: Colors.white, fontSize: 13)),
                     ),
                 ]),
+              ),
+            ),
+            Positioned(
+              left: 16 + safe.left,
+              right: 16 + safe.right,
+              bottom: 118 + safe.bottom,
+              child: IgnorePointer(
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([Recognizer.shared, SoundtrackPlayer.shared]),
+                  builder: (_, _) {
+                    final heard = Recognizer.shared.current;
+                    final ost = SoundtrackPlayer.shared.current;
+                    final line = heard?.line ?? (ost == null ? null : (ost.artist.isNotEmpty ? '${ost.artist} - ${ost.title}' : ost.title));
+                    if (line == null) return const SizedBox.shrink();
+                    return Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.8), borderRadius: BorderRadius.circular(10)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(heard != null ? CupertinoIcons.waveform : CupertinoIcons.music_note, color: AppColors.accent, size: 15),
+                          const SizedBox(width: 8),
+                          Flexible(child: Text(line, style: const TextStyle(color: Colors.white, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        ]),
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
             if (_intro != null)

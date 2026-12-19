@@ -80,6 +80,11 @@ class _SoundtrackSheetState extends State<_SoundtrackSheet> {
   final _dl = <String, bool>{}; // path -> downloading
   Future<KhinsiderResult?>? _khFuture;
 
+  /// Whole tracks (khinsider, archive.org, musify) and the download button: off for now, only the
+  /// previews as before (20.12: the sources found other films' music and hung); the code stays to
+  /// be finished.
+  static const _full = false;
+
   Future<void> _toggle(int i) async {
     final t = widget.ost.tracks[i];
     if (_playing == i) {
@@ -101,7 +106,7 @@ class _SoundtrackSheetState extends State<_SoundtrackSheet> {
     // Start preview immediately if available
     if (t.preview != null) await p.open(Media(t.preview!));
     // Try to upgrade to full track from khinsider in background
-    _upgradeToFull(p, i, t);
+    if (_full) unawaited(_upgradeToFull(p, i, t));
   }
 
   Future<void> _upgradeToFull(Player p, int i, SoundtrackTrack t) async {
@@ -115,6 +120,9 @@ class _SoundtrackSheetState extends State<_SoundtrackSheet> {
       }
       if (url == null) {
         url = await ArchiveClient.trackUrl(t.title, t.artist);
+      }
+      if (url == null) {
+        url = await MusifyClient.trackUrl(t.title, t.artist);
       }
       if (url == null || _playing != i || !mounted) return;
       await p.open(Media(url));
@@ -168,21 +176,19 @@ class _SoundtrackSheetState extends State<_SoundtrackSheet> {
     if (_dl[key] == true) return;
     setState(() => _dl[key] = true);
     try {
-      final kh = await (_kh ??= KhinsiderClient.find(widget.ost.album).catchError((Object e) {
-        _kh = null;
-        throw e;
-      }));
-      if (kh == null) {
-        _say('Этого альбома нет на khinsider: скачать неоткуда. Целиком можно послушать через «…»');
-        return;
-      }
-      final track = KhinsiderClient.trackFor(kh.tracks, t.title);
+      final kh = await (_kh ??= KhinsiderClient.find(widget.ost.album)
+          .catchError((_) => null));
+      KhTrack? track;
+      if (kh != null) track = KhinsiderClient.trackFor(kh.tracks, t.title);
       String? link;
       if (track != null) {
         link = await KhinsiderClient.trackUrl(track.path);
       }
       if (link == null) {
         link = await ArchiveClient.trackUrl(t.title, t.artist);
+      }
+      if (link == null) {
+        link = await MusifyClient.trackUrl(t.title, t.artist);
       }
       if (link == null) {
         _say(
@@ -296,7 +302,7 @@ class _SoundtrackSheetState extends State<_SoundtrackSheet> {
             ]),
             onTap: t.preview == null ? null : () => _toggle(i - 1),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(
+              if (_full) IconButton(
                 icon: _dl[widget.ost.tracks[i - 1].title] == true
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(CupertinoIcons.arrow_down_circle, size: 20),

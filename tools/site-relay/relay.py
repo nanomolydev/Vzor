@@ -18,7 +18,8 @@ PORT = int(os.environ.get('PORT', '8119'))
 TLS_PORT = int(os.environ.get('TLS_PORT', '8120'))
 CERT = os.environ.get('CERT', '/opt/vzor-relay/cert.pem')
 KEY = os.environ.get('KEY', '/opt/vzor-relay/key.pem')
-ALLOWED = re.compile(r'^([a-z0-9-]+\.)*(kinogo-films\.vip|challenges\.cloudflare\.com)$')
+# The site, Cloudflare's check on it, and Supabase (Vzor's accounts, reports and watch parties).
+ALLOWED = re.compile(r'^([a-z0-9-]+\.)*(kinogo-films\.vip|challenges\.cloudflare\.com|supabase\.co)$')
 IDLE = 300  # seconds a quiet tunnel is kept
 
 stats = {'ok': 0, 'refused': 0, 'failed': 0}

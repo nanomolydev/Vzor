@@ -149,7 +149,7 @@ class Dns {
 
   static Future<ConnectionTask<Socket>> _connect(Uri uri, {required bool v4}) async {
     final port = uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
-    if (uri.scheme == 'https' && SiteRelay.shared.active && SiteRelay.handles(uri.host)) {
+    if (uri.scheme == 'https' && SiteRelay.shared.routes(uri.host)) {
       final tunnel = SiteRelay.shared.connect(uri.host, port);
       return ConnectionTask.fromSocket(tunnel.then((s) => SecureSocket.secure(s, host: uri.host)), () {});
     }

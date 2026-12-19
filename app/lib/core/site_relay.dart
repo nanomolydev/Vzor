@@ -37,14 +37,24 @@ r8+L
 -----END CERTIFICATE-----''';
 
   static const domains = ['kinogo-films.vip', 'challenges.cloudflare.com'];
-  static bool handles(String host) {
+
+  /// Supabase (accounts, reports, comments, watch parties) is cut off in Russia as well (19.12:
+  /// no report could be sent, the party didn't join); checked and relayed on its own.
+  static const cloud = ['supabase.co'];
+  static const _cloudProbe = 'fpzaiysqbblkdtryqzle.supabase.co';
+
+  static bool _in(List<String> list, String host) {
     final h = host.toLowerCase();
-    return domains.any((d) => h == d || h.endsWith('.$d'));
+    return list.any((d) => h == d || h.endsWith('.$d'));
   }
+
+  /// [host] goes through the relay now.
+  bool routes(String host) => (_active && _in(domains, host)) || (_cloudActive && _in(cloud, host));
 
   /// The site goes through the relay now.
   bool get active => _active;
   bool _active = false;
+  bool _cloudActive = false;
 
   int? _port;
   ServerSocket? _server;
@@ -74,14 +84,24 @@ r8+L
   Future<void> _check() async {
     _checked = DateTime.now();
     final started = DateTime.now();
-    final direct = await _reaches(() => SecureSocket.connect(domains.first, 443, timeout: const Duration(seconds: 6)));
-    var use = false;
-    if (!direct) {
-      use = await _reaches(() => _relay().timeout(const Duration(seconds: 8)));
+    Future<bool> straight(String host) => _reaches(() => SecureSocket.connect(host, 443, timeout: const Duration(seconds: 6)));
+    final both = await Future.wait([straight(domains.first), straight(_cloudProbe)]);
+    final direct = both[0], cloudDirect = both[1];
+    var relay = false;
+    if (!direct || !cloudDirect) {
+      relay = await _reaches(() => _relay().timeout(const Duration(seconds: 8)));
     }
-    if (use != _active || _proxied == null) {
-      Diag.log('relay', 'check', {'direct': direct, 'relay': use, 'ms': DateTime.now().difference(started).inMilliseconds});
+    final use = !direct && relay, cloudUse = !cloudDirect && relay;
+    if (use != _active || cloudUse != _cloudActive || _proxied == null) {
+      Diag.log('relay', 'check', {
+        'direct': direct,
+        'cloudDirect': cloudDirect,
+        'relay': relay,
+        'ms': DateTime.now().difference(started).inMilliseconds,
+      });
     }
+    if (cloudUse) await _listen();
+    _cloudActive = cloudUse;
     await _set(use);
   }
 
@@ -164,7 +184,7 @@ r8+L
   }
 
   /// For HttpClient.findProxy: the site's hosts through the local proxy while active.
-  String findProxy(Uri uri) => _active && _port != null && handles(uri.host) ? 'PROXY 127.0.0.1:$_port' : 'DIRECT';
+  String findProxy(Uri uri) => _port != null && routes(uri.host) ? 'PROXY 127.0.0.1:$_port' : 'DIRECT';
 
   /// For a connectionFactory: a socket already tunnelled to [host]:[port] (TLS still to be put on
   /// it by the caller, with the site's own name).
@@ -258,7 +278,7 @@ r8+L
       final extra = head.length > end + 4 ? head.sublist(end + 4) : const <int>[];
       Socket up;
       try {
-        if (handles(host)) {
+        if (routes(host)) {
           up = await connect(host, port);
         } else {
           up = await Socket.connect(host, port, timeout: const Duration(seconds: 12));

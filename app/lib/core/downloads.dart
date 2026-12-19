@@ -336,7 +336,18 @@ class DownloadCenter extends ChangeNotifier {
       final s = ep?.sources.where((s) => s.provider == i.provider).firstOrNull;
       if (ep == null || s == null) return null;
       final headers = Net.headers(i.provider);
-      if (s.provider == Provider.collaps) return s.download == null ? null : _Link(s.download!, headers);
+      if (s.provider == Provider.collaps && s.dubs.isEmpty) return s.download == null ? null : _Link(s.download!, headers);
+      if (s.provider == Provider.collaps) {
+        // The new CCDN: the picked dub's stream in the picked quality (or the next below), in pieces.
+        final dub = s.dubs.where((d) => d.name == i.dubName).firstOrNull ?? (i.dubName == null ? s.dubs.first : null);
+        if (dub == null) {
+          Diag.log('download', 'dub-missing', {'want': i.dubName, 'has': s.dubs.map((d) => d.name).toList()});
+          return null;
+        }
+        final url = await HdvbClient.resolve(dub.variants.first.hls, height: i.height ?? 1080).timeout(const Duration(seconds: 30));
+        Diag.log('download', 'ccdn-link', {'height': i.height, 'dub': dub.name});
+        return _Link(url, const {}, pieces: true);
+      }
       if (s.provider == Provider.veon) {
         final u = await _firstAlive(s.files);
         return u == null ? null : _Link(u, headers);

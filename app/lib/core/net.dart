@@ -51,6 +51,26 @@ class Net {
     }
   }
 
+  /// A form POST (the new CCDN player asks for its playlists this way).
+  static Future<({int status, String body})> post(String url,
+      {Map<String, String> headers = const {}, String body = '', Duration timeout = const Duration(seconds: 15)}) async {
+    final uri = Uri.parse(url);
+    final started = DateTime.now();
+    try {
+      final req = await _client.postUrl(uri).timeout(timeout);
+      headers.forEach(req.headers.set);
+      req.headers.set('Content-Type', 'application/x-www-form-urlencoded');
+      req.write(body);
+      final resp = await req.close().timeout(timeout);
+      final text = await resp.transform(const Utf8Decoder(allowMalformed: true)).join().timeout(timeout);
+      Diag.log('http', 'post', {'host': uri.host, 'status': resp.statusCode, 'bytes': text.length, 'ms': Diag.ms(started)});
+      return (status: resp.statusCode, body: text);
+    } on TimeoutException {
+      Diag.log('http', 'timeout', {'host': uri.host, 'ms': Diag.ms(started)});
+      throw SiteError.timeout;
+    }
+  }
+
   static Future<String> html(String url, {String referer = 'https://kinogo-films.vip/', bool ipv4 = false}) async {
     final r = await get(url, headers: {'Referer': referer}, ipv4: ipv4);
     if (r.status != 200) throw SiteError.blocked;

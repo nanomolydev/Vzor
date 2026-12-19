@@ -659,7 +659,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   late final providers = {
     for (final e in widget.content.episodes)
       for (final s in e.sources)
-        if ((s.provider == Provider.collaps && s.download != null) ||
+        if ((s.provider == Provider.collaps && (s.download != null || s.dubs.isNotEmpty)) ||
             (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))) ||
             (s.provider == Provider.veon && s.files.isNotEmpty) ||
             (s.provider == Provider.alloha && s.dubs.isNotEmpty) ||
@@ -734,7 +734,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
 
   EpisodeSource? get sample => widget.content.episodes
       .expand((e) => e.sources)
-      .where((s) => s.provider == provider)
+      .where((s) => s.provider == provider && !s.placeholder)
       .firstOrNull;
 
   @override
@@ -752,7 +752,11 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   @override
   Widget build(BuildContext context) {
     final s = sample;
-    final dubs = provider == Provider.kinoton || provider == Provider.alloha ? (s?.dubs ?? const <Dub>[]) : const <Dub>[];
+    final dubs = provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.collaps
+        ? (s?.dubs ?? const <Dub>[])
+        : const <Dub>[];
+    // The new CCDN: a stream per dub with 360p to 1080p in it, downloaded in pieces like ACDN.
+    final ccdnNew = provider == Provider.collaps && dubs.isNotEmpty;
     final seasonsAll = widget.content.seasons;
     if (provider == Provider.torrent && providers.contains(Provider.torrent)) {
       final sn = seasonsAll.isEmpty ? 0 : seasonsAll[season.clamp(0, seasonsAll.length - 1)].number;
@@ -760,7 +764,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     }
     final heights = provider == Provider.torrent
         ? (torrentHeights ?? const <int>[])
-        : provider == Provider.alloha
+        : provider == Provider.alloha || ccdnNew
         ? _acdnHeights
         : dubs.isEmpty
             ? const <int>[]
@@ -833,7 +837,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               ),
           ]),
         ],
-        if (provider == Provider.collaps && providers.contains(Provider.collaps))
+        if (provider == Provider.collaps && providers.contains(Provider.collaps) && !ccdnNew)
           const Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('CCDN качает файл со всеми озвучками в лучшем доступном качестве.',
@@ -918,7 +922,9 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                     dubName: provider == Provider.torrent
                         ? (torrentDub > 0 && torrentDub <= torrentDubs.length ? torrentDubs[torrentDub - 1] : null)
                         : dubs.isEmpty ? null : dubs[dub.clamp(0, dubs.length - 1)].name,
-                    height: provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.torrent ? height : null,
+                    height: provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.torrent || ccdnNew
+                        ? height
+                        : null,
                   );
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(

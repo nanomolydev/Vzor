@@ -57,9 +57,119 @@ class Text2 {
       s.replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
+/// The player the site's CCDN tab shows since 17.12 (HDVB, PlayerJS): the page names a playlist
+/// and a key; asked by POST with that key, the playlist is either the stream's address (a film) or
+/// the seasons with each episode's dubs, every dub a token asked for its own stream in turn. A
+/// stream is a master m3u8 with 360p to 1080p in it; one dub each, so a dub is picked by link.
+class HdvbClient {
+  static bool isIt(String page) => page.contains('playerConfigs') || page.contains('p2aCon');
+
+  static Map<String, dynamic>? _config(String page) {
+    final m = RegExp(r'(?:playerConfigs|p2aCon)\s*=\s*(\{.*?\});', dotAll: true).firstMatch(page);
+    if (m == null) return null;
+    try {
+      return (jsonDecode(m.group(1)!) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A dub's stream, as the menu keeps it until it plays: the playlist token and how to ask.
+  static String _ref(String file, Map<String, dynamic> c, String origin) =>
+      'hdvb:${base64Url.encode(utf8.encode(jsonEncode({'f': file, 'k': c['key'], 'h': c['href'], 'o': origin})))}';
+
+  static bool isRef(String url) => url.startsWith('hdvb:');
+
+  static Future<String> _playlist(String file, String key, String? href, String origin) async {
+    final path = file.startsWith('~') || file.startsWith('#') ? '/playlist/${file.substring(1)}.txt' : file;
+    final host = href == null || href.isEmpty ? origin : 'https://vid11.$href';
+    final r = await Net.post('$host$path', headers: {
+      'User-Agent': Net.ua,
+      'X-CSRF-TOKEN': key,
+      'Referer': '$origin/',
+      'Origin': origin,
+    });
+    if (r.status != 200 || r.body.trim().isEmpty) throw SiteError.blocked;
+    return r.body.trim();
+  }
+
+  /// The master m3u8 of a dub's stream; with [height], that quality's own playlist (downloads).
+  static Future<String> resolve(String ref, {int? height}) async {
+    final j = jsonDecode(utf8.decode(base64Url.decode(ref.substring(5)))) as Map;
+    final url = await _playlist('${j['f']}', '${j['k']}', j['h'] as String?, '${j['o']}');
+    if (!url.startsWith('http')) throw SiteError.noStream;
+    if (height == null) return url;
+    final r = await Net.get(url, headers: {'User-Agent': Net.ua, 'Referer': '${j['o']}/', 'Origin': '${j['o']}'});
+    if (r.status != 200) throw SiteError.blocked;
+    String? best;
+    var bestH = 0;
+    final lines = r.body.split('\n');
+    for (var i = 0; i + 1 < lines.length; i++) {
+      final m = RegExp(r'RESOLUTION=(\d+)x(\d+)').firstMatch(lines[i]);
+      if (m == null) continue;
+      final h = HLS.nominalHeight(int.parse(m.group(1)!), int.parse(m.group(2)!));
+      if (h <= height && h > bestH) {
+        bestH = h;
+        best = Uri.parse(url).resolve(lines[i + 1].trim()).toString();
+      }
+    }
+    return best ?? url;
+  }
+
+  static const heights = [1080, 720, 480, 360];
+
+  static Future<List<Episode>> load(String page, String embed) async {
+    final c = _config(page);
+    final file = c?['file'] as String?;
+    if (c == null || file == null || file.isEmpty) throw SiteError.noStream;
+    final origin = RegExp(r'^https?://[^/]+').firstMatch(embed)!.group(0)!;
+    Dub dub(String name, String f) =>
+        Dub(name: name, variants: [for (final h in heights) StreamVariant(height: h, hls: _ref(f, c, origin))]);
+    // A film: the page's own token is its stream.
+    if (file.startsWith('~') || file.startsWith('#')) {
+      final title = '${c['title'] ?? ''}'.trim();
+      return [
+        Episode(season: 0, number: '1', title: '', sources: [
+          EpisodeSource(provider: Provider.collaps, embed: embed, dubs: [dub(title.isEmpty ? 'CCDN' : title, file)]),
+        ])
+      ];
+    }
+    final body = await _playlist(file, '${c['key']}', c['href'] as String?, origin);
+    final List seasons;
+    try {
+      seasons = jsonDecode(body) as List;
+    } catch (_) {
+      throw SiteError.noStream;
+    }
+    final eps = <Episode>[];
+    for (final s in seasons.whereType<Map>()) {
+      final season = int.tryParse('${s['id']}') ?? int.tryParse(RegExp(r'\d+').firstMatch('${s['title']}')?.group(0) ?? '') ?? 1;
+      for (final e in (s['folder'] as List? ?? const []).whereType<Map>()) {
+        final number = '${e['episode'] ?? ''}'.trim();
+        if (number.isEmpty) continue;
+        final dubs = <Dub>[
+          for (final t in (e['folder'] as List? ?? const []).whereType<Map>())
+            if ('${t['file'] ?? ''}'.isNotEmpty) dub('${t['title'] ?? 'Озвучка'}'.trim(), '${t['file']}'),
+        ];
+        if (dubs.isEmpty) continue;
+        eps.add(Episode(season: season, number: number, title: '$number серия', sources: [
+          EpisodeSource(provider: Provider.collaps, embed: embed, dubs: dubs),
+        ]));
+      }
+    }
+    if (eps.isEmpty) throw SiteError.noStream;
+    return eps;
+  }
+}
+
 class CollapsClient {
   static Future<List<Episode>> load(String embed) async {
     final page = await Net.html(embed);
+    if (HdvbClient.isIt(page)) {
+      final eps = await HdvbClient.load(page, embed);
+      Diag.log('collaps', 'parsed', {'episodes': eps.length, 'movie': eps.firstOrNull?.isMovie, 'hdvb': true, 'dubs': eps.firstOrNull?.sources.first.dubs.length});
+      return eps;
+    }
     final eps = parse(page, embed);
     Diag.log('collaps', 'parsed', {'episodes': eps.length, 'movie': eps.firstOrNull?.isMovie, 'dash': eps.firstOrNull?.sources.first.dash != null});
     return eps;

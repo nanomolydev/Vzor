@@ -11,6 +11,7 @@ import 'diag.dart';
 import 'models.dart';
 import 'net.dart';
 import 'site.dart';
+import 'streams.dart' show CollapsClient, HdvbClient;
 
 /// ACDN (the site's "aloha" tab, an Alloha player). Its page lists every season, episode and
 /// dub; the stream links come only from the player's own request, signed by its obfuscated script,
@@ -20,7 +21,16 @@ class AllohaClient {
   static Future<List<Episode>> load(String embed) async {
     final page = await Net.html(embed);
     final m = RegExp(r"const fileList = JSON\.parse\('(.*?)'\);", dotAll: true).firstMatch(page);
-    if (m == null) throw SiteError.noStream;
+    if (m == null) {
+      // Since 17.12 the site's ACDN tab may show another player (CCDN's old one, on datavex, or
+      // the new one): played by what the page is, not by the tab's name.
+      if (HdvbClient.isIt(page)) return HdvbClient.load(page, embed);
+      if (page.contains('makePlayer(')) {
+        Diag.log('alloha', 'is-ccdn', {});
+        return CollapsClient.parse(page, embed);
+      }
+      throw SiteError.noStream;
+    }
     final list = jsonDecode(m.group(1)!.replaceAll(r"\'", "'")) as Map;
     final all = list['all'];
     final eps = <Episode>[];

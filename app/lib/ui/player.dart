@@ -182,6 +182,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? savedDub;
   int? preferredHeight;
   int preferredDub = 0;
+  int preferredCcdnDub = 0;
   int preferredAcdnDub = 0;
 
   /// ACDN: the qualities its link for the playing episode and dub came in, highest first.
@@ -270,7 +271,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (o == null) return;
     final player = o.offline ? 'Скачано (${_dl?.provider.title ?? ''})' : o.provider.title;
     var dub = '';
-    if ((o.provider == Provider.kinoton || o.provider == Provider.alloha) && o.source.dubs.isNotEmpty && !o.offline) {
+    if ((o.provider == Provider.kinoton || o.provider == Provider.alloha || o.provider == Provider.collaps) && o.source.dubs.isNotEmpty && !o.offline) {
       dub = o.source.dubs[o.dub.clamp(0, o.source.dubs.length - 1)].name;
     } else {
       final tr = _audioTracks;
@@ -686,7 +687,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final o = current;
     if (o == null) return null;
     final names = _dubNames(o.provider);
-    if (o.provider == Provider.collaps) {
+    if (o.provider == Provider.collaps && o.source.dubs.isEmpty) {
       final id = int.tryParse(player.state.track.audio.id);
       final i = (id ?? 1) - 1;
       return i >= 0 && i < names.length ? _dubKey(names[i]) : null;
@@ -2034,6 +2035,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           final named = savedDub == null || preferred != Provider.alloha ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
           final di = (named >= 0 ? named : preferredAcdnDub).clamp(0, s.dubs.length - 1);
           out.add(_Option(source: s, label: 'ACDN', url: '', dub: di, height: preferredHeight));
+        case Provider.collaps when s.dubs.isNotEmpty:
+          // The new CCDN player: a stream per dub, asked for when it plays (HdvbClient).
+          final named = savedDub == null ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
+          final di = (named >= 0 ? named : preferredCcdnDub).clamp(0, s.dubs.length - 1);
+          out.add(_Option(source: s, label: 'CCDN', url: s.dubs[di].variants.first.hls, dub: di));
         case Provider.collaps:
           // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
           final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!, height: 1080);
@@ -2130,6 +2136,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Diag.log('player', 'open', {'media': widget.media.title, 'episode': episode.id, 'option': o.label, 'at': at?.inSeconds});
     var url = o.url;
     Map<String, String>? acdnHeaders;
+    if (HdvbClient.isRef(url)) {
+      final ep = episode;
+      try {
+        url = await HdvbClient.resolve(url).timeout(const Duration(seconds: 20));
+      } catch (e) {
+        Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
+        if (mounted && current == o) {
+          _notice('CCDN сейчас не отдаёт видео, включаю другой плеер');
+          _fallback('CCDN не отдаёт ссылку на видео');
+        }
+        return;
+      }
+      if (!mounted || ep != episode || current != o) return;
+    }
     // KINOGO: links taken a while ago (or from another connection) are refused (404): fresh ones
     // first, the same quality and kind then opened.
     if (o.provider == Provider.kinoton && !o.offline && !o.progressive && !_kinotonFresh) {
@@ -2434,6 +2454,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at > Duration.zero ? at : null);
   }
 
+  /// The new CCDN: another dub is another stream.
+  void _ccdn(int dub) {
+    _markSwitch(current, _here);
+    preferredCcdnDub = dub;
+    final ds = current?.source.dubs ?? const <Dub>[];
+    _remember(Provider.collaps, dub < ds.length ? ds[dub].name : null);
+    preferred = Provider.collaps;
+    final at = _here;
+    options = _optionsFor(episode);
+    optionIndex = options.indexWhere((o) => o.provider == Provider.collaps && o.source.dubs.isNotEmpty).clamp(0, options.length - 1);
+    _openOption(at: at > Duration.zero ? at : null);
+  }
+
   void _kinoton({int? dub, int? height}) {
     _markSwitch(current, _here);
     if (dub != null) {
@@ -2611,6 +2644,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _acdn(o.dub);
               }));
             }
+          }
+        }
+        if (o != null && o.provider == Provider.collaps && !o.offline && o.source.dubs.length > 1) {
+          final dubs = o.source.dubs;
+          children.add(title('ОЗВУЧКА'));
+          for (var i = 0; i < dubs.length; i++) {
+            children.add(item(dubs[i].name, i == o.dub, () => _ccdn(i)));
           }
         }
         if (o != null && o.provider == Provider.kinoton && !o.offline) {

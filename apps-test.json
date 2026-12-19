@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.14",
-          "buildVersion": "31.14",
+          "version": "2.9.19-beta.15",
+          "buildVersion": "31.15",
           "date": "2026-12-19",
-          "localizedDescription": "Тестовая сборка 31.14: CCDN: a server that says nothing no longer holds the film for 20 s: its manifest names two servers with the same files (and its playlists a failover copy), the player reads only the first; now a silen",
+          "localizedDescription": "Тестовая сборка 31.15: CCDN mirrors raced: the first piece is asked of every server that holds the same files at once; the one whose film comes first plays, the others are dropped, and the servers are ranked by how fast eac",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 25128714,
+          "size": 25129235,
           "minOSVersion": "15.0"
         }
       ]

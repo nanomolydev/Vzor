@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.10",
-          "buildVersion": "31.10",
+          "version": "2.9.19-beta.11",
+          "buildVersion": "31.11",
           "date": "2026-12-19",
-          "localizedDescription": "Бета 2.9.19-beta.10 (31.10): Watch party: an earlier try still waiting no longer leaves the room a later try joined (its 12 s timeout closed the new room with \"not found\", so joining took 3 to 5 tries); leaving ends a waiting joi",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.10.ipa",
-          "size": 26402269,
+          "localizedDescription": "Бета 2.9.19-beta.11 (31.11): Players stopped loading after a network change: connecting and TLS each get 10 s (with a connection factory the client's own limit doesn't apply, a stopped handshake hung for good) and a client is mad",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.11.ipa",
+          "size": 26401170,
           "minOSVersion": "15.0"
         }
       ]

@@ -54,8 +54,14 @@ class Recognizer extends ChangeNotifier {
   bool _busy = false;
   int _gen = 0;
 
+  /// Off (20.12): AcoustID knows whole files, not a song from the middle under a film's sound
+  /// (checked: real film music and clean 20 s excerpts of known songs, nothing found). The code
+  /// stays for a service that does (AudD, ACRCloud).
+  static const enabled = false;
+
   /// Starts listening to what [now] says plays (again with every film: a new [now]).
   void watch(RecognizerNow Function() now) {
+    if (!enabled) return;
     _now = now;
     _gen++;
     _set(null);

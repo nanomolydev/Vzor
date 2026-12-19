@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.1",
-          "buildVersion": "31.1",
+          "version": "2.9.19-beta.3",
+          "buildVersion": "31.3",
           "date": "2026-12-19",
-          "localizedDescription": "Бета 2.9.19-beta.1 (31.1): Title page: \"Музыка\", one line (cover, album, how many tracks) that opens the soundtrack in a sheet with 30-second pieces and links to Yandex Music, YouTube, Spotify; the album found by the original t",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.1.ipa",
-          "size": 26369063,
+          "localizedDescription": "Бета 2.9.19-beta.3 (31.3): Where the film site is cut off (Russia: its name ends the TLS handshake), its pages go through our relay in Finland over TLS, video and everything else straight; checked at start and again after a fai",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.3.ipa",
+          "size": 26377530,
           "minOSVersion": "15.0"
         }
       ]

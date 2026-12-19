@@ -8,10 +8,12 @@ import '../core/models.dart';
 import '../core/site.dart';
 import '../core/detail_cache.dart';
 import '../core/streams.dart';
+import '../core/soundtrack.dart';
 import 'age_gate.dart';
 import 'comments.dart';
 import 'player.dart';
 import 'player_host.dart';
+import 'soundtrack_ui.dart';
 import 'web_player.dart';
 import 'widgets.dart';
 
@@ -25,6 +27,16 @@ class DetailScreen extends StatefulWidget {
 
 class _DetailScreenState extends State<DetailScreen> {
   MediaDetail? detail;
+  Soundtrack? ost;
+  bool _ostAsked = false;
+
+  void _loadOst(MediaDetail d) {
+    if (_ostAsked) return;
+    _ostAsked = true;
+    Soundtrack.find(url, d.title.isEmpty ? widget.item.title : d.title, d.year).then((o) {
+      if (mounted && o != null) setState(() => ost = o);
+    });
+  }
   StreamContent? content;
   Object? error;
   Object? streamError;
@@ -84,12 +96,14 @@ class _DetailScreenState extends State<DetailScreen> {
       detail = saved;
     });
     if (saved != null && content == null && !loadingStreams) _loadStreams(saved);
+    if (saved != null) _loadOst(saved);
     try {
       final d = await SiteClient.shared.detail(url);
       if (!mounted) return;
       final same = saved != null && _playersKey(saved) == _playersKey(d);
       setState(() => detail = d);
       if (!same || (streamError != null && !loadingStreams)) _loadStreams(d);
+      _loadOst(d);
     } catch (e) {
       if (mounted && saved == null) setState(() => error = e);
     }
@@ -207,6 +221,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 Text(d.summary, style: const TextStyle(height: 1.45, color: Color(0xDDFFFFFF))),
               ],
               if (d != null) ...[const SizedBox(height: 14), _facts(d)],
+              if (ost != null) ...[const SizedBox(height: 14), SoundtrackRow(ost!)],
               if (d == null) ...[const SizedBox(height: 18), _waiting()],
               if (content != null && content!.seasons.isNotEmpty) ..._episodes(),
               if (d != null && d.related.isNotEmpty) ...[

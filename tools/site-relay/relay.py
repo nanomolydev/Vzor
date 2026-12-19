@@ -1,28 +1,42 @@
 #!/usr/bin/env python3
-"""Vzor's site relay: an HTTP CONNECT proxy for the film site only.
+"""Vzor's relay: a CONNECT tunnel, over TLS, to the film site and Vzor's Supabase only.
 
-The site turns Russian addresses away (Cloudflare answers 403), while the video players turn away
-American ones. So the app sends only the site's own pages through here (a server outside Russia)
-and the video straight from the user. The connection is a tunnel: TLS stays between the app and the
-site, this sees only the host name. Any host not on the list is refused, so it is no open proxy.
+In Russia the site's name is cut off on the way (and so is Supabase's), while the video players
+are not and turn foreign addresses away besides. So the app sends only those hosts through here
+(a server outside Russia) and the video straight from the user.
+
+What this server sees and can do, by design:
+- The tunnel carries the app's own TLS to the site: this sees the host name and the amount of
+  data, never the pages or what is typed (a broken-into server can't read them either: the app
+  checks the site's real certificate inside the tunnel).
+- Only the hosts below on port 443, only with the app's key in the CONNECT; anything else is
+  closed at once, so it is no open proxy for others.
+- Limits per address and in all, timeouts for each step: a flood or a slow client can't take the
+  server's memory or file handles.
+- Nothing is logged but hourly counters.
 """
 import asyncio
+import collections
 import os
 import re
 import ssl
 import time
 
-PORT = int(os.environ.get('PORT', '8119'))
-# The same over TLS: in Russia a plain CONNECT naming the site is cut off on the way (19.12), so the
-# app talks to this one; the certificate is our own, the app pins it.
 TLS_PORT = int(os.environ.get('TLS_PORT', '8120'))
-CERT = os.environ.get('CERT', '/opt/vzor-relay/cert.pem')
-KEY = os.environ.get('KEY', '/opt/vzor-relay/key.pem')
-# The site, Cloudflare's check on it, and Supabase (Vzor's accounts, reports and watch parties).
-ALLOWED = re.compile(r'^([a-z0-9-]+\.)*(kinogo-films\.vip|challenges\.cloudflare\.com|supabase\.co)$')
+CREDS = os.environ.get('CREDENTIALS_DIRECTORY', '/opt/vzor-relay')
+CERT = os.path.join(CREDS, 'cert.pem')
+KEY = os.path.join(CREDS, 'key.pem')
+# The app's key: not a secret from someone who takes the app apart, but scanners and strangers
+# who find the port get nothing.
+TOKEN = os.environ.get('TOKEN', '')
+ALLOWED = re.compile(r'^(([a-z0-9-]+\.)*kinogo-films\.vip|challenges\.cloudflare\.com|fpzaiysqbblkdtryqzle\.supabase\.co)$')
 IDLE = 300  # seconds a quiet tunnel is kept
+PER_IP = 48  # tunnels at once from one address (a page with its posters uses a few)
+TOTAL = 3000  # tunnels at once in all
 
-stats = {'ok': 0, 'refused': 0, 'failed': 0}
+stats = collections.Counter()
+open_by_ip = collections.Counter()
+open_total = 0
 
 
 async def pipe(r, w):
@@ -42,18 +56,34 @@ async def pipe(r, w):
             pass
 
 
-async def handle(cr, cw):
+def refuse(cw, why):
+    stats[why] += 1
     try:
-        head = await asyncio.wait_for(cr.readuntil(b'\r\n\r\n'), 15)
-        line = head.split(b'\r\n', 1)[0].decode('latin-1')
-        m = re.match(r'^CONNECT ([^\s:]+):(\d+) HTTP/1\.[01]$', line)
-        host = m.group(1).lower() if m else ''
-        if not m or m.group(2) != '443' or not ALLOWED.match(host):
-            stats['refused'] += 1
-            cw.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
-            await cw.drain()
-            cw.close()
-            return
+        cw.transport.abort()
+    except Exception:
+        pass
+
+
+async def handle(cr, cw):
+    global open_total
+    ip = (cw.get_extra_info('peername') or ('?',))[0]
+    if open_by_ip[ip] >= PER_IP or open_total >= TOTAL:
+        return refuse(cw, 'busy')
+    open_by_ip[ip] += 1
+    open_total += 1
+    try:
+        try:
+            head = await asyncio.wait_for(cr.readuntil(b'\r\n\r\n'), 10)
+        except Exception:
+            return refuse(cw, 'bad')
+        lines = head.decode('latin-1').split('\r\n')
+        m = re.match(r'^connect ([a-z0-9.-]+):443 http/1\.1$', lines[0].lower())
+        key = next((l.split(':', 1)[1].strip() for l in lines[1:] if l.lower().startswith('x-vzor:')), '')
+        if not TOKEN or key != TOKEN or not m:
+            return refuse(cw, 'bad')
+        host = m.group(1)
+        if not ALLOWED.match(host):
+            return refuse(cw, 'host')
         try:
             sr, sw = await asyncio.wait_for(asyncio.open_connection(host, 443), 15)
         except Exception:
@@ -71,23 +101,29 @@ async def handle(cr, cw):
             cw.close()
         except Exception:
             pass
+    finally:
+        open_by_ip[ip] -= 1
+        if open_by_ip[ip] <= 0:
+            del open_by_ip[ip]
+        open_total -= 1
 
 
 async def report():
     while True:
         await asyncio.sleep(3600)
-        print(time.strftime('%Y-%m-%d %H:%M'), stats, flush=True)
+        print(time.strftime('%Y-%m-%d %H:%M'), dict(stats), 'open', open_total, 'addresses', len(open_by_ip), flush=True)
+        stats.clear()
 
 
 async def main():
-    servers = [await asyncio.start_server(handle, '0.0.0.0', PORT, limit=65536)]
-    if os.path.exists(CERT):
-        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        ctx.load_cert_chain(CERT, KEY)
-        servers.append(await asyncio.start_server(handle, '0.0.0.0', TLS_PORT, ssl=ctx, limit=65536))
-    print('relay on', PORT, 'tls', TLS_PORT if len(servers) > 1 else 'off', flush=True)
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(CERT, KEY)
+    server = await asyncio.start_server(handle, '0.0.0.0', TLS_PORT, ssl=ctx, limit=16384,
+                                        ssl_handshake_timeout=10, backlog=512)
+    print('relay on', TLS_PORT, 'key', 'set' if TOKEN else 'MISSING (all refused)', flush=True)
     asyncio.ensure_future(report())
-    await asyncio.gather(*(s.serve_forever() for s in servers))
+    await server.serve_forever()
 
 
 asyncio.run(main())

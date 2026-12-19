@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'diag.dart';
+import 'library.dart' show DiskStore;
 
 /// The film site through a server of ours outside Russia, when the site can't be reached straight.
 ///
@@ -36,6 +37,9 @@ dLo44hHU1n9pxEDDhqNlzH8CIETTbvwIVnEM0eWAKL8Fl4hcJCEYTthWbQD5F4Gb
 r8+L
 -----END CERTIFICATE-----''';
 
+  /// The app's key for the relay (it closes anything without it: scanners get nothing).
+  static const _key = 'An3eRMgMg9gLC1Iq7swyvYq519KrKcBP';
+
   static const domains = ['kinogo-films.vip', 'challenges.cloudflare.com'];
 
   /// Supabase (accounts, reports, comments, watch parties) is cut off in Russia as well (19.12:
@@ -63,9 +67,20 @@ r8+L
 
   /// Waits for the first check (at most a few seconds): the first page then goes the right way.
   Future<void> ready() async {
-    final c = _checking ??= _check();
     _watch ??= Timer.periodic(const Duration(minutes: 1), (_) => recheck());
-    await c.timeout(const Duration(seconds: 12), onTimeout: () {});
+    if (_checking == null) {
+      // The way that worked last time, at once; the check runs alongside (waiting for it first
+      // made the home page a second slower with a VPN, 19.12). Only the very first start waits.
+      final last = DiskStore.load('relay');
+      _checking = _check();
+      if (last is Map) {
+        _cloudActive = last['cloud'] == true;
+        if (_cloudActive || last['site'] == true) await _listen();
+        await _set(last['site'] == true);
+        return;
+      }
+    }
+    await _checking!.timeout(const Duration(seconds: 12), onTimeout: () {});
   }
 
   /// A check a minute (one handshake): turning a VPN on or off is followed within a minute, not
@@ -103,6 +118,7 @@ r8+L
     if (cloudUse) await _listen();
     _cloudActive = cloudUse;
     await _set(use);
+    DiskStore.save('relay', {'site': use, 'cloud': cloudUse});
   }
 
   static Future<bool> _reaches(Future<Socket> Function() open) async {
@@ -216,7 +232,7 @@ r8+L
       if (!done.isCompleted) done.completeError(const SocketException('relay closed'));
       rest.close();
     });
-    r.write('CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n');
+    r.write('CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\nX-Vzor: $_key\r\n\r\n');
     try {
       await done.future.timeout(const Duration(seconds: 10));
     } catch (_) {

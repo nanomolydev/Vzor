@@ -1,14 +1,35 @@
 [Unit]
-Description=Vzor site relay (CONNECT proxy for the film site only)
+Description=Vzor relay (TLS CONNECT tunnel to the film site and Vzor's Supabase only)
 After=network-online.target
 
 [Service]
 ExecStart=/usr/bin/python3 /opt/vzor-relay/relay.py
-Environment=PORT=8119
+Environment=TLS_PORT=8120
+# TOKEN=... (the app's key) lives here, not in this file:
+EnvironmentFile=/etc/vzor-relay.env
+# The TLS key is readable by root only; the service gets a copy of its own.
+LoadCredential=cert.pem:/opt/vzor-relay/cert.pem
+LoadCredential=key.pem:/opt/vzor-relay/key.pem
 Restart=always
 RestartSec=3
 DynamicUser=yes
-LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+MemoryMax=300M
+TasksMax=64
+LimitNOFILE=16384
 
 [Install]
 WantedBy=multi-user.target

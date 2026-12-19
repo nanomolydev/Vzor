@@ -53,6 +53,17 @@ jobs:
       - uses: subosito/flutter-action@v2
         if: steps.apk.outputs.cache-hit != 'true'
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      # The last build's own files: Gradle and the Dart compiler then redo only what changed (the
+      # whole build took 5 to 9 minutes each time a line of the app changed).
+      - uses: actions/cache/restore@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: |
+            app/build
+            app/.dart_tool
+            app/android/.gradle
+          key: tv-live-build-${{ github.run_id }}
+          restore-keys: tv-live-build-
       - name: APK (x86_64)
         if: steps.apk.outputs.cache-hit != 'true'
         working-directory: app
@@ -67,6 +78,14 @@ jobs:
         with:
           path: out/Vzor-tv-x86_64.apk
           key: ${{ steps.apk.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: |
+            app/build
+            app/.dart_tool
+            app/android/.gradle
+          key: tv-live-build-${{ github.run_id }}
       - name: Tunnel tool
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64

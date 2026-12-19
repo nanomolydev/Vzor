@@ -565,11 +565,16 @@ class LibtorrentFlutter {
     if (!_alertWords.any(low.contains)) return;
     // Every DHT request says "get_peers": hundreds a minute, they hid the trackers' answers.
     if (low.contains('outgoing dht') || low.contains('incoming dht')) return;
+    // Each start says "successfully listening" once per address and "DHT bootstrap complete" once
+    // per socket: 280 of the 380 lines an iPhone sent, so the players' own lines were gone (18.12).
+    if (low.startsWith('successfully listening')) return;
+    if (!_alertsSeen.add(msg)) return;
     _alertsLogged++;
     Diag.log('torrent', 'alert', {'type': type, 'tid': torrentId, 'msg': msg.length > 300 ? msg.substring(0, 300) : msg});
   }
 
   static int _alertsLogged = 0;
+  static final _alertsSeen = <String>{};
   static const _alertWords = ['error', 'fail', 'listen', 'bootstrap', 'received', 'peers', 'warning', 'blocked', 'timed out', 'refused'];
 
   void _pollTorrents() {

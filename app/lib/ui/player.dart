@@ -126,7 +126,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// mpv's own warnings for the stream being opened (why a link didn't open), a few per open.
   int _mpvLogLeft = 0;
-  late final controller = VideoController(player);
+  late final controller = VideoController(player,
+      configuration: Platform.isAndroid && Settings.shared.plainVideo
+          ? const VideoControllerConfiguration(vo: 'mediacodec_embed', hwdec: 'mediacodec')
+          : const VideoControllerConfiguration());
+  bool _voSwitched = false;
   late int index = widget.start;
   List<_Option> options = [];
   int optionIndex = 0;
@@ -1597,6 +1601,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Rotation and the system bars are set by PlayerHost: full screen or the small window.
     _configureMpv();
     subs.add(player.stream.log.listen((l) {
+      // No GL context for the picture (a TV box's or an emulator's graphics): sound went on over a
+      // black screen. Once: the decoder's own output from now on, and the player opened again.
+      if (Platform.isAndroid && !Settings.shared.plainVideo && !_voSwitched &&
+          l.text.contains('initializing the selected video_out')) {
+        _voSwitched = true;
+        Settings.shared.setPlainVideo(true);
+        Diag.log('player', 'vo-fallback', {'to': 'mediacodec_embed'});
+        final again = widget;
+        Future.delayed(const Duration(milliseconds: 300), () => PlayerHost.open(again));
+      }
       if (l.text.contains('failed too many times, skipping')) _onPieceSkipped();
       if (l.text.contains('failed to load segment') || l.text.contains('Failed to open')) _brokeAt = DateTime.now();
       if (_mpvLogLeft <= 0) return;

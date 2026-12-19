@@ -343,10 +343,16 @@ class DownloadCenter extends ChangeNotifier {
       }
       // The voice by name; an episode may name it a little otherwise (its quality), so by the voice alone next.
       final voice = i.dubName?.split(' · ').first;
+      // Never another voice instead: new links for the rest of the pieces (they expire, or the app
+      // was closed) once came in the first voice, and the film changed voice every few minutes, the
+      // player's track menu could do nothing about it (19.12). Without the picked voice: try later.
       final dub = s.dubs.where((d) => d.name == i.dubName).firstOrNull ??
           s.dubs.where((d) => d.name.split(' · ').first == voice).firstOrNull ??
-          s.dubs.firstOrNull;
-      if (dub == null) return null;
+          (i.dubName == null ? s.dubs.firstOrNull : null);
+      if (dub == null) {
+        Diag.log('download', 'dub-missing', {'want': i.dubName, 'has': s.dubs.map((d) => d.name).toList()});
+        return null;
+      }
       if (s.provider == Provider.alloha) {
         // ACDN: the stream (in pieces) for this voice, the quality asked or the next below.
         final links = await AllohaClient.resolve(i.embed, ep, dub, fresh: true).timeout(const Duration(seconds: 60));

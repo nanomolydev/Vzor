@@ -56,6 +56,10 @@ class Settings extends ChangeNotifier {
 
   /// Pause the film when someone talks for more than [talkPauseSecs], go on when everyone is quiet.
   bool talkPause = true;
+
+  /// Android: the picture through the TV's own decoder straight onto the screen, without OpenGL.
+  /// Set by itself when mpv could not get a GL context there (the picture stayed black, 19.12).
+  bool plainVideo = false;
   static const talkPauseSecs = 5;
   static const quietResumeSecs = 3;
 
@@ -74,6 +78,7 @@ class Settings extends ChangeNotifier {
     duck = _p!.getBool('settings.duck') ?? true;
     voiceOnJoin = _p!.getBool('settings.voiceOnJoin') ?? true;
     talkPause = _p!.getBool('settings.talkPause') ?? true;
+    plainVideo = _p!.getBool('settings.plainVideo') ?? false;
     try {
       _choices = Map<String, Object?>.from(jsonDecode(_p!.getString('settings.choices') ?? '{}') as Map);
     } catch (_) {
@@ -90,6 +95,12 @@ class Settings extends ChangeNotifier {
   void setNoise(NoiseMode v) {
     noise = v;
     _p?.setString('settings.noise', v.name);
+    notifyListeners();
+  }
+
+  void setPlainVideo(bool v) {
+    plainVideo = v;
+    _p?.setBool('settings.plainVideo', v);
     notifyListeners();
   }
 

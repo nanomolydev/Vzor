@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.11",
-          "buildVersion": "31.11",
+          "version": "2.9.19-beta.12",
+          "buildVersion": "31.12",
           "date": "2026-12-19",
-          "localizedDescription": "Бета 2.9.19-beta.11 (31.11): Players stopped loading after a network change: connecting and TLS each get 10 s (with a connection factory the client's own limit doesn't apply, a stopped handshake hung for good) and a client is mad",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.11.ipa",
-          "size": 26401170,
+          "localizedDescription": "Тестовая сборка 31.12: The film taken out of the microphone in a call: a hidden player decodes the same film's sound into a file (no picture, lowest quality, kept 5-12 s ahead, a new file every 3 min), and SpeexDSP's echo c",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
+          "size": 24937803,
           "minOSVersion": "15.0"
         }
       ]

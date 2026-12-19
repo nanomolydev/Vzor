@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.3",
-          "buildVersion": "31.3",
+          "version": "2.9.19-beta.4",
+          "buildVersion": "31.4",
           "date": "2026-12-19",
-          "localizedDescription": "Бета 2.9.19-beta.3 (31.3): Where the film site is cut off (Russia: its name ends the TLS handshake), its pages go through our relay in Finland over TLS, video and everything else straight; checked at start and again after a fai",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.3.ipa",
-          "size": 26377530,
+          "localizedDescription": "Бета 2.9.19-beta.4 (31.4): \"Ищу видео\" waits for the players only 3 s past the first that found something (kinoton not answering without a VPN held it some 45 s); the slow one joins the menu when it answers. The relay check may",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.4.ipa",
+          "size": 26382539,
           "minOSVersion": "15.0"
         }
       ]

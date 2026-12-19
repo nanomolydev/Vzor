@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'account.dart';
 import 'chime.dart';
 import 'diag.dart';
+import 'site_relay.dart';
 import 'models.dart';
 import 'profile.dart';
 import 'settings.dart';
@@ -501,7 +502,7 @@ class _Socket {
   final void Function(bool connected) onState;
 
   WebSocket? _ws;
-  Timer? _beat, _retry;
+  Timer? _beat, _retry, _noReply;
   int _ref = 0, _attempts = 0;
   String _joinRef = '';
   bool _closed = false;
@@ -517,6 +518,7 @@ class _Socket {
         return;
       }
       _ws = ws;
+      Diag.log('party', 'socket-open', {'attempt': _attempts});
       _joinRef = '${_ref + 1}';
       _send({
         'topic': topic,
@@ -532,6 +534,15 @@ class _Socket {
       });
       _beat = Timer.periodic(const Duration(seconds: 25), (_) => _send({'topic': 'phoenix', 'event': 'heartbeat', 'payload': {}}));
       ws.listen(_handle, onDone: _lost, onError: (_) => _lost(), cancelOnError: true);
+      // No answer to the join: the connection opened and went silent (Russia without a VPN, 19.12:
+      // it waited for ever). Closed, the network checked again, and connected anew.
+      _noReply?.cancel();
+      _noReply = Timer(const Duration(seconds: 10), () {
+        if (_closed || !identical(_ws, ws)) return;
+        Diag.log('party', 'no-reply', {'attempt': _attempts});
+        SiteRelay.shared.recheck();
+        ws.close();
+      });
     } catch (e) {
       Diag.log('party', 'connect-failed', {'error': '$e'});
       _lost();
@@ -547,6 +558,7 @@ class _Socket {
 
   void close() {
     _closed = true;
+    _noReply?.cancel();
     _retry?.cancel();
     _beat?.cancel();
     _ws?.close();
@@ -582,6 +594,7 @@ class _Socket {
     }
     final payload = obj['payload'] is Map ? obj['payload'] as Map : const {};
     if (obj['event'] == 'phx_reply' && obj['topic'] == topic && obj['ref'] == _joinRef) {
+      _noReply?.cancel();
       final ok = payload['status'] == 'ok';
       if (ok) _attempts = 0;
       Diag.log('party', ok ? 'joined' : 'refused', {'reason': '${payload['response']}'});

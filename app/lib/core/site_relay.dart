@@ -137,7 +137,10 @@ r8+L
     if (!direct || !cloudDirect) {
       relay = await _reaches(() => _relay().timeout(const Duration(seconds: 8)));
     }
-    final use = !direct && relay, cloudUse = !cloudDirect && relay;
+    // Where the site is cut off, Supabase goes through the relay as well even when a download
+    // from it went straight: its live connection (watch parties, sync) opened and then never got
+    // an answer there (19.12), and through the relay it does.
+    final use = !direct && relay, cloudUse = (!cloudDirect || !direct) && relay;
     if (use != _active || cloudUse != _cloudActive || _proxied == null) {
       Diag.log('relay', 'check', {
         'direct': direct,

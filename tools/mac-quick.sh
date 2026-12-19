@@ -11,15 +11,16 @@ cd "$(dirname "$0")/.."
 FLUTTER="${FLUTTER:-$HOME/flutter/bin/flutter}"
 MARK="$HOME/.vzor-native"
 APP=/Applications/Vzor.app
-native() { echo "$(git rev-parse HEAD:app/macos) $(git hash-object app/pubspec.lock) $(cat "$HOME/flutter/bin/internal/engine.version" 2>/dev/null)"; }
+# app/packages too: the plugins' own native code (flutter_webrtc's noise removal) is built into the app.
+native() { echo "$(git rev-parse HEAD:app/macos) $(git rev-parse HEAD:app/packages) $(git hash-object app/pubspec.lock) $(cat "$HOME/flutter/bin/internal/engine.version" 2>/dev/null)"; }
 
 if [ "${1:-}" = "--mark" ]; then native > "$MARK"; echo "marked: $(cat "$MARK")"; exit 0; fi
 if [ ! -f "$MARK" ] || [ "$(cat "$MARK")" != "$(native)" ]; then
   echo "Native parts differ from the installed app's: a full build on GitHub is needed (then --mark)." >&2
   exit 2
 fi
-if ! git diff --quiet HEAD -- app/macos app/pubspec.lock; then
-  echo "Uncommitted changes in app/macos or app/pubspec.lock: they need a full build." >&2
+if ! git diff --quiet HEAD -- app/macos app/packages app/pubspec.lock; then
+  echo "Uncommitted changes in app/macos, app/packages or app/pubspec.lock: they need a full build." >&2
   exit 2
 fi
 

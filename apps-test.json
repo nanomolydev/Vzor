@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.9",
-          "buildVersion": "31.9",
+          "version": "2.9.19-beta.10",
+          "buildVersion": "31.10",
           "date": "2026-12-19",
-          "localizedDescription": "Тестовая сборка 31.9: Watch party: joins on the first try (a silent join sends Supabase through the relay at once, for half an hour; the wait for the room's host counts from when the server lets in, 6 s for an answer, netw",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24914300,
+          "localizedDescription": "Бета 2.9.19-beta.10 (31.10): Watch party: an earlier try still waiting no longer leaves the room a later try joined (its 12 s timeout closed the new room with \"not found\", so joining took 3 to 5 tries); leaving ends a waiting joi",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.10.ipa",
+          "size": 26402269,
           "minOSVersion": "15.0"
         }
       ]

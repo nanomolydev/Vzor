@@ -1,0 +1,226 @@
+// Vzor: the film taken out of the microphone (see vzor_echo.h).
+//
+// SpeexDSP's echo canceller in one file: float maths and its small FFT, so nothing clashes with
+// RNNoise's kiss_fft in the same library.
+#define FLOATING_POINT
+#define USE_SMALLFT
+#define EXPORT
+#include "../speex/smallft.inc"
+#include "../speex/fftwrap.inc"
+#include "../speex/mdf.inc"
+
+#include "vzor_echo.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+typedef CRITICAL_SECTION vz_lock;
+static void lock_init(vz_lock* l) { InitializeCriticalSection(l); }
+static void lock(vz_lock* l) { EnterCriticalSection(l); }
+static int try_lock(vz_lock* l) { return TryEnterCriticalSection(l) ? 1 : 0; }
+static void unlock(vz_lock* l) { LeaveCriticalSection(l); }
+static double now_s(void) {
+  LARGE_INTEGER f, c;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return (double)c.QuadPart / (double)f.QuadPart;
+}
+static int seek(FILE* f, long long at) { return _fseeki64(f, at, SEEK_SET); }
+/* The path comes as UTF-8 (a user folder named in Cyrillic too). */
+static FILE* open_read(const char* path) {
+  wchar_t w[1024];
+  if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1024)) return NULL;
+  return _wfopen(w, L"rb");
+}
+#else
+#include <pthread.h>
+#include <time.h>
+typedef pthread_mutex_t vz_lock;
+static void lock_init(vz_lock* l) { pthread_mutex_init(l, NULL); }
+static void lock(vz_lock* l) { pthread_mutex_lock(l); }
+static int try_lock(vz_lock* l) { return pthread_mutex_trylock(l) == 0; }
+static void unlock(vz_lock* l) { pthread_mutex_unlock(l); }
+static double now_s(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+static int seek(FILE* f, long long at) { return fseeko(f, (off_t)at, SEEK_SET); }
+static FILE* open_read(const char* path) { return fopen(path, "rb"); }
+#endif
+
+#ifdef VZOR_ECHO_TEST
+/* Tests run faster than real time: their clock instead of the system's. */
+double vzor_echo_test_now = 0;
+#define now_s() vzor_echo_test_now
+#endif
+
+/* The reference is taken this much later in the film than what plays now: the microphone hears a
+ * moment after it was played (output and capture latency, a Bluetooth speaker), and the canceller
+ * only models a reference that comes first. With TAIL it covers the clock being off by -0.15..+0.6 s. */
+#define LEAD 0.15
+#define TAIL 0.8
+/* A clock not heard from for this long: the film counts as stopped (no reference). */
+#define STALE 2.0
+#define MAX_FRAME 960
+
+static vz_lock mu;
+static int mu_ready = 0;
+static FILE* file = NULL;
+static int file_rate = 48000;
+static double map_start = 0;
+static double clock_moment = 0, clock_at = 0, clock_speed = 1;
+static int clock_playing = 0;
+static float clock_gain = 1;
+static int reset = 0;
+
+static SpeexEchoState* mdf = NULL;
+static int mdf_rate = 0, mdf_frames = 0;
+static float last_ref = 0;
+static double e_in = 0, e_out = 0;
+static float taken = 0;
+
+static void ensure_lock(void) {
+  if (!mu_ready) {
+    lock_init(&mu);
+    mu_ready = 1;
+  }
+}
+
+void vzor_film_open(const char* path, int rate) {
+  ensure_lock();
+  lock(&mu);
+  if (file) fclose(file);
+  file = path ? open_read(path) : NULL;
+  file_rate = rate > 0 ? rate : 48000;
+  map_start = 0;
+  clock_playing = 0;
+  reset = 1;
+  unlock(&mu);
+}
+
+void vzor_film_map(double start) {
+  ensure_lock();
+  lock(&mu);
+  map_start = start;
+  unlock(&mu);
+}
+
+void vzor_film_clock(double moment, double speed, int playing, float gain) {
+  ensure_lock();
+  lock(&mu);
+  clock_moment = moment;
+  clock_speed = speed > 0 ? speed : 1;
+  clock_playing = playing;
+  clock_gain = gain < 0 ? 0 : gain;
+  clock_at = now_s();
+  unlock(&mu);
+}
+
+float vzor_film_taken(void) { return taken; }
+
+/* The reference's own place in the file (samples), moved on evenly frame by frame: the app's clock
+ * comes every 200 ms with tens of ms of jitter, and a reference that jumped with it was never the
+ * same path twice (nothing taken out with 30 ms of jitter). The clock, averaged over seconds, only
+ * moves it when it is off by more than SNAP: a jump in the film, a new file, or two sound cards'
+ * clocks drifting apart (at 50 ppm once in half an hour). Even a slow slew to follow the clock
+ * took half the effect away (the canceller follows a path that changes, not a reference that does). */
+static double rpos = 0;
+static int rvalid = 0;
+static double rerr = 0; /* smoothed difference to the clock, seconds */
+#define SNAP 0.1
+
+/* [n] samples of the film from file sample [from] on, [step] file samples per output sample, at
+ * [gain], into [out] (zeros where there is none). */
+static void reference(double from, double step, float gain, float* out, int n) {
+  memset(out, 0, sizeof(float) * n);
+  if (!file || gain <= 0) return;
+  int need = (int)ceil(n * step) + 2;
+  if (need > 4 * MAX_FRAME) return;
+  long long at = (long long)floor(from);
+  double frac0 = from - (double)at;
+  short raw[4 * MAX_FRAME];
+  memset(raw, 0, sizeof(raw));
+  int skip = 0;
+  if (at < 0) {
+    skip = (int)(-at < need ? -at : need);
+    at = 0;
+  }
+  if (skip < need && seek(file, at * 2) == 0) {
+    size_t got = fread(raw + skip, 2, need - skip, file);
+    (void)got; /* short at the end of what is written so far: the rest stays silent */
+    clearerr(file);
+  }
+  for (int j = 0; j < n; j++) {
+    double p = frac0 + j * step;
+    int i = (int)p;
+    double f = p - i;
+    out[j] = (float)((raw[i] * (1 - f) + raw[i + 1] * f) * gain);
+  }
+}
+
+void vzor_film_cancel(float* x, int frames, int rate) {
+  if (!mu_ready || frames <= 0 || frames > MAX_FRAME) return;
+  if (!try_lock(&mu)) return;
+  if (!file) {
+    unlock(&mu);
+    return;
+  }
+  double now = now_s();
+  int playing = clock_playing && now - clock_at < STALE;
+  double t = clock_moment + (playing ? (now - clock_at) * clock_speed : 0) + LEAD;
+  double target = (t - map_start) * file_rate;
+  double step = (double)file_rate / rate * clock_speed;
+  int fresh = reset;
+  reset = 0;
+  float ref[MAX_FRAME];
+  if (playing) {
+    double off = (target - rpos) / file_rate;
+    rerr = rerr * 0.995 + off * 0.005; /* about 2 s of frames */
+    if (!rvalid || fresh || fabs(off) > 1.0 || fabs(rerr) > SNAP) {
+      rpos = target;
+      rerr = 0;
+      rvalid = 1;
+    }
+    reference(rpos, step, clock_gain, ref, frames);
+    rpos += step * frames;
+  } else {
+    memset(ref, 0, sizeof(ref));
+  }
+  if (fresh) rvalid = 0;
+  unlock(&mu);
+
+  /* A new file (the next piece of the same film, or another film) keeps what was learnt of the room. */
+  if (!mdf || mdf_rate != rate || mdf_frames != frames) {
+    if (mdf) speex_echo_state_destroy(mdf);
+    mdf = speex_echo_state_init(frames, (int)(rate * TAIL));
+    speex_echo_ctl(mdf, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);
+    mdf_rate = rate;
+    mdf_frames = frames;
+    e_in = e_out = 0;
+  }
+  short in[MAX_FRAME], filmref[MAX_FRAME], out[MAX_FRAME];  /* not "far": a macro in windows.h */
+  double ein = 0, eref = 0, eout = 0;
+  for (int i = 0; i < frames; i++) {
+    float a = x[i], b = ref[i];
+    in[i] = (short)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
+    filmref[i] = (short)(b > 32767 ? 32767 : b < -32768 ? -32768 : b);
+    ein += a * a;
+    eref += b * b;
+  }
+  speex_echo_cancellation(mdf, in, filmref, out);
+  for (int i = 0; i < frames; i++) {
+    x[i] = out[i];
+    eout += (double)out[i] * out[i];
+  }
+  /* What was taken out, over frames where the film sounds (about the last 2 s of them). */
+  if (eref > frames * 100.0 * 100.0) {
+    e_in = e_in * 0.995 + ein;
+    e_out = e_out * 0.995 + eout;
+    taken = (float)(10 * log10((e_out + 1) / (e_in + 1)));
+  }
+  last_ref = ref[frames - 1];
+}

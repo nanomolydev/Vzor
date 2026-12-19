@@ -1,0 +1,34 @@
+// Vzor: the film taken out of the microphone. The film's own sound (decoded by a hidden player into
+// a file, see the app's film_tap.dart) is the reference of an echo canceller (SpeexDSP's MDF), as a
+// friend's voice from the speaker is in a call: what of it the microphone picks up is subtracted,
+// whatever the room, the speaker or its delay do to it. Only subtracted, never ducked: the voice
+// under it stays as it is.
+#ifndef VZOR_ECHO_H
+#define VZOR_ECHO_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// The film's sound: raw signed 16-bit mono samples at [rate] Hz, still being written. NULL ends it.
+void vzor_film_open(const char* path, int rate);
+
+/// The film's moment (seconds) of the file's first sample.
+void vzor_film_map(double start);
+
+/// Where the film is now: its moment in seconds, its speed, whether it plays, and its volume as a
+/// gain (0..1, the player's volume and ducking: what reaches the speakers).
+void vzor_film_clock(double moment, double speed, int playing, float gain);
+
+/// How much of the film was taken out over the last seconds (dB, negative), 0 when nothing to say.
+float vzor_film_taken(void);
+
+/// One capture frame (float samples in int16 range, changed in place): the film taken out.
+/// Called from vzor_denoise_process.
+void vzor_film_cancel(float* samples, int frames, int sample_rate);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -32,6 +32,31 @@ public class VzorDenoise implements AudioProcessingAdapter.ExternalAudioFramePro
     if (loaded) nativeSetEnabled(on);
   }
 
+  private static native void nativeFilmOpen(String path, int rate);
+
+  private static native void nativeFilmMap(double start);
+
+  private static native void nativeFilmClock(double moment, double speed, boolean playing, float gain);
+
+  private static native float nativeFilmTaken();
+
+  /** The film's sound for taking it out of the microphone (see vzor_echo.h); null path ends it. */
+  public static void filmOpen(String path, int rate) {
+    if (loaded) nativeFilmOpen(path, rate);
+  }
+
+  public static void filmMap(double start) {
+    if (loaded) nativeFilmMap(start);
+  }
+
+  public static void filmClock(double moment, double speed, boolean playing, float gain) {
+    if (loaded) nativeFilmClock(moment, speed, playing, gain);
+  }
+
+  public static float filmTaken() {
+    return loaded ? nativeFilmTaken() : 0f;
+  }
+
   /** Voice probability of the last ~100 ms, or -1 when the library didn't load. */
   public static float voice() {
     return loaded ? nativeVoice() : -1f;

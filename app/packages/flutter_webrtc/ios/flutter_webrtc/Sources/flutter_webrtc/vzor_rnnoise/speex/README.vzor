@@ -1,0 +1,5 @@
+SpeexDSP's acoustic echo canceller (MDF), from https://github.com/xiph/speexdsp at 7a15878
+(BSD licence, see COPYING). Vzor uses it to take the film out of the microphone (see
+../vzor/vzor_echo.c). The .c files are named .inc so that no build compiles them on their own:
+vzor_echo.c includes them into one file, with float maths and the small FFT, so nothing clashes
+with RNNoise's own kiss_fft. speex/speexdsp_config_types.h is written by hand (stdint types).

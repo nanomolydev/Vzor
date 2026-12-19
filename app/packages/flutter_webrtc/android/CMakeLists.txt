@@ -8,6 +8,7 @@ set(VZ ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vzor)
 add_library(vzor_denoise SHARED
   src/main/cpp/vzor_jni.c
   ${VZ}/vzor_denoise.c
+  ${VZ}/vzor_echo.c
   ${RN}/src/denoise.c
   ${RN}/src/rnn.c
   ${RN}/src/pitch.c

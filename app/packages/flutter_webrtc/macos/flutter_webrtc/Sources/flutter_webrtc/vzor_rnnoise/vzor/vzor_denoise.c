@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "rnnoise.h"
+#include "vzor_echo.h"
 
 #define RN_FRAME 480 /* RNNoise works on 10 ms at 48 kHz */
 #define MAX_FRAME 960
@@ -98,6 +99,8 @@ static void resample(const float* x, int n, float prev, float* y, int m) {
 }
 
 void vzor_denoise_process(float* x, int frames, int rate) {
+  /* The film out first (it is not noise: its voices would pass as speech), whatever the noise mode. */
+  vzor_film_cancel(x, frames, rate);
   if (bypass) return;
   if (!x || frames <= 0 || frames > MAX_FRAME || rate / 100 != frames) return;
   if (!st || st_rate != rate) {

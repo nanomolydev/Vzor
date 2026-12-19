@@ -1,0 +1,229 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_webrtc/flutter_webrtc.dart' show WebRTC;
+import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'aligner.dart' show AlignSource;
+import 'diag.dart';
+
+/// The film taken out of the microphone in a call: friends heard the film from this device's
+/// speakers along with the voice (19.12). A hidden player decodes the same film's sound into a file
+/// (no picture, nothing played; the lowest quality), a few seconds ahead of the visible one; the
+/// echo canceller next to RNNoise (vzor_echo.c) takes that sound as its reference, as a call does
+/// with a friend's voice from the speaker, and subtracts what of it the microphone hears.
+///
+/// The player tells [follow] where the film is several times a second while the call is on.
+class FilmTap {
+  FilmTap._();
+  static final shared = FilmTap._();
+
+  static const _rate = 48000;
+
+  /// Ahead of the visible player: paused past [_ahead], on again under [_behind].
+  static const _ahead = 12.0, _behind = 5.0;
+
+  /// A new file this often (the old one is dropped once the new one is ahead): an hour in one file
+  /// would be 350 MB.
+  static const _turn = Duration(minutes: 3);
+
+  _Tap? _tap, _next;
+  String? _key;
+  Timer? _report;
+
+  bool get running => _tap != null;
+
+  /// The visible player now: its stream (null: nothing to follow), the film's moment, speed,
+  /// whether it plays, and its volume (0..100, mpv's: cubic).
+  void follow(AlignSource? src, double moment, double speed, bool playing, double volume) {
+    final key = src == null ? null : '${src.url}|${src.audio}';
+    if (key == null) return stop();
+    final tap = _tap;
+    if (tap == null || key != _key || !tap.covers(moment)) {
+      _start(src!, key, moment);
+      return;
+    }
+    _clock(moment, speed, playing, volume);
+    tap.pace(moment);
+    final next = _next;
+    if (next != null) {
+      next.pace(moment);
+      // The new file takes over once it is ahead of the film.
+      if (next.covers(moment) && next.position >= moment + 1) {
+        _next = null;
+        _tap = next;
+        // The old file closed only after the canceller reads the new one (Windows can't delete an
+        // open file).
+        unawaited(_use(next).whenComplete(tap.close));
+      } else if (DateTime.now().difference(next.began) > const Duration(seconds: 40)) {
+        _next = null;
+        unawaited(next.close());
+      }
+    } else if (DateTime.now().difference(tap.began) > _turn) {
+      _next = _Tap.open(src!, moment);
+    }
+  }
+
+  void stop() {
+    if (_tap == null && _next == null) return;
+    Diag.log('film-tap', 'stop');
+    _report?.cancel();
+    _report = null;
+    unawaited(_native({'op': 'open', 'path': null, 'rate': _rate}));
+    final a = _tap, b = _next;
+    _tap = _next = null;
+    _key = null;
+    if (a != null) unawaited(a.close());
+    if (b != null) unawaited(b.close());
+  }
+
+  void _start(AlignSource src, String key, double moment) {
+    final old = _tap, oldNext = _next;
+    _key = key;
+    _next = null;
+    final tap = _tap = _Tap.open(src, moment);
+    Diag.log('film-tap', old == null ? 'start' : 'restart', {'at': moment.round(), 'host': Uri.tryParse(src.url)?.host});
+    if (old != null) unawaited(old.close());
+    if (oldNext != null) unawaited(oldNext.close());
+    unawaited(tap.ready.then((ok) async {
+      if (ok && identical(_tap, tap)) await _use(tap);
+    }));
+    _report ??= Timer.periodic(const Duration(seconds: 15), (_) async {
+      try {
+        final taken = await WebRTC.invokeMethod<double, dynamic>('vzorFilm', {'op': 'taken'});
+        Diag.log('film-tap', 'taken', {'db': taken == null ? null : (taken * 10).round() / 10, 'ahead': _tap == null ? null : (_tap!.position - _lastMoment).round()});
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _use(_Tap t) async {
+    final path = t.path;
+    if (path == null) return;
+    await _native({'op': 'open', 'path': path, 'rate': _rate});
+    await _native({'op': 'map', 'start': t.start});
+  }
+
+  double _lastMoment = 0;
+
+  void _clock(double moment, double speed, bool playing, double volume) {
+    _lastMoment = moment;
+    final v = (volume / 100).clamp(0.0, 1.5);
+    unawaited(_native({'op': 'clock', 'moment': moment, 'speed': speed, 'playing': playing, 'gain': v * v * v}));
+  }
+
+  static bool _missing = false;
+
+  static Future<void> _native(Map<String, Object?> args) async {
+    if (_missing) return;
+    try {
+      await WebRTC.invokeMethod<void, dynamic>('vzorFilm', args);
+    } catch (e) {
+      // A build without it (an old native part): nothing to do, said once.
+      _missing = true;
+      Diag.log('film-tap', 'native-missing', {'error': '$e'});
+    }
+  }
+}
+
+/// One hidden player writing the film's sound from [start] on into its file.
+class _Tap {
+  _Tap._(this.start);
+
+  final double start;
+  final began = DateTime.now();
+  Player? _player;
+  String? path;
+  bool _paused = false;
+  bool _closed = false;
+  final _ready = Completer<bool>();
+  Future<bool> get ready => _ready.future;
+
+  /// The film's moment it has written up to.
+  double get position {
+    final p = _player;
+    if (p == null) return start;
+    final s = p.state.position.inMilliseconds / 1000;
+    return s > start ? s : start;
+  }
+
+  /// Its file holds [moment] (or will in a moment): not a jump back before its start nor far ahead.
+  bool covers(double moment) => moment >= start - 0.5 && moment <= position + 20;
+
+  static _Tap open(AlignSource src, double moment) {
+    final t = _Tap._(moment < 0 ? 0 : moment);
+    unawaited(t._open(src));
+    return t;
+  }
+
+  Future<void> _open(AlignSource src) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/vzor-film-${DateTime.now().microsecondsSinceEpoch}.pcm');
+      final p = _player = Player(configuration: const PlayerConfiguration(title: 'Vzor film tap'));
+      final np = p.platform;
+      if (np is! NativePlayer || _closed) {
+        _ready.complete(false);
+        return;
+      }
+      for (final (k, v) in [
+        ('vid', 'no'),
+        ('ao', 'pcm'),
+        ('ao-pcm-file', f.path),
+        ('ao-pcm-waveheader', 'no'),
+        ('audio-samplerate', '${FilmTap._rate}'),
+        ('audio-channels', 'mono'),
+        ('audio-format', 's16'),
+        ('hls-bitrate', 'min'),
+        // Read only a little ahead: it is paused most of the time and must not download meanwhile.
+        ('cache', 'no'),
+        ('demuxer-readahead-secs', '5'),
+        ('hr-seek', 'yes'),
+        if (src.audio != null) ('aid', src.audio!),
+      ]) {
+        await np.setProperty(k, v);
+      }
+      path = f.path;
+      await p.open(Media(src.url, httpHeaders: src.headers, start: Duration(milliseconds: (start * 1000).round())));
+      // Ready once it writes (the file exists).
+      for (var i = 0; i < 100 && !_closed; i++) {
+        if (f.existsSync() && f.lengthSync() > FilmTap._rate) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (!_ready.isCompleted) _ready.complete(!_closed && f.existsSync());
+    } catch (e) {
+      Diag.log('film-tap', 'open-failed', {'error': '$e'});
+      if (!_ready.isCompleted) _ready.complete(false);
+    }
+  }
+
+  /// Kept [FilmTap._behind]..[FilmTap._ahead] s ahead of the film.
+  void pace(double moment) {
+    final p = _player;
+    if (p == null || _closed) return;
+    final lead = position - moment;
+    if (!_paused && lead > FilmTap._ahead) {
+      _paused = true;
+      unawaited(p.pause());
+    } else if (_paused && lead < FilmTap._behind) {
+      _paused = false;
+      unawaited(p.play());
+    }
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    if (!_ready.isCompleted) _ready.complete(false);
+    final p = _player;
+    _player = null;
+    try {
+      await p?.dispose().timeout(const Duration(seconds: 5), onTimeout: () {});
+    } catch (_) {}
+    final f = path;
+    if (f != null) {
+      try {
+        File(f).deleteSync();
+      } catch (_) {}
+    }
+  }
+}

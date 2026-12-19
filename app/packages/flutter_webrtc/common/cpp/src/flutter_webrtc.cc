@@ -1,5 +1,6 @@
 #include "flutter_webrtc.h"
 #include "vzor_denoise.h"
+#include "vzor_echo.h"
 #include "flutter_data_channel.h"
 
 #include "flutter_webrtc/flutter_web_r_t_c_plugin.h"
@@ -34,6 +35,41 @@ void FlutterWebRTC::HandleMethodCall(
       if (it != params.end() && TypeIs<bool>(it->second)) on = GetValue<bool>(it->second);
     }
     vzor_denoise_set_enabled(on ? 1 : 0);
+    result->Success();
+    return;
+  }
+  if (method_call.method_name().compare("vzorFilm") == 0) {
+    // Vzor: the film's sound taken out of the microphone (see vzor_echo.h).
+    EncodableMap params;
+    if (method_call.arguments() && TypeIs<EncodableMap>(*method_call.arguments())) {
+      params = GetValue<EncodableMap>(*method_call.arguments());
+    }
+    auto num = [&params](const char* key, double fallback) -> double {
+      auto it = params.find(EncodableValue(key));
+      if (it == params.end()) return fallback;
+      if (TypeIs<double>(it->second)) return GetValue<double>(it->second);
+      if (TypeIs<int32_t>(it->second)) return GetValue<int32_t>(it->second);
+      if (TypeIs<int64_t>(it->second)) return static_cast<double>(GetValue<int64_t>(it->second));
+      return fallback;
+    };
+    auto str = [&params](const char* key) -> std::string {
+      auto it = params.find(EncodableValue(key));
+      return it != params.end() && TypeIs<std::string>(it->second) ? GetValue<std::string>(it->second) : std::string();
+    };
+    const std::string op = str("op");
+    if (op == "open") {
+      const std::string path = str("path");
+      vzor_film_open(path.empty() ? nullptr : path.c_str(), static_cast<int>(num("rate", 48000)));
+    } else if (op == "map") {
+      vzor_film_map(num("start", 0));
+    } else if (op == "clock") {
+      auto it = params.find(EncodableValue("playing"));
+      const bool playing = it != params.end() && TypeIs<bool>(it->second) && GetValue<bool>(it->second);
+      vzor_film_clock(num("moment", 0), num("speed", 1), playing ? 1 : 0, static_cast<float>(num("gain", 1)));
+    } else if (op == "taken") {
+      result->Success(EncodableValue(static_cast<double>(vzor_film_taken())));
+      return;
+    }
     result->Success();
     return;
   }

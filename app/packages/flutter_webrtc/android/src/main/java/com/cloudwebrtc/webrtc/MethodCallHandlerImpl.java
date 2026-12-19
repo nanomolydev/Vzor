@@ -423,6 +423,27 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
         result.success(null);
         break;
       }
+      case "vzorFilm": {
+        // Vzor: the film's sound taken out of the microphone (see vzor_echo.h).
+        String op = call.argument("op");
+        if ("open".equals(op)) {
+          Number rate = call.argument("rate");
+          com.cloudwebrtc.webrtc.audio.VzorDenoise.filmOpen(call.argument("path"), rate == null ? 48000 : rate.intValue());
+        } else if ("map".equals(op)) {
+          Number start = call.argument("start");
+          com.cloudwebrtc.webrtc.audio.VzorDenoise.filmMap(start == null ? 0 : start.doubleValue());
+        } else if ("clock".equals(op)) {
+          Number moment = call.argument("moment"), speed = call.argument("speed"), gain = call.argument("gain");
+          Boolean playing = call.argument("playing");
+          com.cloudwebrtc.webrtc.audio.VzorDenoise.filmClock(moment == null ? 0 : moment.doubleValue(),
+              speed == null ? 1 : speed.doubleValue(), playing != null && playing, gain == null ? 1f : gain.floatValue());
+        } else if ("taken".equals(op)) {
+          result.success((double) com.cloudwebrtc.webrtc.audio.VzorDenoise.filmTaken());
+          break;
+        }
+        result.success(null);
+        break;
+      }
       case "vzorVoice": {
         result.success((double) com.cloudwebrtc.webrtc.audio.VzorDenoise.voice());
         break;

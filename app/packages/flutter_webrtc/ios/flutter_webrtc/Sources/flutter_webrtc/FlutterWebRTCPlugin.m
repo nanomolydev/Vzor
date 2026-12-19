@@ -1,6 +1,7 @@
 #import "FlutterWebRTCPlugin.h"
 #import <AVFoundation/AVFoundation.h>
 #include "vzor_denoise.h"
+#include "vzor_echo.h"
 #import "VzorAudioGuard.h"
 #import "AudioUtils.h"
 #import "CameraUtils.h"
@@ -575,6 +576,28 @@ static void FlutterWebRTCApplyFieldTrials(void) {
       }
     }
     result(st);
+    return;
+  }
+  if ([@"vzorFilm" isEqualToString:call.method]) {
+    // Vzor: the film's sound taken out of the microphone (see vzor_echo.h).
+    NSDictionary* a = [call.arguments isKindOfClass:[NSDictionary class]] ? call.arguments : @{};
+    NSString* op = a[@"op"];
+    if ([@"open" isEqualToString:op]) {
+      NSString* path = [a[@"path"] isKindOfClass:[NSString class]] ? a[@"path"] : nil;
+      NSNumber* rate = a[@"rate"];
+      vzor_film_open(path ? path.fileSystemRepresentation : NULL, rate ? rate.intValue : 48000);
+    } else if ([@"map" isEqualToString:op]) {
+      vzor_film_map([a[@"start"] doubleValue]);
+    } else if ([@"clock" isEqualToString:op]) {
+      NSNumber* speed = a[@"speed"];
+      NSNumber* gain = a[@"gain"];
+      vzor_film_clock([a[@"moment"] doubleValue], speed ? speed.doubleValue : 1, [a[@"playing"] boolValue] ? 1 : 0,
+                      gain ? gain.floatValue : 1.0f);
+    } else if ([@"taken" isEqualToString:op]) {
+      result(@(vzor_film_taken()));
+      return;
+    }
+    result(nil);
     return;
   }
   if ([@"vzorVoice" isEqualToString:call.method]) {

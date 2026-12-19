@@ -28,6 +28,7 @@ import 'player_host.dart';
 import '../core/aligner.dart';
 import '../core/alloha.dart';
 import '../core/feedback.dart';
+import '../core/film_tap.dart';
 import '../core/progressive.dart';
 import 'avatar.dart';
 import 'widgets.dart';
@@ -1135,6 +1136,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _autoPaused = false;
   DateTime _lastTalk = DateTime(2000);
 
+  /// The film out of the microphone while the call is on (see FilmTap): told where the film is
+  /// five times a second. Off with noise removal off ("the mic as it is").
+  Timer? _tapTimer;
+
+  void _tapTick() {
+    final v = Voice.shared;
+    if (!mounted || !v.on || !started || Settings.shared.noise == NoiseMode.off) {
+      if (FilmTap.shared.running) FilmTap.shared.stop();
+      return;
+    }
+    final s = player.state;
+    FilmTap.shared.follow(_tapSource(), s.position.inMilliseconds / 1000, s.rate, s.playing && !s.buffering, s.volume);
+  }
+
+  /// What the hidden player reads: the visible one's stream and dub. The torrent beside the player
+  /// (its own reading goes on); ACDN only from the pieces the proxy keeps (no new ACDN requests).
+  AlignSource? _tapSource() {
+    final p = _playingProv, src = _playing;
+    if (p == null || src == null) return null;
+    final id = player.state.track.audio.id;
+    final aid = id == 'auto' || id == 'no' ? null : id;
+    if (p == Provider.torrent) {
+      final t = _torrent;
+      return t == null ? null : AlignSource('${t.url}?side=1', const {}, audio: aid);
+    }
+    if (p == Provider.alloha) {
+      final seen = _acdnSeen;
+      return seen == null || seen.$1 != episode.id ? null : AlignSource(seen.$2.url, seen.$2.headers, audio: aid);
+    }
+    return AlignSource(src.url, src.headers, audio: aid);
+  }
+
   void _onVoice() {
     final v = Voice.shared;
     _duckTo(Settings.shared.duck && v.on && v.anyoneTalking ? 60 : 100);
@@ -1582,6 +1615,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     Diag.log('player', 'screen', {'media': widget.media.title, 'room': widget.party != null});
+    _tapTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _tapTick());
     if (AutoTest.on) {
       PlayerScreen._test = this;
       _filmVolume = 0; // two copies side by side: silent
@@ -1728,6 +1762,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _tickTimer?.cancel();
     _rateTimer?.cancel();
     _fade?.cancel();
+    _tapTimer?.cancel();
+    FilmTap.shared.stop();
     _talkTimer?.cancel();
     _loadedTimer?.cancel();
     _startTimer?.cancel();

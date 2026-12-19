@@ -2,6 +2,7 @@
 #include <jni.h>
 
 #include "vzor_denoise.h"
+#include "vzor_echo.h"
 
 JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeSetEnabled(JNIEnv* env, jclass cls, jboolean on) {
   vzor_denoise_set_enabled(on ? 1 : 0);
@@ -23,4 +24,26 @@ JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeProce
   if (!data) return;
   vzor_denoise_process(data, frames, rate);
   (*env)->ReleaseFloatArrayElements(env, samples, data, 0);
+}
+
+JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeFilmOpen(JNIEnv* env, jclass cls, jstring path, jint rate) {
+  if (path == NULL) {
+    vzor_film_open(NULL, rate);
+    return;
+  }
+  const char* p = (*env)->GetStringUTFChars(env, path, NULL);
+  vzor_film_open(p, rate);
+  (*env)->ReleaseStringUTFChars(env, path, p);
+}
+
+JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeFilmMap(JNIEnv* env, jclass cls, jdouble start) {
+  vzor_film_map(start);
+}
+
+JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeFilmClock(JNIEnv* env, jclass cls, jdouble moment, jdouble speed, jboolean playing, jfloat gain) {
+  vzor_film_clock(moment, speed, playing ? 1 : 0, gain);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeFilmTaken(JNIEnv* env, jclass cls) {
+  return vzor_film_taken();
 }

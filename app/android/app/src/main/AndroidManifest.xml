@@ -12,7 +12,8 @@
         android:label="Vzor"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:banner="@drawable/banner">
+        android:banner="@drawable/banner"
+        android:enableOnBackInvokedCallback="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"

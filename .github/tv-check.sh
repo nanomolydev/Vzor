@@ -31,6 +31,13 @@ for i in 1 2 3 4 5 6; do key KEYCODE_DPAD_LEFT 1; done; shot rail
 key KEYCODE_DPAD_DOWN; shot rail-down
 key KEYCODE_DPAD_CENTER 3; shot rail-search
 key KEYCODE_DPAD_RIGHT; shot rail-right
+# "Моё" by remote: the rail's third item, then into the screen and around it.
+for i in 1 2 3 4 5 6; do key KEYCODE_DPAD_LEFT 1; done
+key KEYCODE_DPAD_DOWN 1; key KEYCODE_DPAD_CENTER 3; shot my
+key KEYCODE_DPAD_RIGHT; shot my-right
+for step in DOWN DOWN DOWN RIGHT RIGHT DOWN DOWN UP UP UP UP LEFT; do key KEYCODE_DPAD_$step; shot "my-$step"; done
+# Back from a playing film: the player closes, the app stays.
+key KEYCODE_HOME 3; adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1; sleep 6; shot back-to-app
 adb logcat -d > "$out/logcat.txt"
 grep -E 'flutter|vzor|FATAL|AndroidRuntime' "$out/logcat.txt" | tail -80 > "$out/logcat-vzor.txt"
 # The app's own events (VZOR_ECHO build): what loaded and how long it took.

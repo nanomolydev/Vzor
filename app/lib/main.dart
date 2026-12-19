@@ -153,14 +153,24 @@ class VzorApp extends StatelessWidget {
         snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
         useMaterial3: true,
       ),
-      builder: (context, child) => Stack(
-        textDirection: TextDirection.ltr,
-        fit: StackFit.expand,
-        children: [
-          PlayerHost(key: PlayerHost.hostKey, child: child!),
-          const Positioned.fill(child: FocusRing()),
-          const Positioned.fill(child: Splash()),
-        ],
+      // Back is always the app's own (RootScreen's PopScope and the player's guard decide). The
+      // nested navigators (each tab's, the player's) said "nothing to go back to" up the tree, so on
+      // Android 16 the system took Back itself: it closed the app from the player and mpv brought
+      // it down after (19.12).
+      builder: (context, child) => NotificationListener<NavigationNotification>(
+        onNotification: (_) {
+          if (Platform.isAndroid) SystemNavigator.setFrameworkHandlesBack(true);
+          return Platform.isAndroid;
+        },
+        child: Stack(
+          textDirection: TextDirection.ltr,
+          fit: StackFit.expand,
+          children: [
+            PlayerHost(key: PlayerHost.hostKey, child: child!),
+            const Positioned.fill(child: FocusRing()),
+            const Positioned.fill(child: Splash()),
+          ],
+        ),
       ),
       home: const RootScreen(),
     );

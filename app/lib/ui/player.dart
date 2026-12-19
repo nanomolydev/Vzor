@@ -634,7 +634,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (p == Provider.kinoton) {
       // Links of a while ago are refused (see _openOption): a friend's app that never opened
       // KINOGO measured with those and heard nothing.
-      if (!_kinotonFresh) {
+      if (!_kinotonFresh && !_kinotonFailedLately) {
         final o = options.where((x) => x.provider == Provider.kinoton && !x.offline).firstOrNull;
         if (o != null) {
           try {
@@ -642,6 +642,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             _kinotonAt = DateTime.now();
           } catch (e) {
             Diag.log('kinoton', 'refresh-failed', {'error': '$e'});
+            _kinotonFailedAt = DateTime.now();
           }
         }
       }
@@ -2195,7 +2196,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     // KINOGO: links taken a while ago (or from another connection) are refused (404): fresh ones
     // first, the same quality and kind then opened.
-    if (o.provider == Provider.kinoton && !o.offline && !o.progressive && !_kinotonFresh) {
+    if (o.provider == Provider.kinoton && !o.offline && !o.progressive && !_kinotonFresh && !_kinotonFailedLately) {
       final ep = episode;
       try {
         final n = await StreamResolver.refresh(Provider.kinoton, o.source.embed, widget.episodes)
@@ -2204,6 +2205,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Diag.log('kinoton', 'refreshed', {'episodes': n});
       } catch (e) {
         Diag.log('kinoton', 'refresh-failed', {'error': '$e'});
+        // Not again at once: the option is opened with the links it has (and falls back if they
+        // fail). Asked again right away, a refused connection made a loop of 50 opens a second.
+        _kinotonFailedAt = DateTime.now();
       }
       if (!mounted || ep != episode || current != o) return;
       options = _optionsFor(ep);
@@ -2364,6 +2368,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// When KINOGO's links were last taken (see [_openOption]).
   DateTime? _kinotonAt;
   bool get _kinotonFresh => _kinotonAt != null && DateTime.now().difference(_kinotonAt!) < const Duration(minutes: 10);
+
+  /// When taking KINOGO's links last failed: not tried again for 30 s (see [_openOption]).
+  DateTime? _kinotonFailedAt;
+  bool get _kinotonFailedLately =>
+      _kinotonFailedAt != null && DateTime.now().difference(_kinotonFailedAt!) < const Duration(seconds: 30);
 
   void _fallback(String why) {
     if (started || !mounted) return;

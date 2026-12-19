@@ -305,6 +305,7 @@ class MediaProxy {
       if (isDash && (up.statusCode == 200 || up.statusCode == 206)) {
         final text = await utf8.decodeStream(up);
         if (traced) Diag.log('proxy', 'mpd', {'head': text.length > 700 ? text.substring(0, 700) : text});
+        _learnMirrors(text);
         final body = utf8.encode(rewriteDash(text, (u) => _pathAddress(seg[1], u)));
         res.statusCode = 200;
         res.headers.contentType = ContentType('application', 'dash+xml');
@@ -378,6 +379,7 @@ class MediaProxy {
   /// A playlist for the player, its links through here, and what the player will ask for next
   /// fetched ahead.
   Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers, {bool gentle = false}) {
+    if (!gentle) _learnMirrors(text);
     if (!gentle) _fetchAhead(ahead(text, base), headers);
     // How a list of pieces is made (several header pieces, breaks): starting mid-episode depends on it.
     if (text.contains('#EXTINF') && _described.add(base.path)) {
@@ -746,35 +748,94 @@ class MediaProxy {
     }
   }
 
+  /// Servers that hold the same files, by origin ("https://host"): CCDN's manifest names two
+  /// (two BaseURLs) and its playlists a failover copy. The player reads only the first, and when
+  /// that one sent nothing the film waited 20 s and moved to another player.
+  final _mirrors = <String, Set<String>>{};
+
+  /// Per origin, the mirror that answered when it didn't: asked first from then on.
+  final _preferred = <String, String>{};
+
+  /// Origins in [text] that serve the same path: every full link's path (without its query)
+  /// that appears under more than one origin makes those origins mirrors of each other.
+  @visibleForTesting
+  static Map<String, Set<String>> mirrorsIn(String text) {
+    final byPath = <String, Set<String>>{};
+    for (final m in RegExp(r'''https?://[^\s"'<>]+''').allMatches(text)) {
+      final u = Uri.tryParse(m.group(0)!.replaceAll('&amp;', '&'));
+      if (u == null || u.host.isEmpty || u.path.length < 2) continue;
+      byPath.putIfAbsent(u.path, () => {}).add('${u.scheme}://${u.authority}');
+    }
+    final out = <String, Set<String>>{};
+    for (final origins in byPath.values) {
+      if (origins.length < 2) continue;
+      for (final o in origins) {
+        out.putIfAbsent(o, () => {}).addAll(origins.where((x) => x != o));
+      }
+    }
+    return out;
+  }
+
+  void _learnMirrors(String text) {
+    final found = mirrorsIn(text);
+    found.forEach((o, others) {
+      final had = _mirrors[o]?.length ?? 0;
+      (_mirrors[o] ??= {}).addAll(others);
+      if (_mirrors[o]!.length > had) Diag.log('proxy', 'mirrors', {'host': Uri.parse(o).host, 'also': [for (final x in others) Uri.parse(x).host]});
+    });
+  }
+
   /// The source's answer, a few times over when its server says 500-503 or the connection drops.
+  /// When the server has a mirror ([_mirrors]) it gets 6 s to answer and the mirror is asked next.
   Future<HttpClientResponse> _fetch(String url, Map<String, String> headers, String? range, {bool head = false}) async {
     Object? last;
+    final u0 = Uri.parse(url);
+    final origin = '${u0.scheme}://${u0.authority}';
+    final mirrors = _mirrors[origin] ?? const <String>{};
+    final pref = _preferred[origin];
+    final order = [?pref, origin, for (final m in mirrors) if (m != pref) m];
     for (var attempt = 0; attempt < 4; attempt++) {
-      if (attempt > 0) await Future.delayed(Duration(milliseconds: 500 * attempt));
+      if (attempt > 0) await Future.delayed(Duration(milliseconds: (mirrors.isEmpty ? 500 : 150) * attempt));
+      final at = order[attempt % order.length];
+      final u = at == origin ? u0 : Uri.parse('$at${url.substring(origin.length)}');
+      // Waiting long only when there is nowhere else to ask, or on the second round.
+      final wait = Duration(seconds: mirrors.isEmpty || attempt >= order.length ? 20 : 6);
+      var stage = 'connect';
       try {
-        final u = Uri.parse(url);
         final c = u.host.endsWith('kinoton.cc') ? _v4 : _client;
-        final req = head ? await c.headUrl(u) : await c.getUrl(u);
+        final req = await (head ? c.headUrl(u) : c.getUrl(u)).timeout(wait);
         headers.forEach(req.headers.set);
         req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
         if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
-        final r = await req.close().timeout(const Duration(seconds: 20));
-        if (r.statusCode >= 500 && r.statusCode <= 503 && attempt < 3) {
+        stage = 'answer';
+        final r = await req.close().timeout(wait);
+        // A mirror that refuses (its own token, say): the next one, or the source itself again.
+        final refused = at != origin && r.statusCode >= 400;
+        if ((r.statusCode >= 500 && r.statusCode <= 503 || refused) && attempt < 3) {
           await r.drain<void>();
           last = 'status ${r.statusCode}';
           continue;
         }
-        if (attempt > 0) Diag.log('proxy', 'retried', {'host': Uri.parse(url).host, 'attempts': attempt + 1, 'status': r.statusCode});
+        if (attempt > 0) Diag.log('proxy', 'retried', {'host': u.host, 'attempts': attempt + 1, 'status': r.statusCode});
+        if (at != (pref ?? origin) && r.statusCode < 400) {
+          if (at == origin) {
+            _preferred.remove(origin);
+          } else {
+            _preferred[origin] = at;
+          }
+          Diag.log('proxy', 'mirror-used', {'host': u0.host, 'now': u.host});
+        }
         return r;
       } on TimeoutException catch (e) {
         last = e;
+        Diag.log('proxy', 'slow', {'host': u.host, 'stage': stage, 'after': wait.inSeconds, 'attempt': attempt});
       } on SocketException catch (e) {
         last = e;
       } on HttpException catch (e) {
         last = e;
       }
     }
-    Diag.log('proxy', 'gave-up', {'host': Uri.parse(url).host, 'error': '$last'});
+    Diag.log('proxy', 'gave-up', {'host': u0.host, 'error': '$last'});
     throw HttpException('$last');
   }
 

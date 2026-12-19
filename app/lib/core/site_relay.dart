@@ -263,6 +263,7 @@ r8+L
   /// it by the caller, with the site's own name).
   Future<Socket> connect(String host, int port) async {
     final r = await _relayPaced();
+    _quiet(r);
     final done = Completer<void>();
     final head = <int>[];
     final rest = StreamController<List<int>>();
@@ -309,10 +310,16 @@ r8+L
     final client = await Socket.connect(InternetAddress.loopbackIPv4, server.port);
     final other = await accepted;
     await server.close();
+    _quiet(client);
+    _quiet(other);
     from.listen(other.add, onDone: () => other.destroy(), onError: (_) => other.destroy());
     other.listen(to.add, onDone: () => to.destroy(), onError: (_) => to.destroy());
     return client;
   }
+
+  /// A socket whose write errors are nobody's business: the other side resetting the connection
+  /// otherwise came up as an uncaught error (each tunnel ends so when a page or player is left).
+  static void _quiet(Socket s) => s.done.then<void>((_) {}, onError: (Object _) {});
 
   Future<void> _listen() async {
     if (_server != null) return;
@@ -326,6 +333,7 @@ r8+L
   /// One client of the local proxy: its CONNECT line, then a tunnel (the site) or a straight
   /// connection (anything else).
   void _serve(Socket client) {
+    _quiet(client);
     final head = <int>[];
     late StreamSubscription<List<int>> sub;
     var started = false;
@@ -343,7 +351,7 @@ r8+L
       final m = RegExp(r'^CONNECT ([^\s:]+):(\d+) HTTP/1\.[01]').firstMatch(text);
       if (m == null) {
         client.write('HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
-        await client.flush();
+        await client.flush().catchError((Object _) {});
         client.destroy();
         return;
       }
@@ -359,10 +367,11 @@ r8+L
       } catch (e) {
         Diag.log('relay', 'tunnel-failed', {'host': host, 'error': '$e'.split('\n').first});
         client.write('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
-        await client.flush();
+        await client.flush().catchError((Object _) {});
         client.destroy();
         return;
       }
+      _quiet(up);
       client.write('HTTP/1.1 200 Connection established\r\n\r\n');
       if (extra.isNotEmpty) up.add(extra);
       up.listen(client.add, onDone: () => client.destroy(), onError: (_) => client.destroy());

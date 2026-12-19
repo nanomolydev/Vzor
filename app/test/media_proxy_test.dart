@@ -40,4 +40,17 @@ void main() {
         r'<SegmentTemplate initialization="P[https://c.cdn/v/init-$RepresentationID$.mp4?t=1&amp;e=2]" '
         r'media="seg-$Number$.m4s"/></MPD>');
   });
+  test('mirrorsIn: CCDN servers that hold the same path (two BaseURLs, failover copies)', () {
+    const mpd = '<MPD><BaseURL>https://a.interkh.com/11_25/19/X/</BaseURL>'
+        '<BaseURL>https://b.interkh.com/11_25/19/X/</BaseURL><Period/></MPD>';
+    final m = MediaProxy.mirrorsIn(mpd);
+    expect(m['https://a.interkh.com'], {'https://b.interkh.com'});
+    expect(m['https://b.interkh.com'], {'https://a.interkh.com'});
+    const master = '#EXTM3U\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="audio0"\nhttps://a.cdn/x/index-v1.m3u8?t=1\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="failover-audio-0"\nhttps://b.cdn/x/index-v1.m3u8?t=2\n';
+    expect(MediaProxy.mirrorsIn(master)['https://a.cdn'], {'https://b.cdn'});
+    // Different files on two servers are no mirrors.
+    expect(MediaProxy.mirrorsIn('https://a.cdn/one.m3u8 https://b.cdn/two.m3u8'), isEmpty);
+  });
 }

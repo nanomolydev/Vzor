@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: app-cache/Vzor.app
-          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock', 'app/pubspec.yaml', 'app/macos/**') }}
+          key: mac-app-${{ env.FLUTTER_VERSION }}-${{ hashFiles('app/pubspec.lock', 'app/pubspec.yaml', 'app/macos/**', 'app/packages/**') }}
       # CocoaPods and the Swift packages Xcode fetches, for a full build.
       - if: steps.lastapp.outputs.cache-hit != 'true'
         uses: actions/cache@v4

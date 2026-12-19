@@ -753,8 +753,11 @@ class MediaProxy {
   /// that one sent nothing the film waited 20 s and moved to another player.
   final _mirrors = <String, Set<String>>{};
 
-  /// Per origin, the mirror that answered when it didn't: asked first from then on.
-  final _preferred = <String, String>{};
+  /// Per group of mirrors, its servers fastest first (see [_race]); the first is asked first.
+  final _rank = <String, List<String>>{};
+
+  /// Groups being raced now: other requests wait for the winner instead of guessing.
+  final _ranking = <String, Future<void>>{};
 
   /// Origins in [text] that serve the same path: every full link's path (without its query)
   /// that appears under more than one origin makes those origins mirrors of each other.
@@ -785,30 +788,96 @@ class MediaProxy {
     });
   }
 
+  /// One request to [u]: the connection and then the answer's head each within [wait].
+  Future<HttpClientResponse> _ask(Uri u, Map<String, String> headers, String? range, bool head, Duration wait) async {
+    var stage = 'connect';
+    try {
+      final c = u.host.endsWith('kinoton.cc') ? _v4 : _client;
+      final req = await (head ? c.headUrl(u) : c.getUrl(u)).timeout(wait);
+      headers.forEach(req.headers.set);
+      req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
+      stage = 'answer';
+      return await req.close().timeout(wait);
+    } on TimeoutException {
+      Diag.log('proxy', 'slow', {'host': u.host, 'stage': stage, 'after': wait.inSeconds});
+      rethrow;
+    }
+  }
+
+  static void _discard(HttpClientResponse r) {
+    r.listen((_) {}, onError: (Object _) {}).cancel().catchError((Object _) {});
+  }
+
+  /// The first request of a group of mirrors goes to all of them at once: the one whose film
+  /// comes first is used, the others are dropped, and the group is ranked by how fast each
+  /// answered (one that failed or kept quiet last). A ping says little here: the server that
+  /// held the film up answered the manifest at once and sent no piece.
+  Future<HttpClientResponse?> _race(String group, List<String> origins, String url, String origin,
+      Map<String, String> headers, String? range, bool head, Completer<void> first) {
+    final win = Completer<HttpClientResponse?>();
+    final took = <String, int>{};
+    final began = DateTime.now();
+    var left = origins.length;
+    void finish() {
+      if (--left > 0) return;
+      final ranked = List.of(origins)..sort((a, b) => (took[a] ?? 1 << 30).compareTo(took[b] ?? 1 << 30));
+      _rank[group] = ranked;
+      _ranking.remove(group);
+      Diag.log('proxy', 'mirrors-ranked', {
+        'order': [for (final o in ranked) '${Uri.parse(o).host} ${took[o] == null ? 'no' : '${took[o]} ms'}'],
+      });
+      if (!first.isCompleted) first.complete();
+      if (!win.isCompleted) win.complete(null);
+    }
+    for (final o in origins) {
+      final u = Uri.parse(o == origin ? url : '$o${url.substring(origin.length)}');
+      _ask(u, headers, range, head, const Duration(seconds: 8)).then((r) {
+        final ok = r.statusCode < 400;
+        if (ok) took[o] = Diag.ms(began);
+        if (ok && !win.isCompleted) {
+          // Ranked for now by who came first; the rest when they have all answered.
+          _rank[group] = [o, for (final x in origins) if (x != o) x];
+          if (!first.isCompleted) first.complete();
+          win.complete(r);
+        } else {
+          _discard(r);
+        }
+      }, onError: (Object _) {}).whenComplete(finish);
+    }
+    return win.future;
+  }
+
   /// The source's answer, a few times over when its server says 500-503 or the connection drops.
-  /// When the server has a mirror ([_mirrors]) it gets 6 s to answer and the mirror is asked next.
+  /// With mirrors ([_mirrors]) the fastest is asked first ([_race]); one that keeps quiet 6 s
+  /// gives way to the next.
   Future<HttpClientResponse> _fetch(String url, Map<String, String> headers, String? range, {bool head = false}) async {
     Object? last;
     final u0 = Uri.parse(url);
     final origin = '${u0.scheme}://${u0.authority}';
     final mirrors = _mirrors[origin] ?? const <String>{};
-    final pref = _preferred[origin];
-    final order = [?pref, origin, for (final m in mirrors) if (m != pref) m];
+    var order = [origin];
+    String? group;
+    if (mirrors.isNotEmpty) {
+      final g = group = ([origin, ...mirrors]..sort()).join(' ');
+      if (!_rank.containsKey(g) && !_ranking.containsKey(g)) {
+        final first = Completer<void>();
+        _ranking[g] = first.future;
+        final r = await _race(g, [origin, ...mirrors], url, origin, headers, range, head, first);
+        if (r != null) return r;
+      } else if (!_rank.containsKey(g)) {
+        await _ranking[g]!.timeout(const Duration(seconds: 9), onTimeout: () {});
+      }
+      order = List.of(_rank[g] ?? [origin, ...mirrors]);
+    }
     for (var attempt = 0; attempt < 4; attempt++) {
-      if (attempt > 0) await Future.delayed(Duration(milliseconds: (mirrors.isEmpty ? 500 : 150) * attempt));
+      if (attempt > 0) await Future.delayed(Duration(milliseconds: (order.length > 1 ? 150 : 500) * attempt));
       final at = order[attempt % order.length];
       final u = at == origin ? u0 : Uri.parse('$at${url.substring(origin.length)}');
       // Waiting long only when there is nowhere else to ask, or on the second round.
-      final wait = Duration(seconds: mirrors.isEmpty || attempt >= order.length ? 20 : 6);
-      var stage = 'connect';
+      final wait = Duration(seconds: order.length > 1 && attempt < order.length ? 6 : 20);
       try {
-        final c = u.host.endsWith('kinoton.cc') ? _v4 : _client;
-        final req = await (head ? c.headUrl(u) : c.getUrl(u)).timeout(wait);
-        headers.forEach(req.headers.set);
-        req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-        if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
-        stage = 'answer';
-        final r = await req.close().timeout(wait);
+        final r = await _ask(u, headers, range, head, wait);
         // A mirror that refuses (its own token, say): the next one, or the source itself again.
         final refused = at != origin && r.statusCode >= 400;
         if ((r.statusCode >= 500 && r.statusCode <= 503 || refused) && attempt < 3) {
@@ -817,18 +886,15 @@ class MediaProxy {
           continue;
         }
         if (attempt > 0) Diag.log('proxy', 'retried', {'host': u.host, 'attempts': attempt + 1, 'status': r.statusCode});
-        if (at != (pref ?? origin) && r.statusCode < 400) {
-          if (at == origin) {
-            _preferred.remove(origin);
-          } else {
-            _preferred[origin] = at;
-          }
-          Diag.log('proxy', 'mirror-used', {'host': u0.host, 'now': u.host});
+        // Another server answered where the first kept quiet: it goes first from now on.
+        final ranked = group == null ? null : _rank[group];
+        if (ranked != null && ranked.first != at && r.statusCode < 400) {
+          _rank[group!] = [at, for (final x in ranked) if (x != at) x];
+          Diag.log('proxy', 'mirror-used', {'host': Uri.parse(ranked.first).host, 'now': u.host});
         }
         return r;
       } on TimeoutException catch (e) {
         last = e;
-        Diag.log('proxy', 'slow', {'host': u.host, 'stage': stage, 'after': wait.inSeconds, 'attempt': attempt});
       } on SocketException catch (e) {
         last = e;
       } on HttpException catch (e) {

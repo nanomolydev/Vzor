@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vzor/core/media_proxy.dart';
 
@@ -53,4 +56,38 @@ void main() {
     // Different files on two servers are no mirrors.
     expect(MediaProxy.mirrorsIn('https://a.cdn/one.m3u8 https://b.cdn/two.m3u8'), isEmpty);
   });
+  test('a quiet CCDN server: the film comes from its mirror, raced, not after 20 s', () async {
+    final a = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final b = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final oa = 'http://127.0.0.1:${a.port}', ob = 'http://127.0.0.1:${b.port}';
+    final mpd = '<MPD><BaseURL>$oa/v/</BaseURL><BaseURL>$ob/v/</BaseURL>'
+        '<SegmentTemplate media="seg-\$Number\$.m4s"/></MPD>';
+    a.listen((r) {
+      if (r.uri.path.endsWith('.mpd')) {
+        r.response.headers.contentType = ContentType('application', 'dash+xml');
+        r.response.write(mpd);
+        r.response.close();
+      }
+      // Pieces: never answered (the server that held the film up).
+    });
+    b.listen((r) {
+      r.response.write('B:${r.uri.path}');
+      r.response.close();
+    });
+    final address = await MediaProxy.shared.wrap('$oa/v/x.mpd', const {});
+    final c = HttpClient();
+    Future<String> get(String u) async => utf8.decodeStream(await (await c.getUrl(Uri.parse(u))).close());
+    final rewritten = await get(address);
+    final first = RegExp(r'<BaseURL>([^<]+)</BaseURL>').firstMatch(rewritten)!.group(1)!;
+    final watch = Stopwatch()..start();
+    expect(await get('${first}seg-1.m4s'), 'B:/v/seg-1.m4s');
+    expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
+    // Ranked: the next piece straight from the mirror.
+    watch.reset();
+    expect(await get('${first}seg-2.m4s'), 'B:/v/seg-2.m4s');
+    expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    c.close(force: true);
+    await a.close(force: true);
+    await b.close(force: true);
+  }, timeout: const Timeout(Duration(seconds: 40)));
 }

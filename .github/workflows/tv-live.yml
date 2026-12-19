@@ -15,6 +15,10 @@ on:
         description: 'How long the emulator stays up'
         required: false
         default: '60'
+      adbkey:
+        description: "The Mac's adb public key (~/.android/adbkey.pub), so the emulator lets it in"
+        required: false
+        default: ''
 
 concurrency:
   group: tv-live
@@ -93,6 +97,7 @@ jobs:
         env:
           MINUTES: '${{ github.event.inputs.minutes || 60 }}'
           GH_TOKEN: '${{ github.token }}'
+          ADBKEY: '${{ github.event.inputs.adbkey }}'
         with:
           api-level: 36
           target: android-tv

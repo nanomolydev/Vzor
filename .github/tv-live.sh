@@ -6,6 +6,13 @@
 # adb connect 127.0.0.1:15555 && scrcpy -s 127.0.0.1:15555
 adb install -r out/Vzor-tv-x86_64.apk
 adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1
+# The Mac's public key: adbd asks each new computer to be allowed, and nobody can press OK here.
+if [ -n "$ADBKEY" ]; then
+  adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
+  printf '%s\n' "$ADBKEY" > "$RUNNER_TEMP/mac.pub"
+  adb push "$RUNNER_TEMP/mac.pub" /data/local/tmp/mac.pub >/dev/null
+  adb shell 'cat /data/local/tmp/mac.pub >> /data/misc/adb/adb_keys; chmod 640 /data/misc/adb/adb_keys; ls -la /data/misc/adb/'
+fi
 adb tcpip 5555 >/dev/null 2>&1 || true
 sleep 3
 adb forward tcp:5556 tcp:5555

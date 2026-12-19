@@ -180,7 +180,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The dub picked for this title last time (its name, per player), see Settings.choiceFor.
   String? savedDub;
-  int? preferredHeight;
+  /// The quality picked: kept in the settings, so the next title opens in it too.
+  int? _preferredHeight = Settings.shared.quality;
+  int? get preferredHeight => _preferredHeight;
+  set preferredHeight(int? h) {
+    _preferredHeight = h;
+    Settings.shared.setQuality(h);
+  }
+
   int preferredDub = 0;
   int preferredCcdnDub = 0;
   int preferredAcdnDub = 0;

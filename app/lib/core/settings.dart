@@ -60,6 +60,10 @@ class Settings extends ChangeNotifier {
   /// Android: the picture through the TV's own decoder straight onto the screen, without OpenGL.
   /// Set by itself when mpv could not get a GL context there (the picture stayed black, 19.12).
   bool plainVideo = false;
+
+  /// The quality last picked in the player (its height), kept for the next titles too (asked on
+  /// 4pda: it went back to the best each time). Null: the best there is.
+  int? quality;
   static const talkPauseSecs = 5;
   static const quietResumeSecs = 3;
 
@@ -79,6 +83,7 @@ class Settings extends ChangeNotifier {
     voiceOnJoin = _p!.getBool('settings.voiceOnJoin') ?? true;
     talkPause = _p!.getBool('settings.talkPause') ?? true;
     plainVideo = _p!.getBool('settings.plainVideo') ?? false;
+    quality = _p!.getInt('settings.quality');
     try {
       _choices = Map<String, Object?>.from(jsonDecode(_p!.getString('settings.choices') ?? '{}') as Map);
     } catch (_) {
@@ -96,6 +101,16 @@ class Settings extends ChangeNotifier {
     noise = v;
     _p?.setString('settings.noise', v.name);
     notifyListeners();
+  }
+
+  void setQuality(int? h) {
+    if (h == quality) return;
+    quality = h;
+    if (h == null) {
+      _p?.remove('settings.quality');
+    } else {
+      _p?.setInt('settings.quality', h);
+    }
   }
 
   void setPlainVideo(bool v) {

@@ -318,13 +318,18 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     }
     if (left) {
       _rail.requestFocus();
-      if (_rail.focusedChild == null) _rail.nextFocus();
+      if (_rail.focusedChild == null || FocusManager.instance.primaryFocus is FocusScopeNode) _rail.nextFocus();
     } else {
       final scope = keys[tab].currentState?.focusNode;
       if (scope == null) return KeyEventResult.ignored;
       scope.requestFocus();
-      // Nothing focused in the tab yet: its first control.
-      if (FocusManager.instance.primaryFocus == scope) scope.nextFocus();
+      // Nothing focused in the tab yet, or only the screen's own scope (the tab's route): no frame
+      // and the arrows did nothing ("Моё", 19.12). Its first control then.
+      for (var i = 0; i < 3; i++) {
+        final f = FocusManager.instance.primaryFocus;
+        if (f is! FocusScopeNode) break;
+        if (!f.nextFocus()) break;
+      }
     }
     return KeyEventResult.handled;
   }

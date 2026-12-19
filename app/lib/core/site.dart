@@ -149,6 +149,10 @@ class SiteClient {
     } catch (_) {}
   }
 
+  /// Any page through the web views, as a browser opens it (for other sites than kinogo: music).
+  /// [quiet]: a "not a robot" check fails it (the check's window waits for kinogo's own page).
+  Future<String> fetch(String url, {bool quiet = true}) => _viaWebView(url, quiet: quiet);
+
   /// Linux: through vzor-web; when it can't run here, straight requests (the check stops those).
   Future<String> _viaLinux(String url, {bool quiet = false}) async {
     final w = LinuxWeb.shared;

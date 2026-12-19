@@ -1,5 +1,5 @@
-# Vzor in an Android TV emulator to try by hand from a Mac: the emulator's adb is reachable over a
-# Cloudflare quick tunnel, its name in the commit's "tv-live" status (see tv-live.sh for the Mac side).
+# Vzor in an Android TV emulator to try by hand from a Mac: the runner's adb server and scrcpy's video
+# port go over Cloudflare quick tunnels, their names in the commit's "tv-live" status (tv-live.sh).
 # (arrows, Enter = OK, Esc/Backspace = Back). The emulator keeps running for the given minutes.
 # Run: gh workflow run tv-live.yml [-f ref=branch] [-f minutes=60]
 name: Android TV live
@@ -15,10 +15,6 @@ on:
         description: 'How long the emulator stays up'
         required: false
         default: '60'
-      adbkey:
-        description: "The Mac's adb public key (~/.android/adbkey.pub), so the emulator lets it in"
-        required: false
-        default: ''
 
 concurrency:
   group: tv-live
@@ -37,7 +33,7 @@ jobs:
         with: { ref: '${{ github.event.inputs.ref }}' }
       # The APK of the same sources is kept: a second run with no app changes skips the whole build
       # (about 9 minutes) and goes straight to the emulator.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: apk
         with:
           path: out/Vzor-tv-x86_64.apk
@@ -64,6 +60,13 @@ jobs:
           flutter config --no-analytics >/dev/null
           bash ../.github/retry.sh flutter build apk --release --target-platform android-x64
           mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
+      # Saved right away: the run usually ends by being cancelled, and then a cache's own save at the
+      # end never happens.
+      - uses: actions/cache/save@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: out/Vzor-tv-x86_64.apk
+          key: ${{ steps.apk.outputs.cache-primary-key }}
       - name: Tunnel tool
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
@@ -73,7 +76,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       # A booted emulator kept as a snapshot: later runs resume it in seconds instead of a cold boot.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: avd
         with:
           path: |
@@ -92,12 +95,18 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: echo snapshot
+      - uses: actions/cache/save@v4
+        if: steps.avd.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: tv-live-avd-36-v1
       - name: Emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
           MINUTES: '${{ github.event.inputs.minutes || 60 }}'
           GH_TOKEN: '${{ github.token }}'
-          ADBKEY: '${{ github.event.inputs.adbkey }}'
         with:
           api-level: 36
           target: android-tv

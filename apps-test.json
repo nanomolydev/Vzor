@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.13",
-          "buildVersion": "31.13",
+          "version": "2.9.19-beta.14",
+          "buildVersion": "31.14",
           "date": "2026-12-19",
-          "localizedDescription": "Тестовая сборка 31.13: Noise removal \"Нейросеть\": GTCRN (MIT, 48 K parameters, turned into plain C from its streaming ONNX model and checked frame by frame against onnxruntime, 5e-7 of the peak) for the voice band, RNNoise ",
+          "localizedDescription": "Тестовая сборка 31.14: CCDN: a server that says nothing no longer holds the film for 20 s: its manifest names two servers with the same files (and its playlists a failover copy), the player reads only the first; now a silen",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 25124549,
+          "size": 25128714,
           "minOSVersion": "15.0"
         }
       ]

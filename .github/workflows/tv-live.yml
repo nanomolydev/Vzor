@@ -82,7 +82,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: tv-live-avd-36-v1
+          key: tv-live-avd-36-v2
       - name: Emulator snapshot (first run only)
         if: steps.avd.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
@@ -92,7 +92,7 @@ jobs:
           arch: x86_64
           profile: tv_1080p
           force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: echo snapshot
       - uses: actions/cache/save@v4
@@ -101,7 +101,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: tv-live-avd-36-v1
+          key: tv-live-avd-36-v2
       - name: Emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -114,5 +114,5 @@ jobs:
           profile: tv_1080p
           force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swangle_indirect -no-snapshot-save -noaudio -no-boot-anim
           script: bash .github/tv-live.sh

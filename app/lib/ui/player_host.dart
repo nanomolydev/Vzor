@@ -138,6 +138,10 @@ class PlayerHostState extends State<PlayerHost> {
     final n = _nav.currentState;
     if (n != null && n.canPop()) {
       n.maybePop();
+    } else if (Orientation2.tv) {
+      // A TV has no small window to come back to (it stayed black over the screens and the next
+      // Back left the app): Back closes the player.
+      _close();
     } else {
       _setMini(true);
     }

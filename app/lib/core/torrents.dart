@@ -212,14 +212,30 @@ class Torrents extends ChangeNotifier {
   /// Phones: the engine listens and goes out on the address the system itself goes out by. On
   /// every address (Wi-Fi's too, past the VPN) the iPhone's peers never answered: trackers did
   /// only through the VPN's, 82 UDP ones timed out, 0 peers in 45 s (14.12).
+  ///
+  /// Dart's Socket.address is the address connected TO (1.1.1.1), not this side's: the engine was
+  /// told to listen on 1.1.1.1, failed, and then listened nowhere, so no peers at all (19.12). The
+  /// way out is the interfaces themselves: a VPN's tunnel when there is one (it takes all traffic),
+  /// else Wi-Fi or the cable, else whatever is up.
   Future<void> _bindOut() async {
     try {
-      final s = await Socket.connect('1.1.1.1', 443, timeout: const Duration(seconds: 4));
-      final ip = s.address;
-      s.destroy();
+      final all = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      int rank(NetworkInterface i) {
+        final n = i.name.toLowerCase();
+        if (RegExp(r'^(tun|utun|ppp|ipsec|wg|tap)').hasMatch(n)) return 0;
+        if (RegExp(r'^(wlan|en|eth|wifi)').hasMatch(n)) return 1;
+        return 2;
+      }
+      final up = all.where((i) => i.addresses.any((a) => !a.isLoopback && !a.isLinkLocal)).toList()
+        ..sort((a, b) => rank(a).compareTo(rank(b)));
+      if (up.isEmpty) {
+        Diag.log('torrent', 'bind-skipped', {'why': 'no address'});
+        return;
+      }
+      final ip = up.first.addresses.firstWhere((a) => !a.isLoopback && !a.isLinkLocal);
       final at = ip.type == InternetAddressType.IPv6 ? '[${ip.address}]:0' : '${ip.address}:0';
       _engine?.setListen(at);
-      Diag.log('torrent', 'bound', {'at': at});
+      Diag.log('torrent', 'bound', {'at': at, 'via': up.first.name});
     } catch (e) {
       Diag.log('torrent', 'bind-failed', {'error': '$e'});
     }

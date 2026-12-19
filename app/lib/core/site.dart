@@ -252,6 +252,8 @@ class SiteClient {
     final started = DateTime.now();
     // Straight or through the relay: decided before the first page (and its web views).
     await SiteRelay.shared.ready();
+    // A page taking long may mean the network changed under it: checked again meanwhile.
+    final slow = Timer(const Duration(seconds: 8), SiteRelay.shared.recheck);
     try {
       final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _viaLinux(url, quiet: quiet);
       final data = SiteParser.parse(text, url);
@@ -262,6 +264,8 @@ class SiteClient {
       Diag.log('site', 'page-failed', {'path': Uri.parse(url).path, 'error': '$e', 'ms': Diag.ms(started)});
       SiteRelay.shared.recheck();
       rethrow;
+    } finally {
+      slow.cancel();
     }
   }
 

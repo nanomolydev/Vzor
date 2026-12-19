@@ -54,15 +54,20 @@ r8+L
   /// Waits for the first check (at most a few seconds): the first page then goes the right way.
   Future<void> ready() async {
     final c = _checking ??= _check();
+    _watch ??= Timer.periodic(const Duration(minutes: 1), (_) => recheck());
     await c.timeout(const Duration(seconds: 12), onTimeout: () {});
   }
+
+  /// A check a minute (one handshake): turning a VPN on or off is followed within a minute, not
+  /// only after a page has failed (the first one after turning it off waited 40 s, 19.12).
+  Timer? _watch;
 
   /// Tests: the relay on or off without the check.
   Future<void> force(bool on) => _set(on);
 
-  /// Again after a failed page, at most once a minute (the network may have changed).
+  /// Again after a failed or slow page, at most every 20 s (the network may have changed).
   void recheck() {
-    if (DateTime.now().difference(_checked) < const Duration(minutes: 1)) return;
+    if (DateTime.now().difference(_checked) < const Duration(seconds: 20)) return;
     _checking = _check();
   }
 
@@ -74,7 +79,9 @@ r8+L
     if (!direct) {
       use = await _reaches(() => _relay().timeout(const Duration(seconds: 8)));
     }
-    Diag.log('relay', 'check', {'direct': direct, 'relay': use, 'ms': DateTime.now().difference(started).inMilliseconds});
+    if (use != _active || _proxied == null) {
+      Diag.log('relay', 'check', {'direct': direct, 'relay': use, 'ms': DateTime.now().difference(started).inMilliseconds});
+    }
     await _set(use);
   }
 
@@ -84,13 +91,37 @@ r8+L
       s.destroy();
       return true;
     } catch (e) {
-      Diag.log('relay', 'unreachable', {'error': '$e'.split('\n').first});
       return false;
     }
   }
 
   static Future<SecureSocket> _relay() => SecureSocket.connect(_relayHost, _relayPort,
       timeout: const Duration(seconds: 8), onBadCertificate: (c) => c.pem.trim() == _cert.trim());
+
+  /// Connections to the relay being opened now: a page's posters opened some 20 at once, and the
+  /// burst was reset on the way (19.12), so a few at a time, each tried again once.
+  static int _opening = 0;
+  static final _waiting = <Completer<void>>[];
+
+  static Future<SecureSocket> _relayPaced() async {
+    while (_opening >= 3) {
+      final c = Completer<void>();
+      _waiting.add(c);
+      await c.future;
+    }
+    _opening++;
+    try {
+      try {
+        return await _relay();
+      } on SocketException {
+        await Future.delayed(const Duration(milliseconds: 400));
+        return await _relay();
+      }
+    } finally {
+      _opening--;
+      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+    }
+  }
 
   Future<void> _set(bool on) async {
     if (on) await _listen();
@@ -138,7 +169,7 @@ r8+L
   /// For a connectionFactory: a socket already tunnelled to [host]:[port] (TLS still to be put on
   /// it by the caller, with the site's own name).
   Future<Socket> connect(String host, int port) async {
-    final r = await _relay();
+    final r = await _relayPaced();
     final done = Completer<void>();
     final head = <int>[];
     final rest = StreamController<List<int>>();
@@ -256,6 +287,8 @@ class RelayHttpOverrides extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     final c = super.createHttpClient(context);
     c.findProxy = (uri) => SiteRelay.shared.findProxy(uri);
+    // Kept-alive connections instead of one per image (each a tunnel while the relay is on).
+    c.maxConnectionsPerHost = 6;
     return c;
   }
 }

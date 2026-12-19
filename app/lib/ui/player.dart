@@ -2390,7 +2390,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     // "The end" far from the end: the stream broke off (a piece it could not get). Opened again
     // where it stopped instead of closing the player.
-    final dur = player.state.duration, pos = player.state.position;
+    // The last steady place counts too: at the very end of a film ACDN's player read 1:26:48 of
+    // 1:41:28 (19.12, it was seeking by itself at the end), and the film started again from there.
+    final dur = player.state.duration;
+    final now = player.state.position;
+    final pos = _steadyPos > now ? _steadyPos : now;
     if (dur > Duration.zero && pos < dur - const Duration(seconds: 30)) {
       Diag.log('player', 'early-end', {'pos': pos.inSeconds, 'duration': dur.inSeconds, 'option': current?.label});
       _recover();

@@ -279,7 +279,7 @@ class Voice extends ChangeNotifier {
 
   /// Per friend: packets sent and audio energy received at the previous check, and how many checks
   /// in a row nothing moved although the link is up.
-  final _silence = <String, ({num sent, num energy, int dead})>{};
+  final _silence = <String, ({num sent, num energy, num got, int dead})>{};
   bool _reported = false;
 
   /// A call where for ~15 s nothing leaves this device, or what arrives plays as silence, sends its
@@ -289,10 +289,13 @@ class Voice extends ChangeNotifier {
     final sent = (s['sentPackets'] as num?) ?? 0, energy = (s['gotEnergy'] as num?) ?? 0;
     final got = (s['gotBytes'] as num?) ?? 0;
     final prev = _silence[peer];
+    // Silence arriving counts only while real audio arrives (2 KB/s and more): a friend who muted
+    // sends only comfort noise (about 150 B/s), and that sent a "no sound in the call" report by
+    // itself (19.12).
     final stuck = prev != null &&
-        ((!muted && sent == prev.sent) || (got > 0 && energy == prev.energy));
+        ((!muted && sent == prev.sent) || (got - prev.got > 5000 && energy == prev.energy));
     final dead = stuck ? (prev.dead + 1) : 0;
-    _silence[peer] = (sent: sent, energy: energy, dead: dead);
+    _silence[peer] = (sent: sent, energy: energy, got: got, dead: dead);
     if (dead == 1) _logAudioState();
     if (dead >= 3 && !_reported) {
       _reported = true;

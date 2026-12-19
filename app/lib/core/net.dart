@@ -17,19 +17,39 @@ class Net {
         if (p == Provider.collaps) 'Origin': p.referer.substring(0, p.referer.length - 1),
       };
 
-  static final HttpClient _client = HttpClient()
+  static HttpClient _client = _make(false);
+
+  /// Same as [_client] but never uses IPv6: kinoton's IPv6 hosts often hang.
+  static HttpClient _v4 = _make(true);
+
+  static HttpClient _make(bool v4) => HttpClient()
     ..userAgent = ua
     ..connectionTimeout = const Duration(seconds: 12)
     // The site's relay is done in the connection itself (Dns._connect), not by a proxy.
     ..findProxy = _direct
-    ..connectionFactory = Dns.connect;
+    ..connectionFactory = v4 ? Dns.connectV4 : Dns.connect;
 
-  /// Same as [_client] but never uses IPv6: kinoton's IPv6 hosts often hang.
-  static final HttpClient _v4 = HttpClient()
-    ..userAgent = ua
-    ..connectionTimeout = const Duration(seconds: 12)
-    ..findProxy = _direct
-    ..connectionFactory = Dns.connectV4;
+  /// Timeouts in a row per host. A client whose host timed out twice in a row is made anew: after
+  /// a network change (VPN off and on, 19.12) every request to kinoton timed out for hours in the
+  /// running app while a fresh one got its answer in 0.4 s.
+  static final _stuck = <String, int>{};
+
+  static void _timedOut(String host, bool v4) {
+    final n = (_stuck[host] ?? 0) + 1;
+    _stuck[host] = n;
+    if (n < 2) return;
+    _stuck.remove(host);
+    Diag.log('http', 'client-renewed', {'host': host, 'v4': v4});
+    if (v4) {
+      final old = _v4;
+      _v4 = _make(true);
+      old.close(force: true);
+    } else {
+      final old = _client;
+      _client = _make(false);
+      old.close(force: true);
+    }
+  }
 
   static String _direct(Uri _) => 'DIRECT';
 
@@ -46,10 +66,12 @@ class Net {
       headers.forEach(req.headers.set);
       final resp = await req.close().timeout(timeout);
       final body = await resp.transform(const Utf8Decoder(allowMalformed: true)).join().timeout(timeout);
+      _stuck.remove(uri.host);
       Diag.log('http', 'get', {'host': uri.host, 'status': resp.statusCode, 'bytes': body.length, 'ms': Diag.ms(started), 'v4': ipv4});
       return (status: resp.statusCode, body: body, url: resp.redirects.isEmpty ? uri : resp.redirects.last.location);
     } on TimeoutException {
       Diag.log('http', 'timeout', {'host': uri.host, 'ms': Diag.ms(started)});
+      _timedOut(uri.host, ipv4);
       throw SiteError.timeout;
     } catch (e) {
       Diag.log('http', 'error', {'host': uri.host, 'error': '$e', 'ms': Diag.ms(started)});
@@ -69,10 +91,12 @@ class Net {
       req.write(body);
       final resp = await req.close().timeout(timeout);
       final text = await resp.transform(const Utf8Decoder(allowMalformed: true)).join().timeout(timeout);
+      _stuck.remove(uri.host);
       Diag.log('http', 'post', {'host': uri.host, 'status': resp.statusCode, 'bytes': text.length, 'ms': Diag.ms(started)});
       return (status: resp.statusCode, body: text);
     } on TimeoutException {
       Diag.log('http', 'timeout', {'host': uri.host, 'ms': Diag.ms(started)});
+      _timedOut(uri.host, false);
       throw SiteError.timeout;
     }
   }
@@ -151,7 +175,7 @@ class Dns {
     final port = uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
     if (uri.scheme == 'https' && SiteRelay.shared.routes(uri.host)) {
       final tunnel = SiteRelay.shared.connect(uri.host, port);
-      return ConnectionTask.fromSocket(tunnel.then((s) => SecureSocket.secure(s, host: uri.host)), () {});
+      return ConnectionTask.fromSocket(tunnel.then((s) => _tls(s, uri.host)), () {});
     }
     final Object to;
     if (InternetAddress.tryParse(uri.host) != null) {
@@ -169,8 +193,20 @@ class Dns {
       to = system ? uri.host : (await lookup(uri.host)).first;
     }
     final task = await Socket.startConnect(to, port);
-    if (uri.scheme != 'https') return task;
+    // Each step with its own time limit: with a connection factory the client's own timeout does
+    // not apply, and a connection that never opened (or a TLS handshake that stopped) hung for good.
+    final guard = Timer(const Duration(seconds: 10), task.cancel);
+    final socket = task.socket.whenComplete(guard.cancel);
+    if (uri.scheme != 'https') return ConnectionTask.fromSocket(socket, task.cancel);
     // TLS on top, with the real host name for SNI and the certificate check.
-    return ConnectionTask.fromSocket(task.socket.then((s) => SecureSocket.secure(s, host: uri.host)), task.cancel);
+    return ConnectionTask.fromSocket(socket.then((s) => _tls(s, uri.host)), task.cancel);
   }
+
+  static Future<Socket> _tls(Socket s, String host) => SecureSocket.secure(s, host: host).timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {
+          s.destroy();
+          throw SocketException('TLS handshake timed out: $host');
+        },
+      );
 }

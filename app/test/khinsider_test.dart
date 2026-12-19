@@ -8,6 +8,8 @@ void main() {
     expect(KhinsiderClient.albumSlug(html, "Howl's Moving Castle (Original Soundtrack)"),
         'anime-soundtracks/album/howl-s-moving-castle-original-soundtrack');
     expect(KhinsiderClient.albumSlug(html, 'The Boys Soundtrack (Inspired)'), isNull);
+    // One word in common is not the album (it took the game "Boys Be..." for "The Boys").
+    expect(KhinsiderClient.albumSlug('<a href="/game-soundtracks/album/boys-be-original-soundtrack">x</a>', 'The Boys Soundtrack (Inspired)'), isNull);
   });
 
   test('tracks: each once by its title; a track not there is null', () {

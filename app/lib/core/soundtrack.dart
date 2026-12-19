@@ -160,12 +160,13 @@ class KhinsiderClient {
     };
   }
 
-  /// How much of [want]'s words [got] has (0..1).
+  /// How alike two names are (0..1): the shared words over the longer name's, so one word in
+  /// common is not enough ("The Boys" is not the game "Boys Be...").
   @visibleForTesting
   static double likeness(String want, String got) {
     final w = words(want), g = words(got);
     if (w.isEmpty || g.isEmpty) return 0;
-    return w.where(g.contains).length / w.length;
+    return w.where(g.contains).length / (w.length > g.length ? w.length : g.length);
   }
 
   /// The album on khinsider for [albumName] (its English name from Deezer); null when khinsider
@@ -254,6 +255,41 @@ class KhinsiderClient {
 
 /// Searches archive.org for a track MP3 when khinsider has none.
 /// Uses plain HTTP (no Cloudflare) so works on all platforms.
+/// Finds a full MP3 on musify.club for tracks khinsider does not have.
+/// Uses SiteClient (WebView) because musify blocks plain HTTP requests.
+class MusifyClient {
+  static const _base = 'https://musify.club';
+
+  /// Direct CDN download URL, or null when not found.
+  static Future<String?> trackUrl(String title, String artist) async {
+    if (!SiteClient.hasWebView) return null;
+    try {
+      final q = Uri.encodeQueryComponent([if (artist.isNotEmpty) artist, title].join(' '));
+      final html = await SiteClient.shared.fetch('$_base/search?searchText=$q');
+      return _parseDownloadLink(html, title);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _parseDownloadLink(String html, String title) {
+    // musify.club: <a href="/dl/music/NNN.mp3"> inside each search result row
+    final dlRe = RegExp(r'href="(/dl/[^"]+\.mp3)"');
+    final links = dlRe.allMatches(html).map((m) => m.group(1)!).toList();
+    if (links.isEmpty) return null;
+    final want = KhinsiderClient.words(title).toSet();
+    int bestIdx = 0;
+    int bestScore = -1;
+    for (int i = 0; i < links.length; i++) {
+      final pos = html.indexOf(links[i]);
+      final ctx = html.substring((pos - 400).clamp(0, html.length), pos + 10);
+      final score = KhinsiderClient.words(ctx).where(want.contains).length;
+      if (score > bestScore) { bestScore = score; bestIdx = i; }
+    }
+    return '$_base' + links[bestIdx];
+  }
+}
+
 class ArchiveClient {
   static const _search = 'https://archive.org/advancedsearch.php';
   static const _meta   = 'https://archive.org/metadata';

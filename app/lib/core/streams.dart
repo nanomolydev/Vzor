@@ -643,7 +643,29 @@ class StreamResolver {
       if (d.kinotonURL != null) (Provider.kinoton, d.kinotonURL!),
       if (d.veonURL != null) (Provider.veon, d.veonURL!),
     ];
-    final results = await Future.wait([for (final p in players) safe(loader(p.$1, p.$2))]);
+    // "Ищу видео" waits for the players only a little past the first that found something: one
+    // that doesn't answer (kinoton without a VPN: three tries of 16 s) held the page some 45 s
+    // while CCDN and ACDN had answered in 1.5 (19.12). A late one joins the menu when it comes.
+    final running = [for (final p in players) safe(loader(p.$1, p.$2))];
+    final results = List<List<Episode>?>.filled(players.length, null);
+    final finished = List<bool>.filled(players.length, false);
+    final first = Completer<void>();
+    for (var i = 0; i < running.length; i++) {
+      running[i].then((r) {
+        results[i] = r;
+        finished[i] = true;
+        if (r != null && r.isNotEmpty && !first.isCompleted) first.complete();
+      });
+    }
+    await Future.any([
+      Future.wait(running),
+      first.future.then((_) => Future.delayed(const Duration(seconds: 3))),
+    ]);
+    final pending = <Provider, Future<List<Episode>?>>{
+      for (var i = 0; i < players.length; i++)
+        if (!finished[i]) players[i].$1: running[i]
+    };
+    if (pending.isNotEmpty) Diag.log('source', 'not-waited', {'providers': [for (final p in pending.keys) p.name]});
     final lists = results.whereType<List<Episode>>().where((l) => l.isNotEmpty).toList();
     // A player that answers with a refusal: usually it doesn't let in the address of a VPN.
     if (lists.isEmpty) throw refused ? SiteError.refused : SiteError.noStream;
@@ -696,6 +718,17 @@ class StreamResolver {
     if (failed.isNotEmpty) {
       () async {
         for (final (p, embed) in failed) {
+          // Still loading: its own answer first.
+          final still = pending[p];
+          if (still != null) {
+            final more = await still;
+            if (more != null && more.isNotEmpty) {
+              final added = _join(p, more, merged);
+              Diag.log('source', 'late', {'provider': p.name, 'added': added});
+              if (added > 0) late.value++;
+              continue;
+            }
+          }
           for (final wait in const [3, 10, 30, 90]) {
             await Future.delayed(Duration(seconds: wait));
             if (!all.any((e) => e.sources.any((x) => x.provider == p && x.failed))) break;

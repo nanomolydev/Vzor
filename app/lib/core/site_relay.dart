@@ -65,9 +65,9 @@ r8+L
   /// Tests: the relay on or off without the check.
   Future<void> force(bool on) => _set(on);
 
-  /// Again after a failed or slow page, at most every 20 s (the network may have changed).
+  /// Again after a failed or slow page, at most every 6 s (the network may have changed).
   void recheck() {
-    if (DateTime.now().difference(_checked) < const Duration(seconds: 20)) return;
+    if (DateTime.now().difference(_checked) < const Duration(seconds: 6)) return;
     _checking = _check();
   }
 

@@ -102,6 +102,8 @@ class _PartyLoaderState extends State<PartyLoader> {
         fullscreenDialog: true,
         builder: (_) => PlayerScreen(media: media, episodes: eps, start: i < 0 ? 0 : i, party: s),
       ));
+    } on PartySuperseded {
+      Diag.log('party', 'join-superseded');
     } catch (e) {
       Diag.log('party', 'load-failed', {'error': '$e'});
       if (mounted) setState(() => error = '$e'.replaceFirst('Exception: ', ''));

@@ -124,6 +124,11 @@ class PartyMessage {
 /// Watching together: a room is a public Realtime channel on the shared Vzor server, joined by a
 /// 6-character code. Only commands travel (play, pause, seek, episode, chat); everyone streams the
 /// video from their own source. The longest-present member is the leader and sends the clock.
+/// A join that another join (or leaving) replaced: it ends quietly, without leaving the room.
+class PartySuperseded implements Exception {
+  const PartySuperseded();
+}
+
 class WatchParty extends ChangeNotifier {
   WatchParty._();
   static final shared = WatchParty._();
@@ -236,8 +241,17 @@ class WatchParty extends ChangeNotifier {
 
   /// Joins and waits for the current film from someone already there; null if the room is empty.
   Future<PartyState?> join(String c) async {
+    // A try still waiting (left, or tried again) ends now: its timeout used to leave the room the
+    // next try had just joined, so joining took 3 to 5 tries (log 19.12 13:21).
+    final before = _waiting;
+    if (before != null && !before.isCompleted) before.complete(null);
     state = null;
-    await _open(c);
+    // [_open] leaves first (that ends any other join), up to its first wait; this join's turn is
+    // taken right after, so only a later join or leaving can end it.
+    final opening = _open(c);
+    final gen = ++_joinGen;
+    await opening;
+    if (gen != _joinGen) throw const PartySuperseded();
     final w = _waiting = Completer<PartyState?>();
     // Said until someone answers: one said before the server let us in is lost (it is said again
     // as soon as it does, see [_open]), and so is one when the connection drops.
@@ -261,6 +275,7 @@ class WatchParty extends ChangeNotifier {
     removeListener(joined);
     afterJoin?.cancel();
     again.cancel();
+    if (gen != _joinGen) throw const PartySuperseded();
     _waiting = null;
     if (s == null) {
       leave();
@@ -270,7 +285,13 @@ class WatchParty extends ChangeNotifier {
     return s;
   }
 
+  int _joinGen = 0;
+
   void leave() {
+    _joinGen++;
+    final w = _waiting;
+    _waiting = null;
+    if (w != null && !w.isCompleted) w.complete(null);
     if (code != null) _broadcast('bye', {});
     Diag.log('party', 'leave', {'code': code});
     _here?.cancel();

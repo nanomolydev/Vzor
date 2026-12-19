@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.12",
-          "buildVersion": "31.12",
+          "version": "2.9.19-beta.13",
+          "buildVersion": "31.13",
           "date": "2026-12-19",
-          "localizedDescription": "Тестовая сборка 31.12: The film taken out of the microphone in a call: a hidden player decodes the same film's sound into a file (no picture, lowest quality, kept 5-12 s ahead, a new file every 3 min), and SpeexDSP's echo c",
+          "localizedDescription": "Тестовая сборка 31.13: Noise removal \"Нейросеть\": GTCRN (MIT, 48 K parameters, turned into plain C from its streaming ONNX model and checked frame by frame against onnxruntime, 5e-7 of the peak) for the voice band, RNNoise ",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 24937803,
+          "size": 25124549,
           "minOSVersion": "15.0"
         }
       ]

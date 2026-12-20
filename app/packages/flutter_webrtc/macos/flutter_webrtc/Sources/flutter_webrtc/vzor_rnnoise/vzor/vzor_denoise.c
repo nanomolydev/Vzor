@@ -1,6 +1,7 @@
 #include "vzor_denoise.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "rnnoise.h"
@@ -106,6 +107,49 @@ static void resample(const float* x, int n, float prev, float* y, int m) {
   }
 }
 
+/* Test builds: the first seconds of a call written down at four points (raw microphone, the film
+ * out, after the platform's processing, what is sent) as int16 mono PCM, to hear where the voice
+ * suffers. Each point's file is opened and written only on the thread that feeds it. */
+static char dump_dir[512];
+static volatile int dump_gen = 0;
+static volatile int dump_secs = 0;
+static FILE* dump_f[4];
+static int dump_at_gen[4];
+static long dump_left[4];
+
+void vzor_denoise_dump(const char* dir, int seconds) {
+  if (!dir) return;
+  snprintf(dump_dir, sizeof(dump_dir), "%s", dir);
+  dump_secs = seconds;
+  dump_gen++;
+}
+
+static void dump(int k, const float* x, const short* s, int n, int rate) {
+  int g = dump_gen;
+  if (dump_at_gen[k] != g) {
+    dump_at_gen[k] = g;
+    if (dump_f[k]) fclose(dump_f[k]);
+    char p[600];
+    snprintf(p, sizeof(p), "%s/vzor-%d-%d.pcm", dump_dir, k, rate);
+    dump_f[k] = fopen(p, "wb");
+    dump_left[k] = (long)dump_secs * rate;
+  }
+  if (!dump_f[k]) return;
+  if (dump_left[k] <= 0) {
+    fclose(dump_f[k]);
+    dump_f[k] = NULL;
+    return;
+  }
+  short b[MAX_FRAME];
+  if (n > MAX_FRAME) n = MAX_FRAME;
+  for (int i = 0; i < n; i++) {
+    float v = x ? x[i] : s[i];
+    b[i] = (short)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+  }
+  fwrite(b, 2, n, dump_f[k]);
+  dump_left[k] -= n;
+}
+
 /* Set once the platform hands the raw microphone over (vzor_denoise_early): the film is then taken
  * out there, before the platform's own processing. */
 static volatile int early = 0;
@@ -115,7 +159,9 @@ void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
   early = 1;
   float x[MAX_FRAME];
   for (int i = 0; i < frames; i++) x[i] = channels == 1 ? pcm[i] : 0.5f * ((float)pcm[2 * i] + pcm[2 * i + 1]);
+  if (dump_gen) dump(0, x, NULL, frames, rate);
   vzor_film_cancel(x, frames, rate);
+  if (dump_gen) dump(1, x, NULL, frames, rate);
   for (int i = 0; i < frames; i++) {
     float v = x[i];
     short s = (short)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
@@ -125,6 +171,7 @@ void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
 
 void vzor_denoise_process(float* x, int frames, int rate) {
   /* The film out first (it is not noise: its voices would pass as speech), whatever the noise mode. */
+  if (dump_gen && x && frames > 0) dump(2, x, NULL, frames, rate);
   if (!early) vzor_film_cancel(x, frames, rate);
   /* The other person's voice after the platform's own echo canceller, as before: on the raw
    * microphone it had all of the echo to take and the voice sounded worse (20.12, Android). */
@@ -183,4 +230,5 @@ void vzor_denoise_process(float* x, int frames, int rate) {
     if (gtcrn && vzor_gtcrn_supported(rate)) vzor_gtcrn_process(mic, x, x, frames, rate);
   }
   if (gate) gate_apply(x, frames);
+  if (dump_gen) dump(3, x, NULL, frames, rate);
 }

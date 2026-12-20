@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import 'package:path_provider/path_provider.dart';
+
+import 'build_info.dart';
 import 'chime.dart';
 import 'diag.dart';
 import 'feedback.dart';
@@ -111,6 +114,21 @@ class Voice extends ChangeNotifier {
 
   /// Peers with an open audio link, for the little indicators.
   final connected = <String>{};
+
+  /// Test builds on Android: the call's first two minutes recorded at four points of the microphone's
+  /// way (raw, the film out, after WebRTC's processing, sent), into the app's folder on the shared
+  /// storage, to hear where the voice suffers (fetched over adb).
+  Future<void> _dumpTest() async {
+    if (!Platform.isAndroid || kBuild.isEmpty) return;
+    try {
+      final dir = await getExternalStorageDirectory();
+      if (dir == null) return;
+      await WebRTC.invokeMethod<void, dynamic>('vzorFilm', {'op': 'dump', 'dir': dir.path, 'seconds': 120});
+      Diag.log('voice', 'dump', {'dir': dir.path});
+    } catch (e) {
+      Diag.log('voice', 'dump-failed', {'error': '$e'});
+    }
+  }
 
   /// Who is speaking right now (member ids, [WatchParty.me] for this device), from audio levels.
   final _talk = <String, _Talk>{};
@@ -436,6 +454,7 @@ class Voice extends ChangeNotifier {
       _levels?.cancel();
       _levels = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
       Diag.log('voice', 'on');
+      _dumpTest();
       _silence.clear();
       Future.delayed(const Duration(seconds: 3), _logAudioState);
       _announce(quiet: quiet);

@@ -455,6 +455,9 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
           Boolean playing = call.argument("playing");
           com.cloudwebrtc.webrtc.audio.VzorDenoise.filmClock(moment == null ? 0 : moment.doubleValue(),
               speed == null ? 1 : speed.doubleValue(), playing != null && playing, gain == null ? 1f : gain.floatValue());
+        } else if ("dump".equals(op)) {
+          Number seconds = call.argument("seconds");
+          com.cloudwebrtc.webrtc.audio.VzorDenoise.dump(call.argument("dir"), seconds == null ? 120 : seconds.intValue());
         } else if ("taken".equals(op)) {
           result.success((double) com.cloudwebrtc.webrtc.audio.VzorDenoise.filmTaken());
           break;

@@ -32,6 +32,10 @@ void vzor_denoise_process(float* samples, int frames, int sample_rate);
 /// the film taken out before the platform's own processing (Android: its gain control and echo
 /// canceller made the film canceller take nothing, 20.12). Once called, vzor_denoise_process leaves
 /// the film out (the speaker echo stays there).
+/// Test builds: the next [seconds] of the call written to [dir] as vzor-<point>-<rate>.pcm (int16
+/// mono): 0 the raw microphone, 1 the film taken out, 2 after the platform's processing, 3 sent.
+void vzor_denoise_dump(const char* dir, int seconds);
+
 void vzor_denoise_early(short* pcm, int frames, int channels, int sample_rate);
 
 #ifdef __cplusplus

@@ -73,6 +73,13 @@ public class VzorDenoise implements AudioProcessingAdapter.ExternalAudioFramePro
 
   private static native void nativeEarly(ByteBuffer buffer, int bytes, int channels, int rate);
 
+  private static native void nativeDump(String dir, int seconds);
+
+  /** Test builds: the next seconds of the call recorded at four points (see vzor_denoise_dump). */
+  public static void dump(String dir, int seconds) {
+    if (loaded && dir != null) nativeDump(dir, seconds);
+  }
+
   /**
    * The raw microphone (16-bit PCM, from WebRTC's AudioRecord thread, before its own processing):
    * the film and the speaker echo taken out here, in place (see vzor_denoise_early).

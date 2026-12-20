@@ -185,6 +185,7 @@ static int env_at = 0, env_count = 0, env_tick = 0, env_loud = 0;
 static int lag_seen = -10000;
 static int shift_frames = 0; /* frames the reference is read earlier than LEAD says */
 static int was_playing = 0;
+static int paused_frames = 0;
 static int st_lag = 0; /* for the stats: the shift in force, ms */
 static long long st_clip = 0; /* microphone samples at full scale */
 static float st_conf = 0;
@@ -374,6 +375,15 @@ void vzor_film_cancel(float* x, int frames, int rate) {
   }
   if (fresh) rvalid = 0;
   unlock(&mu);
+
+  /* The film stopped longer than the canceller reaches back: the microphone passes untouched (it
+   * went through the canceller anyway, and the voice sounded worse with the film paused, 20.12). */
+  paused_frames = playing ? 0 : paused_frames + 1;
+  if (paused_frames > (int)((TAIL + 0.1) * rate / frames)) {
+    if (!playing) env_clear();
+    was_playing = 0;
+    return;
+  }
 
   /* A new file (the next piece of the same film, or another film) keeps what was learnt of the room. */
   if (!mdf || mdf_rate != rate || mdf_frames != frames) {

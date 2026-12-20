@@ -626,7 +626,10 @@ class _FocusRingState extends State<FocusRing> {
       final screen = MediaQuery.sizeOf(context);
       final box = c.findRenderObject();
       final framedItself = c.findAncestorStateOfType<_TapCardState>() != null || c.findAncestorWidgetOfExactType<NoFocusRing>() != null;
-      if (!framedItself && box is RenderBox && box.attached && box.hasSize) {
+      // Only on the screen in front: a control of the page under it (the "Моё" list under a film's
+      // page) kept the focus and its frame hung over the new page (20.12).
+      final behind = ModalRoute.of(c)?.isCurrent == false;
+      if (!framedItself && !behind && box is RenderBox && box.attached && box.hasSize) {
         final rect = box.localToGlobal(Offset.zero) & box.size;
         // Something the size of the screen (the player, a page): no frame.
         if (rect.width * rect.height < screen.width * screen.height * .6 && rect.width > 4 && rect.height > 4) r = rect;

@@ -397,8 +397,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// How far apart players stay sure: a new measure once the scene is this far from every earlier
-  /// one (playing on or a jump), so an ad or a cut in one of them is caught where it is.
-  static const _remeasureEvery = 150.0;
+  /// one (playing on or a jump), so an ad or a cut in one of them is caught where it is. 150 s let a
+  /// sponsor's piece in the middle of CCDN's film (20.12, 19 s) put a room out of step for minutes.
+  static const _remeasureEvery = 90.0;
 
   double _shiftFrom(String? fromName, [double? at]) {
     final from = Provider.values.where((p) => p.name == fromName).firstOrNull, me = _myProv;
@@ -838,7 +839,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     if (take == null) {
-      _measureFailed[k] = DateTime.now().add(got != null && got.likely ? const Duration(seconds: 20) : const Duration(minutes: 1));
+      // Nothing read (a source's server slow, 20.12: CCDN's pieces didn't come in 45 s) is tried
+      // again soon, as an unsure measure is: the room may be out of step meanwhile.
+      _measureFailed[k] = DateTime.now().add(got == null || got.likely ? const Duration(seconds: 20) : const Duration(seconds: 40));
       _reportIfStuck();
       return null;
     }

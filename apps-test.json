@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.15",
-          "buildVersion": "31.15",
-          "date": "2026-12-19",
-          "localizedDescription": "Тестовая сборка 31.15: CCDN mirrors raced: the first piece is asked of every server that holds the same files at once; the one whose film comes first plays, the others are dropped, and the servers are ranked by how fast eac",
+          "version": "2.9.19-beta.16",
+          "buildVersion": "31.16",
+          "date": "2026-12-20",
+          "localizedDescription": "Тестовая сборка 31.16: Room voice through Emil's server when two devices can't reach each other directly: a TURN server (coturn, tools/turn/setup.sh) after the STUN ones; voice only (200 kbit/s a session, 100 in all, no pri",
           "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 25129235,
+          "size": 25136768,
           "minOSVersion": "15.0"
         }
       ]

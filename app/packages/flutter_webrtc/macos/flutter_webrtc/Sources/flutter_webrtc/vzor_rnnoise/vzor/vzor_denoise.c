@@ -102,8 +102,8 @@ static void resample(const float* x, int n, float prev, float* y, int m) {
   }
 }
 
-/* Set once the platform hands the raw microphone over (vzor_denoise_early): the film and the
- * speaker echo are then taken out there, before the platform's own processing. */
+/* Set once the platform hands the raw microphone over (vzor_denoise_early): the film is then taken
+ * out there, before the platform's own processing. */
 static volatile int early = 0;
 
 void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
@@ -112,7 +112,6 @@ void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
   float x[MAX_FRAME];
   for (int i = 0; i < frames; i++) x[i] = channels == 1 ? pcm[i] : 0.5f * ((float)pcm[2 * i] + pcm[2 * i + 1]);
   vzor_film_cancel(x, frames, rate);
-  vzor_speaker_cancel(x, frames, rate);
   for (int i = 0; i < frames; i++) {
     float v = x[i];
     short s = (short)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
@@ -122,10 +121,10 @@ void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
 
 void vzor_denoise_process(float* x, int frames, int rate) {
   /* The film out first (it is not noise: its voices would pass as speech), whatever the noise mode. */
-  if (!early) {
-    vzor_film_cancel(x, frames, rate);
-    vzor_speaker_cancel(x, frames, rate);
-  }
+  if (!early) vzor_film_cancel(x, frames, rate);
+  /* The other person's voice after the platform's own echo canceller, as before: on the raw
+   * microphone it had all of the echo to take and the voice sounded worse (20.12, Android). */
+  vzor_speaker_cancel(x, frames, rate);
   if (bypass) return;
   if (!x || frames <= 0 || frames > MAX_FRAME || rate / 100 != frames) return;
   if (!st || st_rate != rate) {

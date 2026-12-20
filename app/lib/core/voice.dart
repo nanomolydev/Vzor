@@ -9,6 +9,7 @@ import 'diag.dart';
 import 'feedback.dart';
 import 'party.dart';
 import 'settings.dart';
+import 'site_relay.dart' show SiteRelay;
 
 /// Voice in a watch-together room: audio goes straight between devices (WebRTC), the room channel
 /// only introduces them. Everyone with voice on connects to everyone else (fine for 2 to 4 people).
@@ -41,6 +42,34 @@ class Voice extends ChangeNotifier {
 
   static final party = WatchParty.shared;
 
+  /// The ways to the other side: STUN, and the TURN server on Emil's server (coturn,
+  /// tools/turn) for when the two can't reach each other directly (a phone's mobile network, a VPN,
+  /// a strict router): voice goes through it then. Its pass comes from the relay, good for a day.
+  static ({String user, String pass, DateTime until})? _turn;
+  static Future<({String user, String pass, DateTime until})?>? _turnAsking;
+  static DateTime _turnFailed = DateTime(2000);
+
+  static Future<Map<String, dynamic>> _iceConfig() async {
+    var t = _turn;
+    // Not asked again for a minute after it failed: each try may take its 8 s.
+    if ((t == null || DateTime.now().isAfter(t.until)) && DateTime.now().difference(_turnFailed) > const Duration(minutes: 1)) {
+      t = _turn = await (_turnAsking ??= SiteRelay.turnPass().whenComplete(() => _turnAsking = null));
+      if (t == null) _turnFailed = DateTime.now();
+    }
+    return {
+      ..._config,
+      'iceServers': [
+        ...(_config['iceServers'] as List),
+        if (t != null)
+          {
+            'urls': ['turn:82.40.58.150:3478?transport=udp', 'turn:82.40.58.150:3478?transport=tcp'],
+            'username': t.user,
+            'credential': t.pass,
+          },
+      ],
+    };
+  }
+
   static const _config = {
     'iceServers': [
       {
@@ -62,6 +91,14 @@ class Voice extends ChangeNotifier {
 
   /// Last voice state heard from each member, to chime on changes (not on the periodic repeats).
   final _heard = <String, ({bool on, bool muted})>{};
+
+  final _paths = <String, Map<String, int>>{};
+  final _theirPaths = <String, Map<String, int>>{};
+
+  static void _countPath(Map<String, int> into, String candidate) {
+    final m = RegExp(r' typ (\w+)').firstMatch(candidate);
+    if (m != null) into[m.group(1)!] = (into[m.group(1)!] ?? 0) + 1;
+  }
 
   /// Peers with an open audio link, for the little indicators.
   final connected = <String>{};
@@ -502,18 +539,22 @@ class Voice extends ChangeNotifier {
   Future<RTCPeerConnection> _peer(String id) async {
     final existing = _peers[id];
     if (existing != null) return existing;
-    final pc = await createPeerConnection(_config);
+    final pc = await createPeerConnection(await _iceConfig());
     _peers[id] = pc;
     for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
       await pc.addTrack(t, _mic!);
     }
+    final mine = _paths[id] = {};
     pc.onIceCandidate = (c) {
       if (c.candidate == null) return;
+      _countPath(mine, c.candidate!);
       party.send('rtc', {'to': id, 'type': 'ice', 'candidate': c.candidate, 'mid': c.sdpMid, 'index': c.sdpMLineIndex});
     };
     pc.onConnectionState = (s) {
       if (_peers[id] != pc) return;
-      Diag.log('voice', 'link', {'state': s.name});
+      // The ways found on each side (host: same network, srflx: through a router, relay: through
+      // the TURN server): a failed link with no relay on one side means that side can't reach it.
+      Diag.log('voice', 'link', {'state': s.name, 'mine': {...mine}, 'theirs': {...?_theirPaths[id]}});
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         connected.add(id);
         _retry.remove(id)?.cancel();
@@ -592,6 +633,8 @@ class Voice extends ChangeNotifier {
     _talk.remove(id);
     _remoteSet.remove(id);
     _pending.remove(id);
+    _paths.remove(id);
+    _theirPaths.remove(id);
     final pc = _peers.remove(id);
     try {
       await pc?.close();
@@ -662,6 +705,7 @@ class Voice extends ChangeNotifier {
           await _flush(from, pc);
         case 'ice':
           final c = RTCIceCandidate('${p['candidate']}', p['mid'] as String?, (p['index'] as num?)?.toInt());
+          _countPath(_theirPaths[from] ??= {}, '${p['candidate']}');
           final pc = _peers[from];
           if (pc == null || !_remoteSet.contains(from)) {
             (_pending[from] ??= []).add(c);

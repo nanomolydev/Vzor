@@ -14,9 +14,17 @@ What this server sees and can do, by design:
 - Limits per address and in all, timeouts for each step: a flood or a slow client can't take the
   server's memory or file handles.
 - Nothing is logged but hourly counters.
+
+It also hands out passes for room voice's TURN server (coturn on this server, tools/turn): `GET /turn`
+with the app's key gives a username and password good for a day, made from TURN_SECRET (coturn's
+use-auth-secret), so no lasting password is in the app or its code.
 """
 import asyncio
+import base64
 import collections
+import hashlib
+import hmac
+import json
 import os
 import re
 import ssl
@@ -29,6 +37,8 @@ KEY = os.path.join(CREDS, 'key.pem')
 # The app's key: not a secret from someone who takes the app apart, but scanners and strangers
 # who find the port get nothing.
 TOKEN = os.environ.get('TOKEN', '')
+TURN_SECRET = os.environ.get('TURN_SECRET', '')
+TURN_TTL = 24 * 3600
 ALLOWED = re.compile(r'^(([a-z0-9-]+\.)*kinogo-films\.vip|challenges\.cloudflare\.com|fpzaiysqbblkdtryqzle\.supabase\.co)$')
 IDLE = 300  # seconds a quiet tunnel is kept
 PER_IP = 48  # tunnels at once from one address (a page with its posters uses a few)
@@ -77,8 +87,19 @@ async def handle(cr, cw):
         except Exception:
             return refuse(cw, 'bad')
         lines = head.decode('latin-1').split('\r\n')
-        m = re.match(r'^connect ([a-z0-9.-]+):443 http/1\.1$', lines[0].lower())
         key = next((l.split(':', 1)[1].strip() for l in lines[1:] if l.lower().startswith('x-vzor:')), '')
+        if lines[0].lower() == 'get /turn http/1.1':
+            if not TOKEN or key != TOKEN or not TURN_SECRET:
+                return refuse(cw, 'bad')
+            stats['turn'] += 1
+            user = '%d:vzor' % (int(time.time()) + TURN_TTL)
+            password = base64.b64encode(hmac.new(TURN_SECRET.encode(), user.encode(), hashlib.sha1).digest()).decode()
+            body = json.dumps({'username': user, 'credential': password, 'ttl': TURN_TTL}).encode()
+            cw.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(body) + body)
+            await cw.drain()
+            cw.close()
+            return
+        m = re.match(r'^connect ([a-z0-9.-]+):443 http/1\.1$', lines[0].lower())
         if not TOKEN or key != TOKEN or not m:
             return refuse(cw, 'bad')
         host = m.group(1)

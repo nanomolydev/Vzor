@@ -188,6 +188,27 @@ r8+L
     }
   }
 
+  /// A pass for room voice's TURN server (coturn on the relay's server, tools/turn), good for a
+  /// day: the relay makes it from a secret only the server has. Null when the relay can't be reached.
+  static Future<({String user, String pass, DateTime until})?> turnPass() async {
+    SecureSocket? s;
+    try {
+      s = await _relay();
+      s.write('GET /turn HTTP/1.1\r\nHost: $_relayHost\r\nX-Vzor: $_key\r\n\r\n');
+      await s.flush();
+      final bytes = await s.fold<List<int>>(<int>[], (a, b) => a..addAll(b)).timeout(const Duration(seconds: 8));
+      final text = utf8.decode(bytes);
+      final j = jsonDecode(text.substring(text.indexOf('\r\n\r\n') + 4)) as Map;
+      final ttl = (j['ttl'] as num).toInt();
+      return (user: j['username'] as String, pass: j['credential'] as String, until: DateTime.now().add(Duration(seconds: ttl - 3600)));
+    } catch (e) {
+      Diag.log('voice', 'turn-pass-failed', {'error': '$e'});
+      return null;
+    } finally {
+      s?.destroy();
+    }
+  }
+
   static Future<SecureSocket> _relay() => SecureSocket.connect(_relayHost, _relayPort,
       timeout: const Duration(seconds: 8), onBadCertificate: (c) => c.pem.trim() == _cert.trim());
 

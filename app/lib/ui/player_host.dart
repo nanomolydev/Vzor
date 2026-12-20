@@ -166,7 +166,7 @@ class PlayerHostState extends State<PlayerHost> {
     final w = min(size.width * (size.width < 600 ? 0.55 : 0.3), 360.0);
     final h = w * 9 / 16;
     final bottom = mq.padding.bottom + 76 + _corner.dy;
-    return Stack(children: [
+    final stack = Stack(children: [
       // The app stays alive under a full screen player, it just isn't drawn.
       Offstage(offstage: full, child: TickerMode(enabled: !full, child: widget.child)),
       if (page != null)
@@ -221,7 +221,17 @@ class PlayerHostState extends State<PlayerHost> {
           ),
         ),
     ]);
+    // On a TV Up and Down leave a text field for the remote: a one-line field kept them for the caret,
+    // so the password under the e-mail and the 18+ checkbox couldn't be reached (20.12). Nearer the
+    // fields than the app's own text shortcuts, so it is asked first; ignoreTextFields: false, or the
+    // field's own focus action does nothing.
+    return Orientation2.tv ? Shortcuts(shortcuts: _tvTextKeys, child: stack) : stack;
   }
+
+  static const _tvTextKeys = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down, ignoreTextFields: false),
+    SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up, ignoreTextFields: false),
+  };
 }
 
 class _Scope extends InheritedWidget {

@@ -75,8 +75,8 @@ class _AgeDialogState extends State<AgeDialog> {
         // on a TV the checkbox under it couldn't be reached (20.12). The keyboard's "next" goes on too.
         Shortcuts(
           shortcuts: const {
-            SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
-            SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up),
+            SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down, ignoreTextFields: false),
+            SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up, ignoreTextFields: false),
           },
           child: TextField(
             controller: year,

@@ -315,8 +315,12 @@ class WatchParty extends ChangeNotifier {
   void publish(PartyState s, {String? action}) {
     if (!active) return;
     state = s;
+    _publishedAt = DateTime.now();
     _broadcast('state', {...s.toJson(), if (action != null) 'action': action});
   }
+
+  /// When this one last played, paused or jumped (see the 'tick' case).
+  DateTime _publishedAt = DateTime(2000);
 
   /// The leader's clock, every few seconds while playing, so others can correct drift.
   void tick(PartyState s) {
@@ -503,6 +507,9 @@ class WatchParty extends ChangeNotifier {
       case 'tick':
         final s = PartyState.fromJson(p);
         if (s == null) break;
+        // A tick sent before the leader heard this one's pause (or play) says the opposite: taken,
+        // it played the film again here (a pause kept playing 6 s, then jumped back, 20.12).
+        if (state != null && s.playing != state!.playing && DateTime.now().difference(_publishedAt) < const Duration(seconds: 4)) break;
         final filmChanged = state?.url != s.url;
         state = s;
         final w = _waiting;

@@ -82,6 +82,23 @@ static double map_start = 0;
 static double clock_moment = 0, clock_at = 0, clock_speed = 1;
 static int clock_playing = 0;
 static float clock_gain = 1;
+
+/* The film's volume as it was set, with when: the speaker plays a change some time later (the
+ * sound already on its way), so the reference takes the volume of that moment. Taken at once, each
+ * duck under a voice (5x quieter, every few seconds while someone talks) put the reference half a
+ * second off the echo and the canceller lost its hold (20.12, Android). */
+#define GAIN_N 32
+static double gain_t[GAIN_N];
+static float gain_v[GAIN_N];
+static int gain_n = 0;
+
+static float gain_at(double t) {
+  for (int k = 0; k < GAIN_N && k < gain_n; k++) {
+    int i = (gain_n - 1 - k) % GAIN_N;
+    if (gain_t[i] <= t || k == GAIN_N - 1 || k == gain_n - 1) return gain_v[i];
+  }
+  return clock_gain;
+}
 static int reset = 0;
 
 static SpeexEchoState* mdf = NULL;
@@ -128,6 +145,11 @@ void vzor_film_clock(double moment, double speed, int playing, float gain) {
   clock_playing = playing;
   clock_gain = gain < 0 ? 0 : gain;
   clock_at = now_s();
+  if (gain_n == 0 || gain_v[(gain_n - 1) % GAIN_N] != clock_gain) {
+    gain_t[gain_n % GAIN_N] = clock_at;
+    gain_v[gain_n % GAIN_N] = clock_gain;
+    gain_n++;
+  }
   unlock(&mu);
 }
 
@@ -162,6 +184,7 @@ static int lag_seen = -10000;
 static int shift_frames = 0; /* frames the reference is read earlier than LEAD says */
 static int was_playing = 0;
 static int st_lag = 0; /* for the stats: the shift in force, ms */
+static long long st_clip = 0; /* microphone samples at full scale */
 static float st_conf = 0;
 
 static void env_clear(void) {
@@ -199,7 +222,7 @@ static int env_lag(float* conf) {
   for (int L = LAG_MIN; L <= LAG_MAX; L++)
     if (abs(L - bl) > 3 && cs[L - LAG_MIN] > second) second = cs[L - LAG_MIN];
   *conf = (float)best;
-  if (best < 0.2 || best - second < 0.06) return -10000;
+  if (best < 0.35 || best - second < 0.06) return -10000;
   return bl;
 }
 static double rerr = 0; /* smoothed difference to the clock, seconds */
@@ -340,7 +363,8 @@ void vzor_film_cancel(float* x, int frames, int rate) {
       rerr = 0;
       rvalid = 1;
     }
-    reference(rpos, step, clock_gain, ref, frames);
+    double late = (double)shift_frames * frames / rate - LEAD;
+    reference(rpos, step, gain_at(now - (late > 0 ? late : 0) - 0.05), ref, frames);
     rpos += step * frames;
     rpos_seen = rpos;
   } else {
@@ -377,6 +401,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
   for (int i = 0; i < frames; i++) {
     float a = x[i], b = ref[i];
     in[i] = (short)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
+    if (a >= 32000 || a <= -32000) st_clip++;
     filmref[i] = (short)(b > 32767 ? 32767 : b < -32768 ? -32768 : b);
     ein += a * a;
     eref += b * b;
@@ -397,8 +422,13 @@ void vzor_film_cancel(float* x, int frames, int rate) {
       float conf = 0;
       int L = env_loud > EST_WIN / 3 ? env_lag(&conf) : -10000;
       st_conf = conf;
-      if (L > -10000) {
-        /* Taken when two estimates in a row agree, and only a change of more than 20 ms moves it. */
+      /* Inside the canceller's span already: left where it is. Each move starts its learning anew,
+       * and unsure measures moved it 330, 450, 370, 410 ms within a minute (20.12). */
+      int span = (int)(TAIL * rate / frames);
+      if (L > -10000 && L >= 1 && L <= span - 10) {
+        lag_seen = L;
+      } else if (L > -10000) {
+        /* Taken when two estimates in a row agree. */
         if (abs(L - lag_seen) <= 2) {
           int want = shift_frames + L - MARGIN;
           if (want < 0) want = 0;
@@ -456,7 +486,9 @@ int vzor_film_stats(double* out, int n) {
   v[13] = st_frames;
   v[14] = st_lag;
   v[15] = st_conf;
+  v[16] = st_calls > 0 && st_frames > 0 ? 100.0 * st_clip / ((double)st_calls * st_frames) : 0;
   st_calls = st_used = 0;
+  st_clip = 0;
   st_ref = st_mic = 0;
   int k = n < VZOR_FILM_STATS ? n : VZOR_FILM_STATS;
   for (int i = 0; i < k; i++) out[i] = v[i];

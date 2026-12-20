@@ -9,6 +9,10 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.util.Rational
+import android.view.KeyEvent
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
+import java.util.concurrent.Executors
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -49,6 +53,42 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// A TV or set-top box: the TV UI mode, the TV launcher feature, or no touchscreen.
+    private val isTv: Boolean by lazy {
+        val ui = getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager
+        ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature("android.software.leanback") ||
+            !packageManager.hasSystemFeature("android.hardware.touchscreen")
+    }
+
+    private val keys = Executors.newSingleThreadExecutor()
+
+    private fun keyboardShown(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        } else {
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).isAcceptingText
+        }
+
+    /// On a TV the on-screen keyboard presses its key on OK (DPAD_CENTER) but lets Enter through, and
+    /// the text field took that as "search": the keyboard closed with nothing typed (20.12; the
+    /// emulator window's Return and remotes whose OK sends Enter). Enter is sent again as OK, from
+    /// the start of the window's input, so the keyboard gets it.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (enter && isTv && keyboardShown()) {
+            val ok = KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER,
+                event.repeatCount, event.metaState)
+            keys.execute {
+                try {
+                    android.app.Instrumentation().sendKeySync(ok)
+                } catch (_: Exception) {}
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Before Android 12: the home button asks for the window here.
@@ -80,13 +120,7 @@ class MainActivity : FlutterActivity() {
                 result.success(true)
                 relaunch()
             } else if (call.method == "isTv") {
-                // A TV or set-top box: the TV UI mode, the TV launcher feature, or no touchscreen.
-                val ui = getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager
-                result.success(
-                    ui.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
-                        packageManager.hasSystemFeature("android.software.leanback") ||
-                        !packageManager.hasSystemFeature("android.hardware.touchscreen")
-                )
+                result.success(isTv)
             } else {
                 result.notImplemented()
             }

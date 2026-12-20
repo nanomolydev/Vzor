@@ -190,7 +190,12 @@ class _DetailScreenState extends State<DetailScreen> {
               padding: const EdgeInsets.all(6),
               child: CircleAvatar(
                 backgroundColor: Colors.black45,
-                child: IconButton(icon: const Icon(CupertinoIcons.chevron_back, size: 20), onPressed: () => Navigator.maybePop(context)),
+                // Not for the remote on a TV: it has its own Back, and this button, pinned at the top,
+                // took every Up after the page was scrolled ("Смотреть" out of reach, 20.12).
+                child: ExcludeFocus(
+                  excluding: Orientation2.tv,
+                  child: IconButton(icon: const Icon(CupertinoIcons.chevron_back, size: 20), onPressed: () => Navigator.maybePop(context)),
+                ),
               ),
             ),
             flexibleSpace: FlexibleSpaceBar(

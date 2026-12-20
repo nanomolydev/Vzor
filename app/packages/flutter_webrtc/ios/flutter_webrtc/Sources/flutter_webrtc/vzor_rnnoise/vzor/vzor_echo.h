@@ -23,6 +23,14 @@ void vzor_film_clock(double moment, double speed, int playing, float gain);
 /// How much of the film was taken out over the last seconds (dB, negative), 0 when nothing to say.
 float vzor_film_taken(void);
 
+/// For the app's report, reset on each call: [0] a file open, [1] seconds written in it, [2] the
+/// film's moment at its start, [3] the film's moment the reference reads, [4] the app's last clock,
+/// [5] its age (s), [6] playing, [7] gain, [8] capture frames since the last call, [9] of them with
+/// a file, [10] the reference's RMS, [11] the microphone's RMS (int16 scale), [12] capture rate,
+/// [13] samples per frame. Returns how many were written.
+#define VZOR_FILM_STATS 14
+int vzor_film_stats(double* out, int n);
+
 /// One capture frame (float samples in int16 range, changed in place): the film taken out.
 /// Called from vzor_denoise_process.
 void vzor_film_cancel(float* samples, int frames, int sample_rate);

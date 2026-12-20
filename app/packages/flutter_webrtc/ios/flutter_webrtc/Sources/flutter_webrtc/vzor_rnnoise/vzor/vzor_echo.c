@@ -29,6 +29,7 @@ static double now_s(void) {
   return (double)c.QuadPart / (double)f.QuadPart;
 }
 static int seek(FILE* f, long long at) { return _fseeki64(f, at, SEEK_SET); }
+static long long file_size(FILE* f) { return _fseeki64(f, 0, SEEK_END) == 0 ? _ftelli64(f) : -1; }
 /* The path comes as UTF-8 (a user folder named in Cyrillic too). */
 static FILE* open_read(const char* path) {
   wchar_t w[1024];
@@ -49,6 +50,7 @@ static double now_s(void) {
   return t.tv_sec + t.tv_nsec / 1e9;
 }
 static int seek(FILE* f, long long at) { return fseeko(f, (off_t)at, SEEK_SET); }
+static long long file_size(FILE* f) { return fseeko(f, 0, SEEK_END) == 0 ? (long long)ftello(f) : -1; }
 static FILE* open_read(const char* path) { return fopen(path, "rb"); }
 #endif
 
@@ -121,6 +123,12 @@ void vzor_film_clock(double moment, double speed, int playing, float gain) {
 }
 
 float vzor_film_taken(void) { return taken; }
+
+/* Since the last vzor_film_stats: capture frames seen, frames with a file, their mean square. */
+static long long st_calls = 0, st_used = 0;
+static double st_ref = 0, st_mic = 0;
+static int st_rate = 0, st_frames = 0;
+static double rpos_seen = 0;
 
 /* The reference's own place in the file (samples), moved on evenly frame by frame: the app's clock
  * comes every 200 ms with tens of ms of jitter, and a reference that jumped with it was never the
@@ -243,6 +251,9 @@ void vzor_speaker_cancel(float* x, int frames, int rate) {
 }
 
 void vzor_film_cancel(float* x, int frames, int rate) {
+  st_calls++;
+  st_rate = rate;
+  st_frames = frames;
   if (!mu_ready || frames <= 0 || frames > MAX_FRAME) return;
   if (!try_lock(&mu)) return;
   if (!file) {
@@ -267,6 +278,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     }
     reference(rpos, step, clock_gain, ref, frames);
     rpos += step * frames;
+    rpos_seen = rpos;
   } else {
     memset(ref, 0, sizeof(ref));
   }
@@ -296,6 +308,9 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     x[i] = out[i];
     eout += (double)out[i] * out[i];
   }
+  st_used++;
+  st_ref += eref / frames;
+  st_mic += ein / frames;
   /* What was taken out, over frames where the film sounds (about the last 2 s of them). */
   if (eref > frames * 100.0 * 100.0) {
     e_in = e_in * 0.995 + ein;
@@ -303,4 +318,33 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     taken = (float)(10 * log10((e_out + 1) / (e_in + 1)));
   }
   last_ref = ref[frames - 1];
+}
+
+int vzor_film_stats(double* out, int n) {
+  double v[VZOR_FILM_STATS] = {0};
+  ensure_lock();
+  lock(&mu);
+  v[0] = file ? 1 : 0;
+  if (file) {
+    long long size = file_size(file);
+    v[1] = size < 0 ? -1 : (double)size / 2 / file_rate;
+  }
+  v[2] = map_start;
+  v[3] = map_start + rpos_seen / file_rate;
+  v[4] = clock_moment;
+  v[5] = clock_at > 0 ? now_s() - clock_at : -1;
+  v[6] = clock_playing;
+  v[7] = clock_gain;
+  unlock(&mu);
+  v[8] = (double)st_calls;
+  v[9] = (double)st_used;
+  v[10] = st_used ? sqrt(st_ref / st_used) : 0;
+  v[11] = st_used ? sqrt(st_mic / st_used) : 0;
+  v[12] = st_rate;
+  v[13] = st_frames;
+  st_calls = st_used = 0;
+  st_ref = st_mic = 0;
+  int k = n < VZOR_FILM_STATS ? n : VZOR_FILM_STATS;
+  for (int i = 0; i < k; i++) out[i] = v[i];
+  return k;
 }

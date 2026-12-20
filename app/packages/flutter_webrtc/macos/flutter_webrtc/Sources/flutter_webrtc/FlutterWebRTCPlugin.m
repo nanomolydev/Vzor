@@ -559,6 +559,13 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     } else if ([@"taken" isEqualToString:op]) {
       result(@(vzor_film_taken()));
       return;
+    } else if ([@"stats" isEqualToString:op]) {
+      double v[VZOR_FILM_STATS];
+      int n = vzor_film_stats(v, VZOR_FILM_STATS);
+      NSMutableArray* out = [NSMutableArray arrayWithCapacity:n];
+      for (int i = 0; i < n; i++) [out addObject:@(v[i])];
+      result(out);
+      return;
     }
     result(nil);
     return;

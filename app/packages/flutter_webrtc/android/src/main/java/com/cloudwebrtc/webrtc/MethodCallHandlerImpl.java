@@ -449,6 +449,12 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
         } else if ("taken".equals(op)) {
           result.success((double) com.cloudwebrtc.webrtc.audio.VzorDenoise.filmTaken());
           break;
+        } else if ("stats".equals(op)) {
+          double[] s = com.cloudwebrtc.webrtc.audio.VzorDenoise.filmStats();
+          java.util.List<Double> out = new java.util.ArrayList<>();
+          if (s != null) for (double d : s) out.add(d);
+          result.success(out);
+          break;
         }
         result.success(null);
         break;

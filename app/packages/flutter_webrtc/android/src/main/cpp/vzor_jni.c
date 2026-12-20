@@ -48,6 +48,14 @@ JNIEXPORT jfloat JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeFil
   return vzor_film_taken();
 }
 
+JNIEXPORT jdoubleArray JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeFilmStats(JNIEnv* env, jclass cls) {
+  double v[VZOR_FILM_STATS];
+  int n = vzor_film_stats(v, VZOR_FILM_STATS);
+  jdoubleArray a = (*env)->NewDoubleArray(env, n);
+  if (a) (*env)->SetDoubleArrayRegion(env, a, 0, n, v);
+  return a;
+}
+
 JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeSpeakerFeed(JNIEnv* env, jclass cls, jobject buffer, jint frames, jint rate) {
   float* data = (float*)(*env)->GetDirectBufferAddress(env, buffer);
   jlong capacity = (*env)->GetDirectBufferCapacity(env, buffer);

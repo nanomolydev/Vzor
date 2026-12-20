@@ -57,6 +57,13 @@ public class VzorDenoise implements AudioProcessingAdapter.ExternalAudioFramePro
     return loaded ? nativeFilmTaken() : 0f;
   }
 
+  private static native double[] nativeFilmStats();
+
+  /** What the film canceller works with, for the report (see vzor_film_stats); null without the library. */
+  public static double[] filmStats() {
+    return loaded ? nativeFilmStats() : null;
+  }
+
   private static native void nativeSpeakerFeed(ByteBuffer buffer, int frames, int rate);
 
   /** The WebRTC renderer's output: the other person's voice, fed to the speaker echo canceller. */

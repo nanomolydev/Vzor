@@ -92,9 +92,50 @@ class FilmTap {
     _report ??= Timer.periodic(const Duration(seconds: 15), (_) async {
       try {
         final taken = await WebRTC.invokeMethod<double, dynamic>('vzorFilm', {'op': 'taken'});
-        Diag.log('film-tap', 'taken', {'db': taken == null ? null : (taken * 10).round() / 10, 'ahead': _tap == null ? null : (_tap!.position - _lastMoment).round()});
+        final t = _tap;
+        Diag.log('film-tap', 'taken', {
+          'db': taken == null ? null : (taken * 10).round() / 10,
+          'ahead': t == null ? null : (t.position - _lastMoment).round(),
+          // What the canceller works with (20.12: Android showed 0.0 dB for minutes, no way to tell why).
+          ...await _stats(),
+          if (t != null) 'tap': {'start': t.start.round(), 'pos': t.position.round(), 'paused': t._paused, 'file': t.writtenSeconds()},
+        });
       } catch (_) {}
     });
+  }
+
+  static double _r(Object? v, [int d = 1]) {
+    final x = v is num ? v.toDouble() : 0.0;
+    final m = d == 0 ? 1 : (d == 1 ? 10 : 100);
+    return (x * m).round() / m;
+  }
+
+  /// The native side's numbers (vzor_film_stats); empty on a build without them.
+  static Future<Map<String, Object?>> _stats() async {
+    try {
+      final v = await WebRTC.invokeMethod<List<dynamic>, dynamic>('vzorFilm', {'op': 'stats'});
+      if (v == null || v.length < 14) return const {};
+      return {
+        'native': {
+          'file': v[0] == 1,
+          'written': _r(v[1]),
+          'mapStart': _r(v[2]),
+          'refAt': _r(v[3]),
+          'clock': _r(v[4]),
+          'clockAge': _r(v[5], 2),
+          'playing': v[6] == 1,
+          'gain': _r(v[7], 2),
+          'frames': (v[8] as num).round(),
+          'withFile': (v[9] as num).round(),
+          'refRms': _r(v[10], 0),
+          'micRms': _r(v[11], 0),
+          'rate': (v[12] as num).round(),
+          'perFrame': (v[13] as num).round(),
+        },
+      };
+    } catch (e) {
+      return {'native': '$e'};
+    }
   }
 
   Future<void> _use(_Tap t) async {
@@ -145,6 +186,17 @@ class _Tap {
     if (p == null) return start;
     final s = p.state.position.inMilliseconds / 1000;
     return s > start ? s : start;
+  }
+
+  /// Seconds of sound in its file so far (null: no file yet).
+  double? writtenSeconds() {
+    final f = path;
+    if (f == null) return null;
+    try {
+      return ((File(f).lengthSync() / 2 / FilmTap._rate) * 10).round() / 10;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Its file holds [moment] (or will in a moment): not a jump back before its start nor far ahead.

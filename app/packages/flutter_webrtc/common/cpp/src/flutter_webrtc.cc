@@ -69,6 +69,13 @@ void FlutterWebRTC::HandleMethodCall(
     } else if (op == "taken") {
       result->Success(EncodableValue(static_cast<double>(vzor_film_taken())));
       return;
+    } else if (op == "stats") {
+      double v[VZOR_FILM_STATS];
+      const int n = vzor_film_stats(v, VZOR_FILM_STATS);
+      EncodableList out;
+      for (int i = 0; i < n; i++) out.push_back(EncodableValue(v[i]));
+      result->Success(EncodableValue(out));
+      return;
     }
     result->Success();
     return;

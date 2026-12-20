@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.16",
-          "buildVersion": "31.16",
+          "version": "2.9.19-beta.17",
+          "buildVersion": "31.17",
           "date": "2026-12-20",
-          "localizedDescription": "Тестовая сборка 31.16: Room voice through Emil's server when two devices can't reach each other directly: a TURN server (coturn, tools/turn/setup.sh) after the STUN ones; voice only (200 kbit/s a session, 100 in all, no pri",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios.ipa",
-          "size": 25136768,
+          "localizedDescription": "Бета 2.9.19-beta.17 (31.17): iPhone: the player's proxy comes back after the app was in the background. iOS takes a suspended app's listening sockets: after six minutes away every source (ACDN, CCDN, KINOGO) failed with \"connecti",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.17.ipa",
+          "size": 26631437,
           "minOSVersion": "15.0"
         }
       ]

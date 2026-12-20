@@ -405,6 +405,15 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
     factoryBuilder.setAudioProcessingFactory(audioProcessingController.externalAudioProcessingFactory);
     // Vzor: RNNoise noise removal and speech detection on the microphone.
     audioProcessingController.capturePostProcessing.addProcessor(new com.cloudwebrtc.webrtc.audio.VzorDenoise());
+    audioProcessingController.renderPreProcessing.addProcessor(new com.cloudwebrtc.webrtc.audio.AudioProcessingAdapter.ExternalAudioFrameProcessing() {
+      private int spRate = 48000;
+      @Override public void initialize(int sampleRateHz, int numChannels) { spRate = sampleRateHz; }
+      @Override public void reset(int newRate) { spRate = newRate; }
+      @Override public void process(int numBands, int numFrames, java.nio.ByteBuffer buffer) {
+        if (buffer != null && buffer.isDirect())
+          com.cloudwebrtc.webrtc.audio.VzorDenoise.speakerFeed(buffer, numFrames, spRate);
+      }
+    });
 
     mFactory = factoryBuilder
             .setAudioDeviceModule(audioDeviceModule)

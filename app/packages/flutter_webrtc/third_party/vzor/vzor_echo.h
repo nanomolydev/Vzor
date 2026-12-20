@@ -27,6 +27,14 @@ float vzor_film_taken(void);
 /// Called from vzor_denoise_process.
 void vzor_film_cancel(float* samples, int frames, int sample_rate);
 
+/// Speaker reference: the WebRTC renderer's output (the other person's voice from the speaker),
+/// fed here before playback so a second echo canceller can remove it from the microphone.
+/// Called from renderPreProcessing (Android only).
+void vzor_speaker_feed(const float* pcm, int frames, int rate);
+
+/// One capture frame: the speaker echo taken out (called from vzor_denoise_process, after vzor_film_cancel).
+void vzor_speaker_cancel(float* samples, int frames, int sample_rate);
+
 #ifdef __cplusplus
 }
 #endif

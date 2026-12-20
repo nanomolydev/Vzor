@@ -57,6 +57,13 @@ public class VzorDenoise implements AudioProcessingAdapter.ExternalAudioFramePro
     return loaded ? nativeFilmTaken() : 0f;
   }
 
+  private static native void nativeSpeakerFeed(ByteBuffer buffer, int frames, int rate);
+
+  /** The WebRTC renderer's output: the other person's voice, fed to the speaker echo canceller. */
+  public static void speakerFeed(ByteBuffer buffer, int frames, int rate) {
+    if (loaded && buffer != null && frames > 0) nativeSpeakerFeed(buffer, frames, rate);
+  }
+
   /** Voice probability of the last ~100 ms, or -1 when the library didn't load. */
   public static float voice() {
     return loaded ? nativeVoice() : -1f;

@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.19-beta.18",
-          "buildVersion": "31.18",
+          "version": "2.9.19-beta.19",
+          "buildVersion": "31.19",
           "date": "2026-12-20",
-          "localizedDescription": "Бета 2.9.19-beta.18 (31.18): ACDN dubs by the names its own player shows: the page's list may name one dub (\"Ozz\") for a stream that has several (\"Дубляж RUSCICO\", \"ПМ (Ozz)\", the original); after the first link the menu takes th",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.18.ipa",
-          "size": 26630163,
+          "localizedDescription": "Бета 2.9.19-beta.19 (31.19): Room voice doesn't wait minutes for the server: the TURN pass and every relay connection now count the TLS handshake in their timeout (the connect's own stops at TCP; with the server out of reach the ",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.19.ipa",
+          "size": 26636352,
           "minOSVersion": "15.0"
         }
       ]

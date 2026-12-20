@@ -56,7 +56,7 @@ jobs:
           FLUTTER_XCODE_ONLY_ACTIVE_ARCH: 'YES'
         run: |
           flutter config --no-analytics >/dev/null
-          flutter build macos --release
+          flutter build macos --release --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m)"
           mkdir -p ../app-cache && rm -rf ../app-cache/Vzor.app
           ditto build/macos/Build/Products/Release/Vzor.app ../app-cache/Vzor.app
       - name: Dart only, into the last app

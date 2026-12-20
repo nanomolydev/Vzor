@@ -63,6 +63,7 @@ git checkout -- pubspec.lock macos/Flutter/GeneratedPluginRegistrant.swift linux
   -dTargetFile=lib/main.dart -dBuildMode=release -dConfiguration=Release -dIosArchs=arm64 \
   -dSdkRoot="$SDK" -dTreeShakeIcons=true -dAction=build \
   -dTrackWidgetCreation=false -dDartObfuscation=false -dXcodeBuildScript=build \
+  -dDartDefines="$(printf 'VZOR_BUILD=%s' "$(git log -1 --format='%h %ad' --date=format:%d.%m)" | base64)" \
   release_ios_bundle_flutter_assets 2>&1 | grep -v -e inappwebview -e '^$' -e 'tree-shaken' || true
 [ -f "$OUT/dart/App.framework/App" ] && [ -f "$OUT/dart/App.framework/Info.plist" ] || { echo "Dart build failed" >&2; exit 1; }
 ver=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')

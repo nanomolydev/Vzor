@@ -13,6 +13,7 @@ import 'models.dart';
 import 'profile.dart';
 import 'settings.dart';
 import 'transfer.dart';
+import 'build_info.dart';
 
 /// What everyone in the room should be watching right now.
 class PartyState {
@@ -366,7 +367,7 @@ class WatchParty extends ChangeNotifier {
   void _announce() => _broadcast('here', {
         'joined': _joinedAt,
         'loading': _loading,
-        'ver': appVersion,
+        'ver': withBuild(appVersion),
         'av': Profile.shared.avatar,
         'uid': Account.shared.session?.userID ?? '',
         if (_watching.isNotEmpty) 'watch': _watching,

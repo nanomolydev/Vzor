@@ -21,6 +21,7 @@ import 'player_host.dart';
 import '../core/party.dart';
 import 'widgets.dart';
 import '../main.dart' show restartForPatch;
+import '../core/build_info.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -266,7 +267,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : up.patchReady
                         ? 'Перезапустить и обновить'
                         : 'Проверить обновления'),
-                subtitle: Text('Установлена версия ${up.current.isEmpty ? '…' : up.currentLabel}',
+                subtitle: Text('Установлена версия ${up.current.isEmpty ? '…' : up.currentLabel}${kBuild.isEmpty ? '' : ', сборка $kBuild'}',
                     style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
                 trailing: checking ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
                 onTap: () async {

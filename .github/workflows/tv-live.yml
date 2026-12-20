@@ -69,7 +69,7 @@ jobs:
         working-directory: app
         run: |
           flutter config --no-analytics >/dev/null
-          bash ../.github/retry.sh flutter build apk --release --target-platform android-x64
+          bash ../.github/retry.sh flutter build apk --release --target-platform android-x64 --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m)"
           mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
       # Saved right away: the run usually ends by being cancelled, and then a cache's own save at the
       # end never happens.

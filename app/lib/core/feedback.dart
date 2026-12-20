@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'account.dart';
 import 'diag.dart';
+import 'build_info.dart';
 
 enum FeedbackKind {
   bug('Сообщить о проблеме', 'Что случилось? Что ты делал перед этим, какой фильм или серия?'),
@@ -52,7 +53,7 @@ class FeedbackSender {
         'kind': kind.name,
         'message': message.trim(),
         if (contact.trim().isNotEmpty) 'contact': contact.trim(),
-        'app_version': '${info.version}+${info.buildNumber}',
+        'app_version': withBuild('${info.version}+${info.buildNumber}'),
         'platform': '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
         if (diag != null) 'diagnostics': diag,
       })));

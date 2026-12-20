@@ -55,7 +55,7 @@ jobs:
         run: |
           flutter config --no-analytics >/dev/null
           # As the release does (flutter.yml): one APK for both processors, one cut for each.
-          bash ../.github/retry.sh flutter build apk --release --target-platform android-arm,android-arm64
+          bash ../.github/retry.sh flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m)"
           bash ../.github/android-split.sh build/app/outputs/flutter-apk/app-release.apk ../split
           mkdir -p ../out
           for f in universal arm64 armv7; do cp ../split/Vzor-android-$f.apk ../out/Vzor-beta-android-$f.apk; done

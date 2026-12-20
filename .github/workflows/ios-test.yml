@@ -55,7 +55,7 @@ jobs:
         if: steps.lastapp.outputs.cache-hit != 'true'
         run: |
           flutter config --no-analytics >/dev/null
-          bash ../.github/retry.sh flutter build ios --release --no-codesign
+          bash ../.github/retry.sh flutter build ios --release --no-codesign --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m)"
           mkdir -p ../app-cache && rm -rf ../app-cache/Runner.app
           ditto build/ios/iphoneos/Runner.app ../app-cache/Runner.app
       - name: Dart only, into the last app

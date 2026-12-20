@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/profile.dart';
 import '../core/settings.dart';
@@ -70,13 +71,23 @@ class _AgeDialogState extends State<AgeDialog> {
             child: Text('Укажи год рождения: фильмы с возрастной отметкой открываются по нему.',
                 style: TextStyle(color: AppColors.secondary)),
           ),
-        TextField(
-          controller: year,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Год рождения', hintText: 'например, 2001', counterText: ''),
+        // Up and Down leave the field for the remote: a one-line field took them for the caret, so
+        // on a TV the checkbox under it couldn't be reached (20.12). The keyboard's "next" goes on too.
+        Shortcuts(
+          shortcuts: const {
+            SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down),
+            SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up),
+          },
+          child: TextField(
+            controller: year,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.next,
+            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+            maxLength: 4,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(labelText: 'Год рождения', hintText: 'например, 2001', counterText: ''),
+          ),
         ),
         if (tooYoung)
           Padding(

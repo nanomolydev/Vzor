@@ -41,8 +41,12 @@ class FilmTap {
     if (key == null) return stop();
     final tap = _tap;
     final behind = tap != null && key == _key && moment >= tap.start - 0.5 && moment <= tap.position + 20 && !tap.covers(moment);
-    // A tap that fell behind starts anew at most every 30 s (a slow source would restart it endlessly).
-    if (tap == null || key != _key || (!tap.covers(moment) && (!behind || DateTime.now().difference(tap.began) > const Duration(seconds: 30)))) {
+    // A tap that fell behind starts anew at most every 30 s (a slow source would restart it endlessly),
+    // one that wrote next to nothing after 12 s: on Android (20.12) the first one at a call's start
+    // stood at 1.7 s of sound while the network was slow and nothing was taken out for half a minute.
+    final stuck = (tap?.writtenSeconds() ?? 0) < 3;
+    final wait = Duration(seconds: stuck ? 12 : 30);
+    if (tap == null || key != _key || (!tap.covers(moment) && (!behind || DateTime.now().difference(tap.began) > wait))) {
       if (behind) Diag.log('film-tap', 'behind', {'by': (moment - tap.position).round()});
       _start(src!, key, moment);
       return;

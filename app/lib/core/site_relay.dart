@@ -190,7 +190,15 @@ r8+L
 
   /// A pass for room voice's TURN server (coturn on the relay's server, tools/turn), good for a
   /// day: the relay makes it from a secret only the server has. Null when the relay can't be reached.
-  static Future<({String user, String pass, DateTime until})?> turnPass() async {
+  static Future<({String user, String pass, DateTime until})?> turnPass() =>
+      // The whole of it: the connect's own timeout ends with the TCP connection, and a handshake
+      // that hung (the server out of reach for a while) held every voice link 2 min (20.12).
+      _turnPass().timeout(const Duration(seconds: 8), onTimeout: () {
+        Diag.log('voice', 'turn-pass-failed', {'error': 'no answer in 8 s'});
+        return null;
+      });
+
+  static Future<({String user, String pass, DateTime until})?> _turnPass() async {
     SecureSocket? s;
     try {
       s = await _relay();
@@ -209,8 +217,10 @@ r8+L
     }
   }
 
+  /// With the TLS handshake counted too: [SecureSocket.connect]'s timeout stops at TCP.
   static Future<SecureSocket> _relay() => SecureSocket.connect(_relayHost, _relayPort,
-      timeout: const Duration(seconds: 8), onBadCertificate: (c) => c.pem.trim() == _cert.trim());
+          timeout: const Duration(seconds: 8), onBadCertificate: (c) => c.pem.trim() == _cert.trim())
+      .timeout(const Duration(seconds: 12), onTimeout: () => throw const SocketException('relay: no TLS answer in 12 s'));
 
   /// Connections to the relay being opened now: a page's posters opened some 20 at once, and the
   /// burst was reset on the way (19.12), so a few at a time, each tried again once.

@@ -53,8 +53,17 @@ class Voice extends ChangeNotifier {
     var t = _turn;
     // Not asked again for a minute after it failed: each try may take its 8 s.
     if ((t == null || DateTime.now().isAfter(t.until)) && DateTime.now().difference(_turnFailed) > const Duration(minutes: 1)) {
-      t = _turn = await (_turnAsking ??= SiteRelay.turnPass().whenComplete(() => _turnAsking = null));
-      if (t == null) _turnFailed = DateTime.now();
+      final asking = _turnAsking ??= SiteRelay.turnPass().then((v) {
+        if (v == null) {
+          _turnFailed = DateTime.now();
+        } else {
+          _turn = v;
+        }
+        return v;
+      }).whenComplete(() => _turnAsking = null);
+      // A link waits for the pass 3 s at most, then goes on with what it has (direct ways); the
+      // pass, when it comes, is there for the next link and a reconnect.
+      t = await asking.timeout(const Duration(seconds: 3), onTimeout: () => null) ?? t;
     }
     return {
       ..._config,
@@ -413,6 +422,8 @@ class Voice extends ChangeNotifier {
     starting = true;
     error = null;
     notifyListeners();
+    // The server's pass asked while the microphone opens, so the first link needn't wait for it.
+    unawaited(_iceConfig());
     try {
       await _init();
       await _applyNoiseFilter();

@@ -12,7 +12,6 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
-import java.util.concurrent.Executors
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -61,8 +60,6 @@ class MainActivity : FlutterActivity() {
             !packageManager.hasSystemFeature("android.hardware.touchscreen")
     }
 
-    private val keys = Executors.newSingleThreadExecutor()
-
     private fun keyboardShown(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
@@ -74,15 +71,17 @@ class MainActivity : FlutterActivity() {
     /// "search"/"done" key: the keyboard closed with nothing typed (20.12; the emulator window's
     /// Return, remotes whose OK sends Enter). The keyboard sees keys before the app's handlers, so
     /// Enter is caught before it (a wrapper around the Flutter view, pre-IME) and sent again as OK
-    /// from the start of the window's input, where the keyboard gets it.
+    /// into the window's own input queue, where the keyboard gets it.
     private fun enterAsOk(event: KeyEvent): Boolean {
         val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
         if (!enter || !isTv || !keyboardShown()) return false
         val ok = KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER,
             event.repeatCount, event.metaState)
-        keys.execute {
+        // Into this window's own input queue (pre-IME stage first, then the keyboard); injecting
+        // through the system needs a permission apps don't get (SecurityException on Android 16).
+        window.decorView.post {
             try {
-                android.app.Instrumentation().sendKeySync(ok)
+                window.injectInputEvent(ok)
             } catch (e: Exception) {
                 android.util.Log.w("Vzor", "enter-as-ok failed: $e")
             }

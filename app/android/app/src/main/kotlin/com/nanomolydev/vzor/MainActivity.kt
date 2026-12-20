@@ -70,23 +70,44 @@ class MainActivity : FlutterActivity() {
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).isAcceptingText
         }
 
-    /// On a TV the on-screen keyboard presses its key on OK (DPAD_CENTER) but lets Enter through, and
-    /// the text field took that as "search": the keyboard closed with nothing typed (20.12; the
-    /// emulator window's Return and remotes whose OK sends Enter). Enter is sent again as OK, from
-    /// the start of the window's input, so the keyboard gets it.
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    /// On a TV the on-screen keyboard presses its key on OK (DPAD_CENTER) but takes Enter as its own
+    /// "search"/"done" key: the keyboard closed with nothing typed (20.12; the emulator window's
+    /// Return, remotes whose OK sends Enter). The keyboard sees keys before the app's handlers, so
+    /// Enter is caught before it (a wrapper around the Flutter view, pre-IME) and sent again as OK
+    /// from the start of the window's input, where the keyboard gets it.
+    private fun enterAsOk(event: KeyEvent): Boolean {
         val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-        if (enter && isTv && keyboardShown()) {
-            val ok = KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER,
-                event.repeatCount, event.metaState)
-            keys.execute {
-                try {
-                    android.app.Instrumentation().sendKeySync(ok)
-                } catch (_: Exception) {}
+        if (!enter || !isTv || !keyboardShown()) return false
+        val ok = KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER,
+            event.repeatCount, event.metaState)
+        keys.execute {
+            try {
+                android.app.Instrumentation().sendKeySync(ok)
+            } catch (e: Exception) {
+                android.util.Log.w("Vzor", "enter-as-ok failed: $e")
             }
-            return true
         }
-        return super.dispatchKeyEvent(event)
+        return true
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!isTv) return
+        // The Flutter view isn't attached to the window yet, so moving it into a wrapper is safe.
+        try {
+            val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+            val view = content.getChildAt(0) ?: return
+            val wrap = object : android.widget.FrameLayout(this) {
+                override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean =
+                    enterAsOk(event) || super.dispatchKeyEventPreIme(event)
+            }
+            val lp = view.layoutParams
+            content.removeView(view)
+            wrap.addView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
+            content.addView(wrap, lp ?: android.view.ViewGroup.LayoutParams(-1, -1))
+        } catch (e: Exception) {
+            android.util.Log.w("Vzor", "enter-as-ok wrapper: $e")
+        }
     }
 
     override fun onUserLeaveHint() {

@@ -66,7 +66,10 @@ double vzor_echo_test_now = 0;
  * moment after it was played (output and capture latency, a Bluetooth speaker), and the canceller
  * only models a reference that comes first. With TAIL it covers the clock being off by -0.15..+0.6 s. */
 #define LEAD 0.15
-#define TAIL 0.8
+/* The canceller's span. The reference is moved to just before the echo (see the delay estimate
+ * below), so it models only the room's tail: 0.8 s with the delay inside it took a minute to learn
+ * on Android and again after each pause (the sound's way through the phone changes then, 20.12). */
+#define TAIL 0.4
 /* A clock not heard from for this long: the film counts as stopped (no reference). */
 #define STALE 2.0
 #define MAX_FRAME 960
@@ -144,6 +147,61 @@ static double rpos_seen = 0;
  * took half the effect away (the canceller follows a path that changes, not a reference that does). */
 static double rpos = 0;
 static int rvalid = 0;
+
+/* How late the microphone hears the film after the reference, from the two loudness lines (10 ms
+ * frames) compared every 250 ms over the last 3 s: the reference is then read that much earlier,
+ * MARGIN frames before the echo. Only the capture thread touches these. */
+#define ENV_N 512
+#define EST_WIN 300
+#define LAG_MIN (-20)
+#define LAG_MAX 100
+#define MARGIN 4
+static float env_mic[ENV_N], env_ref[ENV_N];
+static int env_at = 0, env_count = 0, env_tick = 0, env_loud = 0;
+static int lag_seen = -10000;
+static int shift_frames = 0; /* frames the reference is read earlier than LEAD says */
+static int was_playing = 0;
+static int st_lag = 0; /* for the stats: the shift in force, ms */
+static float st_conf = 0;
+
+static void env_clear(void) {
+  env_count = 0;
+  env_loud = 0;
+  env_tick = 0;
+  lag_seen = -10000;
+}
+
+/* The lag of the microphone's loudness changes behind the reference's (frames), or -10000 when it
+ * isn't clear. */
+static int env_lag(float* conf) {
+  int newest = (env_at - 1 + ENV_N) % ENV_N;
+  int end = newest + LAG_MIN; /* the microphone's window ends this early: refs up to newest */
+  double best = -1, second = -1;
+  int bl = 0;
+  double cs[LAG_MAX - LAG_MIN + 1];
+  for (int L = LAG_MIN; L <= LAG_MAX; L++) {
+    double mr = 0, mm = 0, rr = 0;
+    for (int k = 0; k < EST_WIN; k++) {
+      int i = (end - k + 2 * ENV_N) % ENV_N, i1 = (i - 1 + ENV_N) % ENV_N;
+      int j = (end - k - L + 2 * ENV_N) % ENV_N, j1 = (j - 1 + ENV_N) % ENV_N;
+      double dm = env_mic[i] - env_mic[i1], dr = env_ref[j] - env_ref[j1];
+      mr += dm * dr;
+      mm += dm * dm;
+      rr += dr * dr;
+    }
+    double c = mm > 0 && rr > 0 ? mr / sqrt(mm * rr) : 0;
+    cs[L - LAG_MIN] = c;
+    if (c > best) {
+      best = c;
+      bl = L;
+    }
+  }
+  for (int L = LAG_MIN; L <= LAG_MAX; L++)
+    if (abs(L - bl) > 3 && cs[L - LAG_MIN] > second) second = cs[L - LAG_MIN];
+  *conf = (float)best;
+  if (best < 0.2 || best - second < 0.06) return -10000;
+  return bl;
+}
 static double rerr = 0; /* smoothed difference to the clock, seconds */
 #define SNAP 0.1
 
@@ -268,7 +326,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
   }
   double now = now_s();
   int playing = clock_playing && now - clock_at < STALE;
-  double t = clock_moment + (playing ? (now - clock_at) * clock_speed : 0) + LEAD;
+  double t = clock_moment + (playing ? (now - clock_at) * clock_speed : 0) + LEAD - (double)shift_frames * frames / rate;
   double target = (t - map_start) * file_rate;
   double step = (double)file_rate / rate * clock_speed;
   int fresh = reset;
@@ -323,6 +381,39 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     ein += a * a;
     eref += b * b;
   }
+
+  /* The delay: loudness lines while the film plays; a pause, a jump or a new file starts them anew
+   * (the sound's way through the phone may be another after them). */
+  if (!playing || fresh || !was_playing) env_clear();
+  was_playing = playing;
+  if (playing) {
+    env_mic[env_at] = (float)log10(1 + ein / frames);
+    env_ref[env_at] = (float)log10(1 + eref / frames);
+    env_at = (env_at + 1) % ENV_N;
+    if (env_count < ENV_N) env_count++;
+    if (eref > frames * 100.0 * 100.0) env_loud++;
+    if (env_count >= EST_WIN + LAG_MAX + 2 && ++env_tick >= 25) {
+      env_tick = 0;
+      float conf = 0;
+      int L = env_loud > EST_WIN / 3 ? env_lag(&conf) : -10000;
+      st_conf = conf;
+      if (L > -10000) {
+        /* Taken when two estimates in a row agree, and only a change of more than 20 ms moves it. */
+        if (abs(L - lag_seen) <= 2) {
+          int want = shift_frames + L - MARGIN;
+          if (want < 0) want = 0;
+          if (abs(want - shift_frames) > 2) {
+            shift_frames = want;
+            st_lag = shift_frames * 1000 * frames / rate;
+            env_clear();
+            /* The echo is somewhere else now: what was learnt is of no use. */
+            if (mdf) speex_echo_state_reset(mdf);
+          }
+        }
+        lag_seen = L;
+      }
+    }
+  }
   speex_echo_cancellation(mdf, in, filmref, out);
   if (pp && playing) speex_preprocess_run(pp, out);
   for (int i = 0; i < frames; i++) {
@@ -363,6 +454,8 @@ int vzor_film_stats(double* out, int n) {
   v[11] = st_used ? sqrt(st_mic / st_used) : 0;
   v[12] = st_rate;
   v[13] = st_frames;
+  v[14] = st_lag;
+  v[15] = st_conf;
   st_calls = st_used = 0;
   st_ref = st_mic = 0;
   int k = n < VZOR_FILM_STATS ? n : VZOR_FILM_STATS;

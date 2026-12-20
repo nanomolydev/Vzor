@@ -138,6 +138,8 @@ class FilmTap {
           'micRms': _r(v[11], 0),
           'rate': (v[12] as num).round(),
           'perFrame': (v[13] as num).round(),
+          if (v.length > 15) 'shiftMs': (v[14] as num).round(),
+          if (v.length > 15) 'delayConf': _r(v[15], 2),
         },
       };
     } catch (e) {

@@ -27,8 +27,9 @@ float vzor_film_taken(void);
 /// film's moment at its start, [3] the film's moment the reference reads, [4] the app's last clock,
 /// [5] its age (s), [6] playing, [7] gain, [8] capture frames since the last call, [9] of them with
 /// a file, [10] the reference's RMS, [11] the microphone's RMS (int16 scale), [12] capture rate,
-/// [13] samples per frame. Returns how many were written.
-#define VZOR_FILM_STATS 14
+/// [13] samples per frame, [14] how much earlier the reference is read for the measured delay (ms),
+/// [15] how sure that measure was (correlation). Returns how many were written.
+#define VZOR_FILM_STATS 16
 int vzor_film_stats(double* out, int n);
 
 /// One capture frame (float samples in int16 range, changed in place): the film taken out.

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../core/build_info.dart';
 import '../core/autotest.dart';
 import '../core/diag.dart';
 import '../core/models.dart';
@@ -863,7 +864,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// a phone "loading", and why could not be seen).
   DateTime _roomLogSent = DateTime.now();
   void _sendRoomLog(String why) {
-    if (!WatchParty.appVersion.contains('beta')) return;
+    // Betas and test builds (theirs say their build, not "beta").
+    if (!WatchParty.appVersion.contains('beta') && kBuild.isEmpty) return;
     _roomLogSent = DateTime.now();
     Diag.log('party', 'log-sent', {'why': why});
     FeedbackSender.send(

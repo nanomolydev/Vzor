@@ -82,6 +82,11 @@ class MediaProxy {
 
   /// Pieces asked of ACDN's player ahead of the player (see [_readAhead]), by link.
   final _viaAhead = <String, Future<({int status, String type, Uint8List bytes})?>>{};
+  /// Pieces being fetched now: a second request for one (the hidden player that writes the film's
+  /// sound for the film removal, beside the visible one) waits for it instead of fetching it again.
+  /// On a phone through a VPN both fetched each 2.5 MB piece of ACDN at once and the hidden player
+  /// wrote 1.2 s of sound in a minute (20.12): the film stayed in the microphone.
+  final _fetching = <String, Future<({int status, String type, Uint8List bytes})?>>{};
 
   /// Through ACDN's player one piece takes about as long as it plays (the bytes cross the web
   /// view's bridge): the next [_viaAheadCount] pieces are asked for at once, so the player is
@@ -273,7 +278,15 @@ class MediaProxy {
       }
       final viaFetch = acdnFetch;
       if (gentle && whole && viaFetch != null) {
-        final r = await (_viaAhead.remove(url) ?? viaFetch(url));
+        var pending = _fetching[url];
+        if (pending == null) {
+          final f = pending = _viaAhead.remove(url) ?? viaFetch(url);
+          _fetching[url] = f;
+          f.whenComplete(() {
+            if (identical(_fetching[url], f)) _fetching.remove(url);
+          }).ignore();
+        }
+        final r = await pending;
         _readAhead(url, viaFetch);
         if (r != null) {
           headMs = Diag.ms(began);

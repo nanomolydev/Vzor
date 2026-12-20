@@ -1,4 +1,5 @@
 // Vzor: JNI side of VzorDenoise.java.
+#include <android/log.h>
 #include <jni.h>
 
 #include "vzor_denoise.h"
@@ -68,4 +69,10 @@ JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeEarly
   jlong capacity = (*env)->GetDirectBufferCapacity(env, buffer);
   if (!data || channels < 1 || bytes <= 0 || bytes > capacity) return;
   vzor_denoise_early(data, bytes / 2 / channels, channels, rate);
+  /* Once, for adb logcat: the raw microphone reaches the film canceller, and in what shape. */
+  static int said = 0;
+  if (!said) {
+    said = 1;
+    __android_log_print(ANDROID_LOG_INFO, "Vzor", "early capture: %d bytes, %d ch, %d Hz", (int)bytes, (int)channels, (int)rate);
+  }
 }

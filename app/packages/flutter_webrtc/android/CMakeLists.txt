@@ -23,4 +23,4 @@ add_library(vzor_denoise SHARED
 )
 target_include_directories(vzor_denoise PRIVATE ${VZ} ${RN}/include ${RN}/src)
 target_compile_options(vzor_denoise PRIVATE -O2 -w)
-target_link_libraries(vzor_denoise m)
+target_link_libraries(vzor_denoise m log)

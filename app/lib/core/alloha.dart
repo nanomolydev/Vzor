@@ -126,6 +126,8 @@ class AllohaClient {
         if (h != null && links.isNotEmpty) out[h] = links;
       }
     }
+    heard = [for (final s in sources) '${s['label'] ?? ''}'.trim()];
+    heardPick = sources.indexOf(pick);
     skipRanges = _ranges('${data['skipTime'] ?? ''}');
     track = pick['audioId'] == null ? null : '${pick['audioId']}';
     if (out.isEmpty) throw SiteError.noStream;
@@ -148,6 +150,27 @@ class AllohaClient {
   /// The "skip intro" marks of the last resolved video, in seconds ("0-40,274-305"): opening titles,
   /// recaps, end credits. Not ads: those it only flags (hasEmbeddedAds).
   static List<(int, int)> skipRanges = const [];
+
+  /// The last stream's own dubs, as its player's menu lists them ("(Russian) Дубляж RUSCICO"),
+  /// and which of them plays. The page's list may name one dub ("Ozz") for a stream that has
+  /// several: the menu showed one name where the site's player offered them all (20.12).
+  static List<String> heard = const [];
+  static int heardPick = 0;
+
+  /// [asked]'s menu made the stream's own dubs (same translation key, picked by name), when the
+  /// page named fewer; the picked one at [at], where the menu has it. Null: nothing to change.
+  static List<Dub>? dubsHeard(List<Dub> page, int at) {
+    final names = [for (final h in heard) h.replaceFirst(RegExp(r'^\((Russian|Русский)\)\s*', caseSensitive: false), '')];
+    if (page.length != 1 || names.length < 2 || names.any((n) => n.isEmpty) || heardPick < 0) return null;
+    final key = page[at].key;
+    final out = [for (final n in names) Dub(name: n, variants: const [], key: key)];
+    if (heardPick != at && at < out.length) {
+      final t = out[at];
+      out[at] = out[heardPick];
+      out[heardPick] = t;
+    }
+    return out;
+  }
 
   static List<(int, int)> _ranges(String s) => [
         for (final m in RegExp(r'(\d+)-(\d+)').allMatches(s))

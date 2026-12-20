@@ -2284,6 +2284,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _acdnHeight = h;
         _skips = AllohaClient.skipRanges;
         _skipped.clear();
+        final named = AllohaClient.dubsHeard(o.source.dubs, o.dub);
+        if (named != null) {
+          Diag.log('alloha', 'dubs-heard', {'page': [for (final d in o.source.dubs) d.name], 'stream': [for (final d in named) d.name]});
+          o.source.dubs
+            ..clear()
+            ..addAll(named);
+        }
         }
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});

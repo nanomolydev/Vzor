@@ -569,6 +569,16 @@ class _SectionScreenState extends State<SectionScreen> {
   }
 }
 
+/// Inside it the remote's place is shown by the widgets themselves, not by [FocusRing]'s frame
+/// (the side rail: a white frame around its tall items looked out of place, 20.12).
+class NoFocusRing extends StatelessWidget {
+  const NoFocusRing({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
 /// A frame around whatever a TV remote or a keyboard is on, over the whole app: the usual focus
 /// shade of buttons and rows is all but invisible on the dark screens. Shown only after keys were
 /// used (touch and mouse show nothing); cards frame themselves (TapCard), the player takes no frame.
@@ -615,7 +625,7 @@ class _FocusRingState extends State<FocusRing> {
     if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional && c != null && c.mounted && n is! FocusScopeNode) {
       final screen = MediaQuery.sizeOf(context);
       final box = c.findRenderObject();
-      final framedItself = c.findAncestorStateOfType<_TapCardState>() != null;
+      final framedItself = c.findAncestorStateOfType<_TapCardState>() != null || c.findAncestorWidgetOfExactType<NoFocusRing>() != null;
       if (!framedItself && box is RenderBox && box.attached && box.hasSize) {
         final rect = box.localToGlobal(Offset.zero) & box.size;
         // Something the size of the screen (the player, a page): no frame.

@@ -312,6 +312,32 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         ),
       );
 
+  /// Where Right from the rail lands in a tab: the control last used on its top screen, else the
+  /// one nearest the top left corner. Worked out from the tree: a focus request takes effect only
+  /// after the key is handled, so looking at where the focus went saw the rail still focused, and
+  /// "Моё" was left with no frame and arrows that did nothing (19.12 and again 20.12).
+  static FocusNode? _landing(FocusNode nav) {
+    var s = nav;
+    while (true) {
+      final f = s is FocusScopeNode ? (s.focusedChild ?? s.children.whereType<FocusScopeNode>().lastOrNull) : null;
+      if (f is! FocusScopeNode) break;
+      s = f;
+    }
+    final last = s is FocusScopeNode ? s.focusedChild : null;
+    if (last != null && last is! FocusScopeNode && last.canRequestFocus && last.context?.mounted == true) return last;
+    final all = [
+      for (final n in s.traversalDescendants)
+        if (n is! FocusScopeNode && n.canRequestFocus && n.context?.mounted == true && n.rect.width > 4) n
+    ];
+    if (all.isEmpty) return null;
+    // From the screen's own corner (the rail is left of it).
+    final box = s.context?.findRenderObject();
+    final o = box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
+    double d(FocusNode n) => (n.rect.left - o.dx) + (n.rect.top - o.dy);
+    all.sort((a, b) => d(a).compareTo(d(b)));
+    return all.first;
+  }
+
   /// Left at the left edge of a screen goes to the rail; Right in the rail goes back to the tab.
   KeyEventResult _edgeKey(KeyEvent e, {required bool left}) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
@@ -327,14 +353,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     } else {
       final scope = keys[tab].currentState?.focusNode;
       if (scope == null) return KeyEventResult.ignored;
-      scope.requestFocus();
-      // Nothing focused in the tab yet, or only the screen's own scope (the tab's route): no frame
-      // and the arrows did nothing ("Моё", 19.12). Its first control then.
-      for (var i = 0; i < 3; i++) {
-        final f = FocusManager.instance.primaryFocus;
-        if (f is! FocusScopeNode) break;
-        if (!f.nextFocus()) break;
-      }
+      (_landing(scope) ?? scope).requestFocus();
     }
     return KeyEventResult.handled;
   }
@@ -480,6 +499,10 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                     FocusScope(
                       node: _rail,
                       onKeyEvent: (_, e) => _edgeKey(e, left: false),
+                      // The remote's place: an orange shade under the item, no white frame.
+                      child: NoFocusRing(
+                      child: Theme(
+                      data: Theme.of(context).copyWith(focusColor: AppColors.accent.withValues(alpha: 0.3)),
                       child: NavigationRail(
                       backgroundColor: const Color(0xFF141416),
                       selectedIndex: tab,
@@ -493,6 +516,8 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                         for (var i = 0; i < dest.length; i++)
                           NavigationRailDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: Text(dest[i].$3)),
                       ],
+                    ),
+                    ),
                     ),
                     ),
                     Expanded(

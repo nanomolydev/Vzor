@@ -165,10 +165,14 @@ static void reference(double from, double step, float gain, float* out, int n) {
 
 /* Speaker reference: the other person's voice from the WebRTC renderer, taken out of the
  * microphone the same way the film is. A ring buffer holds the last SP_RING_MS ms of rendered
- * audio; vzor_speaker_cancel reads it SP_DELAY_MS before the write head (the typical speaker
- * roundtrip on Android) and feeds it to a second SpeexDSP MDF instance. */
+ * audio; vzor_speaker_cancel reads its newest frame and feeds it to a second SpeexDSP MDF instance.
+ * The renderer hands audio over before the speaker plays it, so the echo always comes later, and
+ * TAIL (0.8 s) covers the roundtrip whatever the phone: MDF only models an echo that comes after
+ * its reference, so a fixed delay longer than a fast phone's roundtrip would cancel nothing.
+ * With no new speaker audio for SP_STALE frames the old ring isn't used. */
 #define SP_RING_MS 1500
-#define SP_DELAY_MS 180
+#define SP_DELAY_MS 0
+#define SP_STALE 30
 #define SP_RING_CAP (48000 * SP_RING_MS / 1000)
 
 static vz_lock sp_mu;
@@ -178,7 +182,9 @@ static int sp_ring_rate = 0;
 static int sp_ring_cap = 0;
 static int sp_write = 0;
 static long long sp_written = 0;
-static SpeexEchoState* mdf_sp = NULL;
+static int sp_fresh = 0;   /* new stream: the canceller starts over (set by feed, used by cancel) */
+static int sp_idle = 0;    /* capture frames since the last feed */
+static SpeexEchoState* mdf_sp = NULL; /* only touched by vzor_speaker_cancel (the capture thread) */
 static int mdf_sp_rate = 0, mdf_sp_frames = 0;
 
 void vzor_speaker_feed(const float* pcm, int frames, int rate) {
@@ -191,8 +197,7 @@ void vzor_speaker_feed(const float* pcm, int frames, int rate) {
         sp_ring_cap = cap;
         sp_write = 0;
         sp_written = 0;
-        if (mdf_sp) { speex_echo_state_destroy(mdf_sp); mdf_sp = NULL; }
-        mdf_sp_rate = 0;
+        sp_fresh = 1;
     }
     for (int i = 0; i < frames; i++) {
         float a = pcm[i];
@@ -200,16 +205,19 @@ void vzor_speaker_feed(const float* pcm, int frames, int rate) {
         sp_write = (sp_write + 1) % sp_ring_cap;
     }
     sp_written += frames;
+    sp_idle = 0;
     unlock(&sp_mu);
 }
 
 void vzor_speaker_cancel(float* x, int frames, int rate) {
     if (!sp_mu_ready || frames <= 0 || frames > MAX_FRAME) return;
     if (!try_lock(&sp_mu)) return;
-    if (sp_ring_rate != rate || sp_ring_cap <= 0 || sp_written < 2 * frames) {
+    if (sp_ring_rate != rate || sp_ring_cap <= 0 || sp_written < 2 * frames || ++sp_idle > SP_STALE) {
         unlock(&sp_mu);
         return;
     }
+    int fresh = sp_fresh;
+    sp_fresh = 0;
     int delay = SP_DELAY_MS * rate / 1000;
     int start = (sp_write - delay - frames + sp_ring_cap * 4) % sp_ring_cap;
     short ref[MAX_FRAME];
@@ -217,7 +225,7 @@ void vzor_speaker_cancel(float* x, int frames, int rate) {
         ref[i] = sp_ring[(start + i) % sp_ring_cap];
     unlock(&sp_mu);
 
-    if (!mdf_sp || mdf_sp_rate != rate || mdf_sp_frames != frames) {
+    if (!mdf_sp || fresh || mdf_sp_rate != rate || mdf_sp_frames != frames) {
         if (mdf_sp) speex_echo_state_destroy(mdf_sp);
         mdf_sp = speex_echo_state_init(frames, (int)(rate * TAIL));
         speex_echo_ctl(mdf_sp, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);

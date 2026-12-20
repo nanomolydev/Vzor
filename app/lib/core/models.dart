@@ -159,12 +159,17 @@ class MediaDetail {
     );
   }
 
-  String? get collapsURL => _src('collapse');
-  String? get kinotonURL => _src('kinoton');
-  String? get allohaURL => _src('aloha');
-  String? get veonURL => _src('veon');
+  String? get collapsURL => _src('collapse', 'CCDN');
+  String? get kinotonURL => _src('kinoton', 'KINOGO');
+  String? get allohaURL => _src('aloha', 'ACDN');
+  String? get veonURL => _src('veon', 'VEON');
 
-  String? _src(String s) {
+  /// The tab named [name] first: on 20.12 the site gave the app a page whose CCDN tab (datavex)
+  /// was marked "aloha" too, ahead of the ACDN tab, so ACDN opened CCDN's player and failed.
+  String? _src(String s, String name) {
+    for (final p in players) {
+      if (p.name.trim().toUpperCase() == name) return p.url;
+    }
     for (final p in players) {
       if (p.source == s) return p.url;
     }

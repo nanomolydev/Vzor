@@ -217,7 +217,7 @@ class MediaProxy {
     if (kept != null) {
       try {
         final isList = kept.type.contains('mpegurl');
-        final body = isList ? _playlist(utf8.decode(kept.bytes, allowMalformed: true), kept.url, seg[1], headers, gentle: true) : kept.bytes;
+        final body = isList ? _playlist(_text(kept.bytes), kept.url, seg[1], headers, gentle: true) : kept.bytes;
         res.statusCode = 200;
         res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : kept.type);
         res.headers.contentLength = body.length;
@@ -261,7 +261,7 @@ class MediaProxy {
         early = true;
         headMs = Diag.ms(began);
         final isList = got.type.contains('mpegurl') || got.url.path.endsWith('.m3u8');
-        final body = isList ? _playlist(utf8.decode(got.bytes, allowMalformed: true), got.url, seg[1], headers, gentle: gentle) : got.bytes;
+        final body = isList ? _playlist(_text(got.bytes), got.url, seg[1], headers, gentle: gentle) : got.bytes;
         res.statusCode = 200;
         res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : got.type);
         res.headers.contentLength = body.length;
@@ -283,7 +283,7 @@ class MediaProxy {
           if (r.status == 200 || r.status == 206) {
             final isList = r.type.contains('mpegurl') || Uri.parse(url).path.endsWith('.m3u8');
             _keep(url, _Whole(Uri.parse(url), isList ? 'application/vnd.apple.mpegurl' : r.type, r.bytes));
-            final body = isList ? _playlist(utf8.decode(r.bytes, allowMalformed: true), Uri.parse(url), seg[1], headers, gentle: true) : r.bytes;
+            final body = isList ? _playlist(_text(r.bytes), Uri.parse(url), seg[1], headers, gentle: true) : r.bytes;
             res.statusCode = 200;
             res.headers.set(HttpHeaders.contentTypeHeader, isList ? 'application/vnd.apple.mpegurl' : (r.type.isEmpty ? 'application/octet-stream' : r.type));
             res.headers.contentLength = body.length;
@@ -325,7 +325,7 @@ class MediaProxy {
       // would open by itself without the source's headers (410 Gone). Through here instead.
       final isDash = type.contains('dash+xml') || finalUrl.path.endsWith('.mpd');
       if (isDash && (up.statusCode == 200 || up.statusCode == 206)) {
-        final text = await utf8.decodeStream(up);
+        final text = _text(await _bytes(up));
         if (traced) Diag.log('proxy', 'mpd', {'head': text.length > 700 ? text.substring(0, 700) : text});
         _learnMirrors(text);
         final body = utf8.encode(rewriteDash(text, (u) => _pathAddress(seg[1], u)));
@@ -340,7 +340,7 @@ class MediaProxy {
       }
       // ACDN answers a playlist asked "from byte 0" with 206: the whole of it all the same.
       if (isPlaylist && (up.statusCode == 200 || up.statusCode == 206)) {
-        final text = await utf8.decodeStream(up);
+        final text = _text(await _bytes(up));
         if (gentle && whole) _keep(url, _Whole(finalUrl, 'application/vnd.apple.mpegurl', utf8.encode(text)));
         final body = _playlist(text, finalUrl, seg[1], headers, gentle: gentle);
         res.statusCode = 200;
@@ -808,6 +808,35 @@ class MediaProxy {
       (_mirrors[o] ??= {}).addAll(others);
       if (_mirrors[o]!.length > had) Diag.log('proxy', 'mirrors', {'host': Uri.parse(o).host, 'also': [for (final x in others) Uri.parse(x).host]});
     });
+  }
+
+  static Future<List<int>> _bytes(Stream<List<int>> s) async {
+    final b = BytesBuilder(copy: false);
+    await for (final c in s) {
+      b.add(c);
+    }
+    return b.takeBytes();
+  }
+
+  /// A playlist's text. CCDN's new servers (HDVB, sevstar…) send it gzipped though asked for it
+  /// plain: read as UTF-8 it failed at byte 1 (gzip's 1f 8b) and CCDN didn't play (20.12).
+  @visibleForTesting
+  static String text(List<int> b) {
+    if (b.length > 2 && b[0] == 0x1f && b[1] == 0x8b) {
+      try {
+        b = gzip.decode(b);
+      } catch (_) {}
+    }
+    return utf8.decode(b, allowMalformed: true);
+  }
+
+  static String _text(List<int> b) {
+    final t = text(b);
+    // Neither gzip nor a playlist: what it starts with, to see what the server sends.
+    if (b.isNotEmpty && !t.trimLeft().startsWith('#') && !t.trimLeft().startsWith('<')) {
+      Diag.log('proxy', 'odd-list', {'head': [for (final x in b.take(8)) x.toRadixString(16).padLeft(2, '0')].join(' ')});
+    }
+    return t;
   }
 
   /// One request to [u]: the connection and then the answer's head each within [wait].

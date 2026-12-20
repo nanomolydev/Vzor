@@ -600,7 +600,13 @@ class StreamResolver {
     return n;
   }
 
+  /// [l] has [p]'s own links. The site's ACDN tab may show CCDN's player for a while (17.12):
+  /// then the list has only CCDN's, and ACDN counts as not loaded (tried again), not as having no
+  /// such episode: a series' 2-1 was "ACDN: нет этой серии" while the site played it (20.12).
+  static bool _has(Provider p, List<Episode>? l) => l != null && l.any((e) => e.sources.any((x) => x.provider == p));
+
   static int _join(Provider p, List<Episode> more, Map<String, Episode> into) {
+    more = [for (final e in more) if (e.sources.any((x) => x.provider == p)) e];
     var added = 0;
     for (final ep in more) {
       final ex = into[ep.id];
@@ -671,7 +677,7 @@ class StreamResolver {
     if (lists.isEmpty) throw refused ? SiteError.refused : SiteError.noStream;
     final failed = [
       for (var i = 0; i < players.length; i++)
-        if (results[i] == null || results[i]!.isEmpty) players[i]
+        if (!_has(players[i].$1, results[i])) players[i]
     ];
 
     final merged = <String, Episode>{};
@@ -722,8 +728,8 @@ class StreamResolver {
           final still = pending[p];
           if (still != null) {
             final more = await still;
-            if (more != null && more.isNotEmpty) {
-              final added = _join(p, more, merged);
+            if (_has(p, more)) {
+              final added = _join(p, more!, merged);
               Diag.log('source', 'late', {'provider': p.name, 'added': added});
               if (added > 0) late.value++;
               continue;
@@ -733,8 +739,8 @@ class StreamResolver {
             await Future.delayed(Duration(seconds: wait));
             if (!all.any((e) => e.sources.any((x) => x.provider == p && x.failed))) break;
             final more = await safe(loader(p, embed));
-            if (more == null || more.isEmpty) continue;
-            final added = _join(p, more, merged);
+            if (!_has(p, more)) continue;
+            final added = _join(p, more!, merged);
             Diag.log('source', 'late', {'provider': p.name, 'added': added});
             if (added > 0) late.value++;
             break;

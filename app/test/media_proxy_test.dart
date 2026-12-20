@@ -90,4 +90,10 @@ void main() {
     await a.close(force: true);
     await b.close(force: true);
   }, timeout: const Timeout(Duration(seconds: 40)));
+
+  test('a gzipped playlist is read as text (CCDN sends it so, asked for it plain)', () {
+    const list = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720.m3u8\n';
+    expect(MediaProxy.text(gzip.encode(utf8.encode(list))), list);
+    expect(MediaProxy.text(utf8.encode(list)), list);
+  });
 }

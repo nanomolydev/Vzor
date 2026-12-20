@@ -246,8 +246,9 @@ class _Tap {
       }
       path = f.path;
       await p.open(Media(src.url, httpHeaders: src.headers, start: Duration(milliseconds: (start * 1000).round())));
-      // Ready once it writes (the file exists).
-      for (var i = 0; i < 100 && !_closed; i++) {
+      // Ready once it writes (the file exists). A minute: on Android (20.12) CCDN took longer than
+      // the 10 s this waited, the tap then wrote 3 minutes of sound the canceller never opened.
+      for (var i = 0; i < 600 && !_closed; i++) {
         if (f.existsSync() && f.lengthSync() > FilmTap._rate) break;
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }

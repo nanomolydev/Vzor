@@ -71,6 +71,16 @@ public class VzorDenoise implements AudioProcessingAdapter.ExternalAudioFramePro
     if (loaded && buffer != null && frames > 0) nativeSpeakerFeed(buffer, frames, rate);
   }
 
+  private static native void nativeEarly(ByteBuffer buffer, int bytes, int channels, int rate);
+
+  /**
+   * The raw microphone (16-bit PCM, from WebRTC's AudioRecord thread, before its own processing):
+   * the film and the speaker echo taken out here, in place (see vzor_denoise_early).
+   */
+  public static void early(ByteBuffer buffer, int bytes, int channels, int rate) {
+    if (loaded && buffer != null && buffer.isDirect() && bytes > 0) nativeEarly(buffer, bytes, channels, rate);
+  }
+
   /** Voice probability of the last ~100 ms, or -1 when the library didn't load. */
   public static float voice() {
     return loaded ? nativeVoice() : -1f;

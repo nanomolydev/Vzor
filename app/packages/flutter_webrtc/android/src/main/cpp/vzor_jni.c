@@ -62,3 +62,10 @@ JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeSpeak
   if (!data || capacity < (jlong)frames * (jlong)sizeof(float)) return;
   vzor_speaker_feed(data, frames, rate);
 }
+
+JNIEXPORT void JNICALL Java_com_cloudwebrtc_webrtc_audio_VzorDenoise_nativeEarly(JNIEnv* env, jclass cls, jobject buffer, jint bytes, jint channels, jint rate) {
+  short* data = (short*)(*env)->GetDirectBufferAddress(env, buffer);
+  jlong capacity = (*env)->GetDirectBufferCapacity(env, buffer);
+  if (!data || channels < 1 || bytes <= 0 || bytes > capacity) return;
+  vzor_denoise_early(data, bytes / 2 / channels, channels, rate);
+}

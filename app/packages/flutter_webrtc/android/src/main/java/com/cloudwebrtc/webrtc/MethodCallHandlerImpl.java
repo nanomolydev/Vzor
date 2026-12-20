@@ -311,6 +311,15 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
                         .setUseHardwareNoiseSuppressor(useHardwareAudioProcessing);
     }
 
+    // Vzor: the film and the other person's voice taken out of the raw microphone, before WebRTC's
+    // own processing: after it (its gain control moving the level all the time) the film canceller
+    // took out nothing on Android (20.12, 0.0 dB with the film's sound at hand).
+    audioDeviceModuleBuilder.setAudioBufferCallback((buffer, audioFormat, channelCount, sampleRate, bytesRead, captureTimeNs) -> {
+      if (audioFormat == android.media.AudioFormat.ENCODING_PCM_16BIT)
+        com.cloudwebrtc.webrtc.audio.VzorDenoise.early(buffer, bytesRead, channelCount, sampleRate);
+      return captureTimeNs;
+    });
+
     // Configure audio sample rates if specified
     // This allows high-quality audio playback instead of defaulting to WebRtcAudioManager's queried rate
     if (audioSampleRate != null) {

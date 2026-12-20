@@ -28,6 +28,12 @@ float vzor_denoise_voice(void);
 /// place: noise removed (when on) and silent while nobody speaks (the voice gate). Any of WebRTC's rates (16, 32, 48 kHz...); other frame sizes are left untouched.
 void vzor_denoise_process(float* samples, int frames, int sample_rate);
 
+/// One 10 ms frame of the raw microphone, int16 PCM interleaved (1 or 2 channels), changed in place:
+/// the film and the speaker echo taken out before the platform's own processing (Android: its
+/// gain control and echo canceller made the film canceller take nothing, 20.12). Once called,
+/// vzor_denoise_process leaves them out.
+void vzor_denoise_early(short* pcm, int frames, int channels, int sample_rate);
+
 #ifdef __cplusplus
 }
 #endif

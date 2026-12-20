@@ -155,6 +155,8 @@ void vzor_film_clock(double moment, double speed, int playing, float gain) {
 
 float vzor_film_taken(void) { return taken; }
 
+int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() - clock_at < STALE); }
+
 /* Since the last vzor_film_stats: capture frames seen, frames with a file, their mean square. */
 static long long st_calls = 0, st_used = 0;
 static double st_ref = 0, st_mic = 0;
@@ -384,7 +386,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     if (pp) {
       /* Its "denoise" stays on (its gains are applied only then) with the noise left as it is (0 dB):
        * only the echo is pressed down. */
-      int off = 0, suppress = -45, active = -20;
+      int off = 0, suppress = -45, active = -12;
       speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &off);
       speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC, &off);
       speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_DEREVERB, &off);

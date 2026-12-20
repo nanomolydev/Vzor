@@ -55,7 +55,11 @@ static void gate_update(float p, float db) {
   } else if (gate_hang > 0) {
     gate_hang--;
   }
-  if (voice_now) {
+  if (vzor_film_paused()) {
+    /* The film is paused: no film voices to keep out, down in about half a second (it took some
+     * 20 s and cut the voice that long after a pause, 20.12). */
+    others += (GATE_MIN - others) * 0.02f;
+  } else if (voice_now) {
     /* A voice no louder than the others: the film's (or someone far away), followed within about
      * 0.5 s. A louder one is most likely this person, followed only slowly (about 10 s): a film
      * that opened the gate at its start still raises it soon enough to be kept out. */

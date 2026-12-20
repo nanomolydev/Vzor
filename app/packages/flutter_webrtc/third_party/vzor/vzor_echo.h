@@ -31,6 +31,9 @@ float vzor_film_taken(void);
 /// [15] how sure that measure was (correlation), [16] microphone samples at full scale (%).
 /// Returns how many were written.
 #define VZOR_FILM_STATS 17
+
+/// 1 while the film the microphone is cleaned of is open but paused (or its clock went quiet).
+int vzor_film_paused(void);
 int vzor_film_stats(double* out, int n);
 
 /// One capture frame (float samples in int16 range, changed in place): the film taken out.

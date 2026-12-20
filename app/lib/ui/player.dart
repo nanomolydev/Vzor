@@ -1178,11 +1178,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _onVoice() {
     final v = Voice.shared;
-    // This one's own voice ducks the film only while the film isn't taken out of the microphone:
-    // taken out, each duck threw the canceller off for a while (5x quieter on the speaker every few
-    // seconds while talking, and the film coming through then counted as talking too, 20.12).
-    final film = FilmTap.shared.running;
-    _duckTo(Settings.shared.duck && v.on && v.talking.any((id) => !film || id != party.me) ? 60 : 100);
+    // This one's own voice ducks the film too: without it the voice gate (vzor_denoise.c) let a voice
+    // over the film through only now and then (20.12, c29bac2).
+    _duckTo(Settings.shared.duck && v.on && v.anyoneTalking ? 60 : 100);
   }
 
   void _duckTo(double target) {

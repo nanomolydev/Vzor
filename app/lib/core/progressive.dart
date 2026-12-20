@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'diag.dart';
+import 'loopback.dart';
 import 'downloads.dart';
 import 'net.dart';
 
@@ -28,12 +29,32 @@ class ProgressiveServer {
     return 'http://127.0.0.1:${s.port}/p/${Uri.encodeComponent(i.id)}';
   }
 
-  Future<HttpServer> _start() async {
-    final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  Future<HttpServer> _start([int port = 0]) async {
+    final s = await Loopback.bind(port);
     s.listen(_handle, onError: (Object e) => Diag.log('progressive', 'server-error', {'error': '$e'}));
     Diag.log('progressive', 'server', {'port': s.port});
+    if (!_watching) {
+      _watching = true;
+      Loopback.onResume(_revive);
+    }
     return s;
   }
+
+  bool _watching = false;
+  Future<void>? _reviving;
+
+  /// Back from the background on an iPhone: the server again when iOS took its socket (see
+  /// [Loopback]), on the same port, so the player's open address works again.
+  Future<void> _revive() => _reviving ??= () async {
+        final s = _server;
+        if (s == null || await Loopback.alive(s.port)) return;
+        Diag.log('progressive', 'server-lost', {'port': s.port});
+        try {
+          await s.close(force: true);
+        } catch (_) {}
+        _server = await _start(s.port);
+      }()
+          .whenComplete(() => _reviving = null);
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;

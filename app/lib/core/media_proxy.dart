@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import 'diag.dart';
+import 'loopback.dart';
 import 'net.dart';
 
 /// The player's requests for some sources go through the app: the player's own HTTPS (ffmpeg with
@@ -103,8 +104,25 @@ class MediaProxy {
   Map<String, String> Function()? gentleExtra;
 
   Future<void> ensure() async {
+    if (_reviving != null) await _reviving;
     _server ??= await _start();
   }
+
+  Future<void>? _reviving;
+  bool _watching = false;
+
+  /// Back from the background on an iPhone: the server again when iOS took its socket (see
+  /// [Loopback]), on the same port, so the player's open addresses work again.
+  Future<void> _revive() => _reviving ??= () async {
+        final s = _server;
+        if (s == null || await Loopback.alive(s.port)) return;
+        Diag.log('proxy', 'server-lost', {'port': s.port});
+        try {
+          await s.close(force: true);
+        } catch (_) {}
+        _server = await _start(s.port);
+      }()
+          .whenComplete(() => _reviving = null);
 
   /// The address the player opens instead of [url], or [url] when the server isn't up.
   /// [gentle]: a source that punishes many requests at once (ACDN refuses the address and browser
@@ -147,10 +165,14 @@ class MediaProxy {
     return 'http://127.0.0.1:${_server!.port}/m/$key/${base64Url.encode(utf8.encode(url))}/${Uri.encodeComponent(name)}';
   }
 
-  Future<HttpServer> _start() async {
-    final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  Future<HttpServer> _start([int port = 0]) async {
+    final s = await Loopback.bind(port);
     s.listen(_handle, onError: (Object e) => Diag.log('proxy', 'server-error', {'error': '$e'}));
     Diag.log('proxy', 'server', {'port': s.port});
+    if (!_watching) {
+      _watching = true;
+      Loopback.onResume(_revive);
+    }
     return s;
   }
 

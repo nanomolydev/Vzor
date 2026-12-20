@@ -40,7 +40,10 @@ class FilmTap {
     final key = src == null ? null : '${src.url}|${src.audio}';
     if (key == null) return stop();
     final tap = _tap;
-    if (tap == null || key != _key || !tap.covers(moment)) {
+    final behind = tap != null && key == _key && moment >= tap.start - 0.5 && moment <= tap.position + 20 && !tap.covers(moment);
+    // A tap that fell behind starts anew at most every 30 s (a slow source would restart it endlessly).
+    if (tap == null || key != _key || (!tap.covers(moment) && (!behind || DateTime.now().difference(tap.began) > const Duration(seconds: 30)))) {
+      if (behind) Diag.log('film-tap', 'behind', {'by': (moment - tap.position).round()});
       _start(src!, key, moment);
       return;
     }
@@ -200,7 +203,13 @@ class _Tap {
   }
 
   /// Its file holds [moment] (or will in a moment): not a jump back before its start nor far ahead.
-  bool covers(double moment) => moment >= start - 0.5 && moment <= position + 20;
+  /// Behind the film it has nothing for the canceller (20.12, Android: 5..17 s behind for minutes,
+  /// 0.0 dB taken): after its first 15 s, more than 2 s behind counts as not covering, and a new
+  /// one starts where the film is (at most every 30 s, see [FilmTap.follow]).
+  bool covers(double moment) =>
+      moment >= start - 0.5 &&
+      moment <= position + 20 &&
+      (moment <= position + 2 || DateTime.now().difference(began) < const Duration(seconds: 15));
 
   static _Tap open(AlignSource src, double moment) {
     final t = _Tap._(moment < 0 ? 0 : moment);

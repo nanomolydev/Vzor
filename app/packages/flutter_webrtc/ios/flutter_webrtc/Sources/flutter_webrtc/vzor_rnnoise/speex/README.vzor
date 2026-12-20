@@ -1,4 +1,5 @@
-SpeexDSP's acoustic echo canceller (MDF), from https://github.com/xiph/speexdsp at 7a15878
+SpeexDSP's acoustic echo canceller (MDF) and its preprocessor (preprocess, filterbank: only its
+residual echo suppression is used), from https://github.com/xiph/speexdsp at 7a15878
 (BSD licence, see COPYING). Vzor uses it to take the film out of the microphone (see
 ../vzor/vzor_echo.c). The .c files are named .inc so that no build compiles them on their own:
 vzor_echo.c includes them into one file, with float maths and the small FFT, so nothing clashes

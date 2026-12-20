@@ -8,6 +8,8 @@
 #include "../speex/smallft.inc"
 #include "../speex/fftwrap.inc"
 #include "../speex/mdf.inc"
+#include "../speex/filterbank.inc"
+#include "../speex/preprocess.inc"
 
 #include "vzor_echo.h"
 
@@ -80,6 +82,10 @@ static float clock_gain = 1;
 static int reset = 0;
 
 static SpeexEchoState* mdf = NULL;
+/* What the canceller leaves of the film, pressed down further from its own estimate of it (SpeexDSP's
+ * residual echo suppression; its noise removal, gain and speech detection off: RNNoise does those).
+ * The canceller alone took 12-16 dB on Android (20.12) and a loud film still came through. */
+static SpeexPreprocessState* pp = NULL;
 static int mdf_rate = 0, mdf_frames = 0;
 static float last_ref = 0;
 static double e_in = 0, e_out = 0;
@@ -287,9 +293,23 @@ void vzor_film_cancel(float* x, int frames, int rate) {
 
   /* A new file (the next piece of the same film, or another film) keeps what was learnt of the room. */
   if (!mdf || mdf_rate != rate || mdf_frames != frames) {
+    if (pp) speex_preprocess_state_destroy(pp);
+    pp = NULL;
     if (mdf) speex_echo_state_destroy(mdf);
     mdf = speex_echo_state_init(frames, (int)(rate * TAIL));
     speex_echo_ctl(mdf, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);
+    pp = speex_preprocess_state_init(frames, rate);
+    if (pp) {
+      /* Its "denoise" stays on (its gains are applied only then) with the noise left as it is (0 dB):
+       * only the echo is pressed down. */
+      int off = 0, suppress = -45, active = -20;
+      speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &off);
+      speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_AGC, &off);
+      speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_DEREVERB, &off);
+      speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_ECHO_STATE, mdf);
+      speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS, &suppress);
+      speex_preprocess_ctl(pp, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &active);
+    }
     mdf_rate = rate;
     mdf_frames = frames;
     e_in = e_out = 0;
@@ -304,6 +324,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     eref += b * b;
   }
   speex_echo_cancellation(mdf, in, filmref, out);
+  if (pp && playing) speex_preprocess_run(pp, out);
   for (int i = 0; i < frames; i++) {
     x[i] = out[i];
     eout += (double)out[i] * out[i];

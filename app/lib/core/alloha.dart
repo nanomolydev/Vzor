@@ -19,7 +19,14 @@ import 'streams.dart' show CollapsClient, HdvbClient;
 class AllohaClient {
   /// Episodes and dubs from the player page: one plain request, no web view.
   static Future<List<Episode>> load(String embed) async {
-    final page = await Net.html(embed);
+    return parse(await Net.html(embed), embed);
+  }
+
+  /// An object's entries, or a list's by index (PHP writes an array counted from 0 as a list).
+  static Iterable<MapEntry<Object?, Object?>> _numbered(Object? v) =>
+      v is Map ? v.entries : v is List ? v.asMap().entries : const [];
+
+  static FutureOr<List<Episode>> parse(String page, String embed) {
     final m = RegExp(r"const fileList = JSON\.parse\('(.*?)'\);", dotAll: true).firstMatch(page);
     if (m == null) {
       // Since 17.12 the site's ACDN tab may show another player (CCDN's old one, on datavex, or
@@ -52,12 +59,13 @@ class AllohaClient {
       eps.add(Episode(season: 0, number: '1', title: '', sources: [
         EpisodeSource(provider: Provider.alloha, embed: embed, dubs: dubs),
       ]));
-    } else if (all is Map) {
-      // {"1": {"1": {"t34": {...}, "t85": {...}}}}
-      for (final s in all.entries) {
+    } else {
+      // {"1": {"1": {"t34": {...}, "t85": {...}}}}, and a season counted from episode 0 comes as a
+      // list ([{...}, {...}]): the whole first season was left out (22.12, "Вся правда о медведях").
+      for (final s in _numbered(all)) {
         final season = int.tryParse('${s.key}');
-        if (season == null || s.value is! Map) continue;
-        for (final e in (s.value as Map).entries) {
+        if (season == null) continue;
+        for (final e in _numbered(s.value)) {
           if (e.value is! Map) continue;
           final dubs = [for (final d in (e.value as Map).values.whereType<Map>()) _dub(d)];
           if (dubs.isEmpty) continue;

@@ -184,6 +184,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The dub picked for this title last time (its name, per player), see Settings.choiceFor.
   String? savedDub;
+
+  /// The dub heard last ([_dubKey]): another player opens with the same one where it has it.
+  /// KINOGO took its first dub instead, 11 dB quieter than the one playing in CCDN (22.12).
+  String? _heardDub;
+  void _noteDub() {
+    if (started) _heardDub = _playingKey() ?? _heardDub;
+  }
+
+  /// [_heardDub]'s place among [dubs], -1 when not there.
+  int _heardIn(List<Dub> dubs) => _heardDub == null ? -1 : dubs.indexWhere((d) => _dubKey(d.name) == _heardDub);
   /// The quality picked: kept in the settings, so the next title opens in it too.
   int? _preferredHeight = Settings.shared.quality;
   int? get preferredHeight => _preferredHeight;
@@ -611,6 +621,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   (Provider, Duration)? _switchFrom;
 
   void _markSwitch(_Option? from, Duration? at) {
+    _noteDub();
     final p = from == null || from.offline ? _dl?.provider : from.provider;
     if (p != null && at != null && at > Duration.zero) _switchFrom = (p, at);
   }
@@ -1640,11 +1651,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Streams with several voices in one file (CCDN): switch to the remembered one when it shows up.
     subs.add(player.stream.tracks.listen((_) {
       final want = savedDub;
-      if (want == null || current?.provider == Provider.kinoton || current?.provider == Provider.alloha) return;
+      // None chosen: the dub heard in the player before this one.
+      final heard = want == null && current?.provider == Provider.collaps ? _heardDub : null;
+      if ((want == null && heard == null) || current?.provider == Provider.kinoton || current?.provider == Provider.alloha) return;
       final audio = _audioTracks;
       final sel = player.state.track.audio;
       for (var i = 0; i < audio.length; i++) {
-        if (_audioName(audio[i], i, audio) == want) {
+        final name = _audioName(audio[i], i, audio);
+        if (want != null ? name == want : _dubKey(name) == heard) {
           if (audio[i].id != sel.id) player.setAudioTrack(audio[i]);
           return;
         }
@@ -1710,6 +1724,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Timer(const Duration(seconds: 3), () {
           if (!mounted) return;
           _tellWatching();
+          _noteDub();
           final tr = _audioTracks;
           Diag.log('player', 'dubs', {
             for (final src in episode.sources)
@@ -2087,7 +2102,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             continue;
           }
           final named = savedDub == null || preferred != Provider.alloha ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
-          final di = (named >= 0 ? named : preferredAcdnDub).clamp(0, s.dubs.length - 1);
+          final heard = named >= 0 ? named : _heardIn(s.dubs);
+          final di = (heard >= 0 ? heard : preferredAcdnDub).clamp(0, s.dubs.length - 1);
           out.add(_Option(source: s, label: 'ACDN', url: '', dub: di, height: preferredHeight));
         case Provider.collaps when s.dubs.isNotEmpty:
           // The new CCDN player: a stream per dub, asked for when it plays (HdvbClient).
@@ -2127,7 +2143,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         case Provider.kinoton:
           if (s.dubs.isEmpty) continue;
           final named = savedDub == null || preferred != Provider.kinoton ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
-          final di = (named >= 0 ? named : preferredDub).clamp(0, s.dubs.length - 1);
+          final heard = named >= 0 ? named : _heardIn(s.dubs);
+          final di = (heard >= 0 ? heard : preferredDub).clamp(0, s.dubs.length - 1);
           final vs = s.dubs[di].variants;
           final cap = preferredHeight ?? 1080;
           // The chosen quality first, then lower ones as fallbacks. Each comes as a plain MP4 file
@@ -2163,7 +2180,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at ?? (resume == null ? null : Duration(milliseconds: (resume * 1000).round())));
   }
 
+  /// The option list was made before the dub now heard was known: made again when the player about
+  /// to open has that dub and would open with another.
+  void _keepDub() {
+    final o = current;
+    if (o == null || o.offline || o.progressive || o.source.placeholder) return;
+    if (o.provider != Provider.kinoton && o.provider != Provider.alloha) return;
+    if (savedDub != null && preferred == o.provider) return;
+    final want = _heardIn(o.source.dubs);
+    if (want < 0 || want == o.dub) return;
+    final fresh = _optionsFor(episode);
+    var i = fresh.indexWhere((x) => x.provider == o.provider && !x.offline && !x.progressive && x.label == o.label);
+    if (i < 0) i = fresh.indexWhere((x) => x.provider == o.provider && !x.offline && !x.progressive && !x.source.placeholder);
+    if (i < 0) return;
+    options = fresh;
+    optionIndex = i;
+    Diag.log('player', 'same-dub', {'option': o.label, 'dub': o.source.dubs[want].name});
+  }
+
   Future<void> _openOption({Duration? at, bool quiet = false}) async {
+    if (!quiet) _keepDub();
     final o = current;
     if (o?.provider != Provider.torrent) _closeTorrent();
     _placeNow = at ?? Duration.zero;

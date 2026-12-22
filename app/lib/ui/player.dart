@@ -2385,7 +2385,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // network path as the ACDN iframe (avoids 403 when Dart's HttpClient differs).
         MediaProxy.shared.acdnPlaylistFetch = AllohaClient.fetchPlaylistViaWebView;
         MediaProxy.shared.gentleExtra = () => AllohaClient.live;
-        MediaProxy.shared.acdnFetch = AllohaClient.fetchViaPlayer;
+        MediaProxy.shared.acdnFetch = AllohaClient.fetchPiece;
         AllohaClient.position = () => player.state.position;
         AllohaClient.startReports();
         DownloadCenter.acdnPlaying = true;

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'diag.dart';
@@ -336,6 +337,50 @@ class AllohaClient {
     _fetchOnce(url).then(got);
     return done.future.whenComplete(timer.cancel);
   }
+
+  /// [fetchViaPlayer] for the film's pieces. ACDN changes the session's key now and then and refuses
+  /// the old one (403); the new one comes some 0.15 s after a report. Given to the player, a refusal
+  /// had the film opened anew ("связь пропала", a flicker) with 20 s of it still in hand.
+  static Future<({int status, String type, Uint8List bytes})?> fetchPiece(String url) {
+    final c = _liveController;
+    return retried(() => fetchViaPlayer(url), _renewKey,
+        live: () => c != null && identical(c, _liveController), name: Uri.parse(url).pathSegments.lastOrNull);
+  }
+
+  /// [fetch] again after a refusal or a lost answer, each time after [renew]: three times at most,
+  /// and not after 15 s (then the player's own recovery is quicker).
+  @visibleForTesting
+  static Future<({int status, String type, Uint8List bytes})?> retried(
+    Future<({int status, String type, Uint8List bytes})?> Function() fetch,
+    Future<void> Function() renew, {
+    required bool Function() live,
+    String? name,
+  }) async {
+    final began = DateTime.now();
+    for (var n = 1;; n++) {
+      final r = await fetch();
+      final ok = r != null && r.status < 400;
+      if (n > 1) Diag.log('alloha', 'retried', {'file': name, 'n': n, 'status': r?.status, 'ms': Diag.ms(began)});
+      if (ok || n > 3 || !live() || Diag.ms(began) > 15000) return r;
+      await renew();
+      if (!live()) return r;
+    }
+  }
+
+  static Future<void>? _renewing;
+
+  /// Asks for a new key by a report and waits for it, 3 s at most. Once for all the pieces refused
+  /// together.
+  static Future<void> _renewKey() => _renewing ??= () async {
+        final was = live['Accepts-Controls'];
+        final asked = DateTime.now();
+        _report('playing');
+        do {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        } while (live['Accepts-Controls'] == was && Diag.ms(asked) < 3000);
+        Diag.log('alloha', 'key-renew', {'ms': Diag.ms(asked), 'new': live['Accepts-Controls'] != was});
+      }()
+          .whenComplete(() => _renewing = null);
 
   static Future<({int status, String type, Uint8List bytes})?> _fetchOnce(String url) async {
     final c = _liveController;

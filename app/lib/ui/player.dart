@@ -923,6 +923,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// During a call the iPhone's buttons set the call's volume, which never goes down to zero: the
   /// film could not be made silent.
   double _filmVolume = 100;
+  Timer? _volumeLog;
   void _applyVolume() => player.setVolume(_volume * _filmVolume / 100);
 
   // ---- TV remote (Android): the touch controls have no keys, so OK, the arrows and the media keys
@@ -1697,6 +1698,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _mpvLogLeft--;
       Diag.log('mpv', l.level, {'prefix': l.prefix, 'text': l.text.trim()});
     }));
+    // The volume once it settles, to tell a turned down film from a silent stream.
+    subs.add(player.stream.volume.listen((v) {
+      _volumeLog?.cancel();
+      _volumeLog = Timer(const Duration(milliseconds: 700),
+          () => Diag.log('player', 'volume', {'now': v.round(), 'film': _filmVolume.round(), 'duck': _volume.round()}));
+    }));
     subs.add(player.stream.error.listen((e) {
       if (e.contains('Failed to open')) _brokeAt = DateTime.now();
       if (_inPlayer != current) {
@@ -1792,6 +1799,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // The player closes: queued ACDN downloads may start (a microtask: no notifying while the
     // tree is being torn down).
     if (DownloadCenter.acdnPlaying) scheduleMicrotask(DownloadCenter.shared.acdnFree);
+    _volumeLog?.cancel();
     _shown.dispose();
     startTimer?.cancel();
     saveTimer?.cancel();
@@ -3126,6 +3134,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
     );
     final desktop = MaterialDesktopVideoControlsThemeData(
+      // Off: any two-finger touch or drag over the picture took 5% a step, down to silence, with
+      // nothing on the screen (23.12). The volume button, its slider and the arrow keys remain.
+      modifyVolumeOnScroll: false,
       topButtonBar: top,
       // The usual bar with picture in picture next to full screen.
       bottomButtonBar: [

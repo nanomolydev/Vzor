@@ -95,6 +95,7 @@ class AllohaClient {
       name: [name, if (q.isNotEmpty) q, if (cut) 'режиссёрская'].join(' · '),
       variants: const [],
       key: '${e['id_translation'] ?? ''}',
+      uhd: '${e['uhd'] ?? 0}' == '1' || e['uhd'] == true,
     );
   }
 
@@ -118,12 +119,7 @@ class AllohaClient {
     final data = jsonDecode(json) as Map;
     final sources = (data['hlsSource'] as List? ?? const []).whereType<Map>().toList();
     if (sources.isEmpty) throw SiteError.noStream;
-    // Series list every dub of the episode ("(Russian) LostFilm"); a film lists its audio versions.
-    // The picked dub by name, else Russian, else the first.
-    final dubName = dub.name.split(' · ').first.toLowerCase();
-    final pick = sources.where((s) => '${s['label']}'.toLowerCase().contains(dubName)).firstOrNull ??
-        sources.firstWhere((s) => RegExp('russian|рус', caseSensitive: false).hasMatch('${s['label']}'),
-            orElse: () => sources.first);
+    final pick = pickSource(sources, dub.name);
     final out = <int, List<String>>{};
     final q = pick['quality'];
     if (q is Map) {
@@ -178,6 +174,19 @@ class AllohaClient {
       out[heardPick] = t;
     }
     return out;
+  }
+
+  /// The stream of the dub asked for. Every answer lists all the dubs of the episode; the one asked
+  /// for by its id is marked "default". The names differ from the page's ("AniLiberty" there,
+  /// "(Russian) AniLibriaTV" here): by the name alone another dub played (22.12, Dream Cast).
+  static Map pickSource(List<Map> sources, String name) {
+    String bare(Map s) => '${s['label']}'.replaceFirst(RegExp(r'^\([^)]*\)\s*'), '').trim().toLowerCase();
+    final want = name.split(' · ').first.trim().toLowerCase();
+    return sources.where((s) => bare(s) == want || '${s['label']}'.toLowerCase() == want).firstOrNull ??
+        sources.where((s) => '${s['default'] ?? 0}' == '1' || s['default'] == true).firstOrNull ??
+        sources.where((s) => '${s['label']}'.toLowerCase().contains(want)).firstOrNull ??
+        sources.where((s) => RegExp('russian|рус', caseSensitive: false).hasMatch('${s['label']}')).firstOrNull ??
+        sources.first;
   }
 
   static List<(int, int)> _ranges(String s) => [

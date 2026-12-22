@@ -207,12 +207,15 @@ class StreamVariant {
 }
 
 class Dub {
-  Dub({required this.name, required this.variants, this.key});
+  Dub({required this.name, required this.variants, this.key, this.uhd = false});
   final String name;
   final List<StreamVariant> variants;
 
   /// ACDN: the player's translation id, to ask for this dub's links when it plays.
   final String? key;
+
+  /// ACDN: the player's list marks this dub 4K.
+  final bool uhd;
 }
 
 class EpisodeSource {

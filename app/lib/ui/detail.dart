@@ -5,6 +5,7 @@ import '../core/downloads.dart';
 import '../core/torrents.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/settings.dart';
 import '../core/site.dart';
 import '../core/detail_cache.dart';
 import '../core/streams.dart';
@@ -679,7 +680,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   late final providers = {
     for (final e in widget.content.episodes)
       for (final s in e.sources)
-        if ((s.provider == Provider.collaps && (s.download != null || s.dubs.isNotEmpty)) ||
+        if ((s.provider == Provider.collaps && (s.hls != null || s.download != null || s.dubs.isNotEmpty)) ||
             (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))) ||
             (s.provider == Provider.veon && s.files.isNotEmpty) ||
             (s.provider == Provider.alloha && s.dubs.isNotEmpty) ||
@@ -699,8 +700,59 @@ class _DownloadSheetState extends State<_DownloadSheet> {
 
   /// ACDN tells its qualities only when an episode is asked for; the one picked or the next below.
   static const _acdnHeights = [1080, 720, 480, 360];
+
+  /// CCDN's and VEON's qualities, read from their own lists for the first episode chosen (by its
+  /// link; null while they are being asked for).
+  final _read = <String, List<int>?>{};
+
+  void _readHeights(EpisodeSource s) {
+    final key = s.hls ?? s.files.firstOrNull;
+    if (key == null || _read.containsKey(key)) return;
+    _read[key] = null;
+    final Future<List<int>> asked = s.provider == Provider.veon
+        ? VeonClient.probeAll(s.files).then((_) => VeonClient.qualities(s.files))
+        : HLS.qualities(s.hls!, s.provider).then((q) => [for (final x in q) x.height]);
+    asked.then((h) {
+      if (mounted) setState(() => _read[key] = h);
+    }, onError: (_) {
+      if (mounted) setState(() => _read[key] = const []);
+    });
+  }
+
+  /// The chosen episodes that [provider] has (all of them while none is chosen).
+  List<EpisodeSource> get _sources {
+    final all = widget.content.episodes;
+    final eps = selected.isEmpty ? all : all.where((e) => selected.contains(e.id));
+    return [
+      for (final e in eps)
+        for (final s in e.sources)
+          if (s.provider == provider && !s.placeholder) s
+    ];
+  }
+
+  static String _voice(String name) => name.split(' · ').first;
+  static List<String> _voicesOf(EpisodeSource s) => s.dubs.isEmpty ? s.audioNames : [for (final d in s.dubs) d.name];
+
+  /// The voices of the chosen episodes and how many of them have each. They were taken from the
+  /// title's first episode: another one's own voice wasn't offered, or a missing one failed later.
+  Map<String, int> _voices(List<EpisodeSource> from) {
+    final shown = <String, String>{}, count = <String, int>{};
+    for (final s in from) {
+      final here = <String, String>{};
+      for (final n in _voicesOf(s)) {
+        // One voice twice in one episode ("WEB-DL" and "TS"): both are offered.
+        here[here.containsKey(_voice(n)) ? n : _voice(n)] = n;
+      }
+      here.forEach((k, n) {
+        shown.putIfAbsent(k, () => n);
+        count[k] = (count[k] ?? 0) + 1;
+      });
+    }
+    return {for (final k in shown.keys) shown[k]!: count[k]!};
+  }
   late Provider? provider = providers.contains(Provider.kinoton) ? Provider.kinoton : providers.firstOrNull;
-  int dub = 0;
+  /// The voice picked; until then the one this title was last watched in, else the first.
+  String? voice;
   int? height;
   final selected = <String>{};
 
@@ -752,11 +804,6 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     );
   }
 
-  EpisodeSource? get sample => widget.content.episodes
-      .expand((e) => e.sources)
-      .where((s) => s.provider == provider && !s.placeholder)
-      .firstOrNull;
-
   @override
   void initState() {
     super.initState();
@@ -771,12 +818,20 @@ class _DownloadSheetState extends State<_DownloadSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final s = sample;
-    final dubs = provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.collaps
-        ? (s?.dubs ?? const <Dub>[])
-        : const <Dub>[];
-    // The new CCDN: a stream per dub with 360p to 1080p in it, downloaded in pieces like ACDN.
-    final ccdnNew = provider == Provider.collaps && dubs.isNotEmpty;
+    final from = provider == Provider.torrent ? const <EpisodeSource>[] : _sources;
+    final voices = _voices(from);
+    final names = voices.keys.toList();
+    final last = Settings.shared.choiceFor(widget.media.url)?.dub;
+    final name = names.contains(voice)
+        ? voice
+        : names.where((n) => n == last).firstOrNull ?? names.where((n) => voice != null && _voice(n) == _voice(voice!)).firstOrNull ?? names.firstOrNull;
+    // The first chosen episode that has the voice tells the qualities.
+    final s = from.where((s) => name == null || _voicesOf(s).any((n) => _voice(n) == _voice(name))).firstOrNull;
+    final d = s?.dubs.where((d) => d.name == name).firstOrNull ??
+        s?.dubs.where((d) => name != null && _voice(d.name) == _voice(name)).firstOrNull;
+    final reads = s != null && (provider == Provider.veon || provider == Provider.collaps && s.dubs.isEmpty);
+    if (reads) _readHeights(s);
+    final asking = reads && _read.containsKey(s.hls ?? s.files.firstOrNull) && _read[s.hls ?? s.files.firstOrNull] == null;
     final seasonsAll = widget.content.seasons;
     if (provider == Provider.torrent && providers.contains(Provider.torrent)) {
       final sn = seasonsAll.isEmpty ? 0 : seasonsAll[season.clamp(0, seasonsAll.length - 1)].number;
@@ -784,12 +839,16 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     }
     final heights = provider == Provider.torrent
         ? (torrentHeights ?? const <int>[])
-        : provider == Provider.alloha || ccdnNew
-        ? _acdnHeights
-        : dubs.isEmpty
-            ? const <int>[]
-            : dubs[dub.clamp(0, dubs.length - 1)].variants.where((v) => v.mp4 != null).map((v) => v.height).toList();
-    height ??= heights.where((h) => h <= 1080).firstOrNull ?? heights.firstOrNull;
+        : reads
+        ? (_read[s.hls ?? s.files.firstOrNull] ?? const <int>[])
+        : provider == Provider.alloha
+        ? [if (d?.uhd ?? false) 2160, ..._acdnHeights]
+        : provider == Provider.collaps
+        ? HdvbClient.heights
+        : [for (final v in d?.variants ?? const <StreamVariant>[]) if (v.mp4 != null) v.height];
+    if (heights.isNotEmpty && !heights.contains(height)) {
+      height = heights.where((h) => h <= (height ?? 1080)).firstOrNull ?? heights.last;
+    }
     final seasons = widget.content.seasons;
     return ListView(controller: widget.scroll, padding: const EdgeInsets.all(16), children: [
       Text('Скачать «${widget.media.title}»', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
@@ -806,7 +865,6 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               selectedColor: AppColors.accent,
               onSelected: (_) => setState(() {
                 provider = p;
-                dub = 0;
                 height = null;
               }),
             ),
@@ -816,17 +874,20 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(_why(provider!)!, style: const TextStyle(color: Colors.orangeAccent, fontSize: 13)),
           ),
-        if (dubs.length > 1) ...[
+        if (names.length > 1 || names.length == 1 && voices[name]! < from.length) ...[
           const SizedBox(height: 14),
           const Text('Озвучка', style: TextStyle(color: AppColors.secondary)),
-          DropdownButton<int>(
+          DropdownButton<String>(
             isExpanded: true,
-            value: dub.clamp(0, dubs.length - 1),
-            items: [for (var i = 0; i < dubs.length; i++) DropdownMenuItem(value: i, child: Text(dubs[i].name))],
-            onChanged: (v) => setState(() {
-              dub = v ?? 0;
-              height = null;
-            }),
+            value: name,
+            items: [
+              for (final n in names)
+                DropdownMenuItem(
+                  value: n,
+                  child: Text(voices[n]! < from.length ? '$n (${voices[n]} из ${from.length} серий)' : n, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => setState(() => voice = v),
           ),
         ],
         if (provider == Provider.torrent && torrentDubs.isNotEmpty) ...[
@@ -842,7 +903,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             onChanged: (v) => setState(() => torrentDub = v ?? 0),
           ),
         ],
-        if (heights.length > 1) ...[
+        if (heights.isNotEmpty) ...[
           const SizedBox(height: 14),
           const Text('Качество', style: TextStyle(color: AppColors.secondary)),
           const SizedBox(height: 6),
@@ -857,10 +918,15 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               ),
           ]),
         ],
-        if (provider == Provider.collaps && providers.contains(Provider.collaps) && !ccdnNew)
+        if (asking)
           const Padding(
             padding: EdgeInsets.only(top: 10),
-            child: Text('CCDN качает файл со всеми озвучками в лучшем доступном качестве.',
+            child: Text('Узнаю, какие есть качества…', style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+          ),
+        if (provider == Provider.collaps && reads && !asking)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Text('1080p CCDN отдаёт только для просмотра, скачать можно до 720p.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (provider == Provider.torrent && providers.contains(Provider.torrent))
@@ -941,10 +1007,8 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                     provider: provider!,
                     dubName: provider == Provider.torrent
                         ? (torrentDub > 0 && torrentDub <= torrentDubs.length ? torrentDubs[torrentDub - 1] : null)
-                        : dubs.isEmpty ? null : dubs[dub.clamp(0, dubs.length - 1)].name,
-                    height: provider == Provider.kinoton || provider == Provider.alloha || provider == Provider.torrent || ccdnNew
-                        ? height
-                        : null,
+                        : name,
+                    height: heights.isEmpty ? null : height,
                   );
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(

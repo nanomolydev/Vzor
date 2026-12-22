@@ -694,7 +694,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Кубе (Проф.двухголосый)" are one; every original is "orig".
   static String _dubKey(String name) {
     final n = name.toLowerCase();
-    if (RegExp(r'orig|ориг|англ|english').hasMatch(n)) return 'orig';
+    // ACDN's "Не требуется": the film is Russian, its own sound (CCDN: "Рус. Оригинальный").
+    if (RegExp(r'orig|ориг|англ|english|не требуется').hasMatch(n)) return 'orig';
     return n.split(RegExp(r'[(·]')).first.replaceAll(RegExp(r'[^a-zа-яё0-9]'), '');
   }
 
@@ -1459,10 +1460,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final o = current;
     if (o == null || o.offline) return;
     final s = o.source;
-    final voices = o.provider == Provider.kinoton || o.provider == Provider.alloha;
-    final dub = voices && s.dubs.isNotEmpty ? s.dubs[o.dub.clamp(0, s.dubs.length - 1)].name : null;
-    // ACDN: the quality playing now.
-    final height = switch (o.provider) { Provider.kinoton => o.height, Provider.alloha => _acdnHeight, _ => null };
+    // What plays now, in every player: the button took CCDN's first voice whatever was heard.
+    final audio = _audioTracks;
+    final at = audio.indexWhere((t) => t.id == player.state.track.audio.id);
+    final dub = s.dubs.isNotEmpty
+        ? s.dubs[o.dub.clamp(0, s.dubs.length - 1)].name
+        : o.provider != Provider.collaps || s.audioNames.isEmpty
+            ? null
+            : audio.length == s.audioNames.length
+                ? _audioName(audio[at < 0 ? 0 : at], at < 0 ? 0 : at, audio)
+                : s.audioNames.first;
+    final playing = HLS.nominalHeight(player.state.width ?? 0, player.state.height ?? 0);
+    final height = switch (o.provider) {
+      Provider.alloha => _acdnHeight,
+      Provider.torrent => _torrent == null ? _torrentQ : TorrentAuto.qualityOf[_torrent!.hash] ?? _torrentQ,
+      Provider.collaps => o.height ?? ((player.state.width ?? 0) > 0 ? playing : null),
+      _ => o.height,
+    };
     DownloadCenter.shared.enqueue(widget.media, [episode], provider: o.provider, dubName: dub, height: height);
     _notice('Серия скачивается');
   }
@@ -2606,7 +2620,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   String _audioName(AudioTrack t, int i, List<AudioTrack> all) {
     final names = current?.source.audioNames ?? const [];
-    if (names.length == all.length) return names[i];
+    if (names.length == all.length) {
+      // CCDN numbers its voices ("rus0", "eng1", in its DASH list "ru0", "ru1"), and lists them in
+      // any order: by the number, where every track has its own.
+      int? n(AudioTrack t) => int.tryParse(RegExp(r'^[a-z]{2,3}(\d{1,2})$').firstMatch(t.title ?? '')?.group(1) ??
+          RegExp(r'^[a-z]{2,3}(\d{1,2})$').firstMatch(t.language ?? '')?.group(1) ?? '');
+      final numbers = {for (final x in all) n(x)};
+      final k = n(t);
+      if (k != null && k < names.length && numbers.length == all.length && !numbers.contains(null)) return names[k];
+      return names[i];
+    }
     return [t.title, t.language].whereType<String>().where((s) => s.isNotEmpty).join(' · ').ifEmpty('Дорожка ${i + 1}');
   }
 

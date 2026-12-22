@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'alloha.dart';
 import 'torrents.dart';
 import 'diag.dart';
+import 'ts_join.dart';
 import 'library.dart';
 import 'models.dart';
 import 'net.dart';
@@ -336,7 +337,28 @@ class DownloadCenter extends ChangeNotifier {
       final s = ep?.sources.where((s) => s.provider == i.provider).firstOrNull;
       if (ep == null || s == null) return null;
       final headers = Net.headers(i.provider);
-      if (s.provider == Provider.collaps && s.dubs.isEmpty) return s.download == null ? null : _Link(s.download!, headers);
+      if (s.provider == Provider.collaps && s.dubs.isEmpty) {
+        // The picked quality and voice, put together from CCDN's own streams. Its ready file (720p,
+        // every voice) is missing for most films, so they could not be downloaded at all.
+        if (i.dubName == null && i.height == null && s.download != null) return _Link(s.download!, headers);
+        final named = i.dubName == null ? 0 : s.audioNames.indexOf(i.dubName!);
+        if (named < 0) {
+          Diag.log('download', 'dub-missing', {'want': i.dubName, 'has': s.audioNames});
+          i.error = 'В CCDN у этой серии нет озвучки «${i.dubName}»';
+          return null;
+        }
+        if (s.hls != null) {
+          final r = await Net.get(s.hls!, headers: headers);
+          final got = r.status == 200 ? HLS.pick(r.body, r.url, i.height ?? 1080, named) : null;
+          Diag.log('download', 'ccdn-streams', {'status': r.status, 'height': got?.height, 'voice': named, 'of': s.audioNames.length});
+          if (got != null) {
+            i.height = got.height;
+            return _Link(got.video, headers, pieces: true, audio: got.audio);
+          }
+        }
+        // Only when no voice was picked: the ready file has them all.
+        return s.download == null || i.dubName != null ? null : _Link(s.download!, headers);
+      }
       if (s.provider == Provider.collaps) {
         // The new CCDN: the picked dub's stream in the picked quality (or the next below), in pieces.
         final dub = s.dubs.where((d) => d.name == i.dubName).firstOrNull ?? (i.dubName == null ? s.dubs.first : null);
@@ -344,12 +366,14 @@ class DownloadCenter extends ChangeNotifier {
           Diag.log('download', 'dub-missing', {'want': i.dubName, 'has': s.dubs.map((d) => d.name).toList()});
           return null;
         }
-        final url = await HdvbClient.resolve(dub.variants.first.hls, height: i.height ?? 1080).timeout(const Duration(seconds: 30));
+        final url = await HdvbClient.resolve(dub.variants.first.hls, height: i.height ?? 1080, got: (h) => i.height = h)
+            .timeout(const Duration(seconds: 30));
         Diag.log('download', 'ccdn-link', {'height': i.height, 'dub': dub.name});
         return _Link(url, const {}, pieces: true);
       }
       if (s.provider == Provider.veon) {
-        final u = await _firstAlive(s.files);
+        final u = (i.height == null ? null : await VeonClient.pick(s.files, i.height!)) ?? await _firstAlive(s.files);
+        if (u != null && (VeonClient.info(u)?.quality ?? 0) > 0) i.height = VeonClient.info(u)!.quality;
         return u == null ? null : _Link(u, headers);
       }
       // The voice by name; an episode may name it a little otherwise (its quality), so by the voice alone next.
@@ -362,6 +386,7 @@ class DownloadCenter extends ChangeNotifier {
           (i.dubName == null ? s.dubs.firstOrNull : null);
       if (dub == null) {
         Diag.log('download', 'dub-missing', {'want': i.dubName, 'has': s.dubs.map((d) => d.name).toList()});
+        i.error = 'В ${i.provider.title} у этой серии нет озвучки «${i.dubName}»';
         return null;
       }
       if (s.provider == Provider.alloha) {
@@ -370,13 +395,17 @@ class DownloadCenter extends ChangeNotifier {
         final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
         final h = hs.firstWhere((h) => h <= (i.height ?? 1080), orElse: () => hs.last);
         final (url, h2) = await AllohaClient.working(links[h]!, i.embed);
+        // What it really is: the quality asked may not exist here.
+        i.height = h;
         Diag.log('download', 'acdn-link', {'height': h, 'dub': dub.name});
         return _Link(url, h2, pieces: true);
       }
       final vs = dub.variants.where((v) => v.mp4 != null).toList();
       if (vs.isEmpty) return null;
       final target = i.height ?? vs.first.height;
-      return _Link((vs.where((v) => v.height <= target).firstOrNull ?? vs.last).mp4!, headers);
+      final v = vs.where((v) => v.height <= target).firstOrNull ?? vs.last;
+      i.height = v.height;
+      return _Link(v.mp4!, headers);
     } catch (e) {
       Diag.log('download', 'resolve-failed', {'provider': i.provider.name, 'error': '$e'});
       return null;
@@ -422,9 +451,10 @@ class DownloadCenter extends ChangeNotifier {
         Diag.log('download', 'done', {'provider': i.provider.name, 'bytes': i.total});
         return;
       }
+      i.error = null;
       final link = await _resolve(i);
       if (job.cancelled) return;
-      if (link == null) return _fail(i, 'Не удалось получить ссылку на файл');
+      if (link == null) return _fail(i, i.error ?? 'Не удалось получить ссылку на файл');
       job.note = null;
       final ok = link.pieces ? await _runPieces(i, job, client, link) : await _runFile(i, job, client, link);
       if (job.cancelled || !ok) return;
@@ -619,6 +649,10 @@ class DownloadCenter extends ChangeNotifier {
             final data = await f;
             if (job.cancelled) return false;
             raf.writeFromSync(data);
+            // The voice before this moment is written: let go of.
+            for (final s in list.pieces[done].sounds ?? const <_Piece>[]) {
+              if (done + 1 >= total || !(list.pieces[done + 1].sounds ?? const []).contains(s)) s.bytes = null;
+            }
             done++;
             bytes += data.length;
             i.written = bytes;
@@ -677,6 +711,20 @@ class DownloadCenter extends ChangeNotifier {
 
   /// One piece of a stream, whole; a piece that stops coming counts as failed.
   static Future<List<int>> _piece(HttpClient client, _Piece p, Map<String, String> headers) async {
+    final sounds = p.sounds;
+    if (sounds == null) return _fetch(client, p, headers);
+    Future<List<int>> sound(_Piece s) {
+      final had = s.bytes;
+      if (had != null) return had;
+      final f = s.bytes = _fetch(client, s, headers);
+      f.then((_) {}, onError: (_) => s.bytes = null);
+      return f;
+    }
+    final got = await Future.wait([_fetch(client, p, headers), for (final s in sounds) sound(s)]);
+    return TsJoin.merge(got.first, got.sublist(1), p.from, p.to);
+  }
+
+  static Future<List<int>> _fetch(HttpClient client, _Piece p, Map<String, String> headers) async {
     final req = await client.getUrl(p.url);
     headers.forEach(req.headers.set);
     if (p.length != null) req.headers.set('Range', 'bytes=${p.offset}-${p.offset + p.length! - 1}');
@@ -696,6 +744,7 @@ class DownloadCenter extends ChangeNotifier {
   static String _say(Object e) => switch (e) {
         TimeoutException() => 'сервер перестал отвечать',
         HttpException(:final message) => message,
+        FormatException(:final message) => message,
         SocketException(:final message) => message.isEmpty ? 'нет связи' : message,
         _ => '$e',
       };
@@ -738,10 +787,13 @@ class _Job {
 
 /// Where a download comes from: a file, or a stream in pieces ([pieces], HLS).
 class _Link {
-  _Link(this.url, this.headers, {this.pieces = false});
+  _Link(this.url, this.headers, {this.pieces = false, this.audio});
   final String url;
   final Map<String, String> headers;
   final bool pieces;
+
+  /// The voice's own stream, when the picture's has no sound (CCDN).
+  final String? audio;
 }
 
 /// Download speed, measured about every 0.7 s.
@@ -763,11 +815,18 @@ class _Meter {
 }
 
 class _Piece {
-  _Piece(this.url, this.seconds, {this.offset = 0, this.length});
+  _Piece(this.url, this.seconds, {this.offset = 0, this.length, this.sounds, this.from = 0, this.to = 0});
   final Uri url;
   final double seconds;
   final int offset;
   final int? length;
+
+  /// The voice's pieces to put into this one, for the time [from] to [to] (see [TsJoin.merge]).
+  final List<_Piece>? sounds;
+  final double from, to;
+
+  /// This piece's bytes: a voice's piece lies over two or three of the picture's, asked for once.
+  Future<List<int>>? bytes;
 }
 
 /// The list of pieces of an HLS stream.
@@ -778,7 +837,36 @@ class _Hls {
   /// fMP4 streams: the header piece that goes before all others.
   final _Piece? init;
 
+  /// The picture's pieces, each with the voice's pieces over its time (see [TsJoin.merge]).
   static Future<_Hls> load(_Link link) async {
+    if (link.audio == null) return _load(link);
+    final v = await _load(link), a = await _load(_Link(link.audio!, link.headers, pieces: true));
+    if (v.init != null || a.init != null) throw const HttpException('звук идёт отдельно от видео, такое скачать пока нельзя');
+    final out = <_Piece>[];
+    var from = 0.0;
+    for (final (n, p) in v.pieces.indexed) {
+      final to = from + p.seconds;
+      final sounds = <_Piece>[];
+      var at = 0.0;
+      for (final (k, s) in a.pieces.indexed) {
+        // A second over on both sides: the clocks start a little apart.
+        if (at < to + 1 && at + s.seconds > from - 1 || n == v.pieces.length - 1 && at >= to || k == a.pieces.length - 1 && at + s.seconds > from - 1) {
+          sounds.add(s);
+        }
+        at += s.seconds;
+      }
+      out.add(_Piece(p.url, p.seconds,
+          offset: p.offset,
+          length: p.length,
+          sounds: sounds,
+          from: n == 0 ? double.negativeInfinity : from,
+          to: n == v.pieces.length - 1 ? double.infinity : to));
+      from = to;
+    }
+    return _Hls(out, null);
+  }
+
+  static Future<_Hls> _load(_Link link) async {
     var r = await Net.get(link.url, headers: link.headers);
     if (r.status != 200 || !r.body.contains('#EXTM3U')) throw HttpException('список частей: HTTP ${r.status}');
     var base = r.url;

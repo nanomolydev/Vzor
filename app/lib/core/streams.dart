@@ -94,7 +94,7 @@ class HdvbClient {
   }
 
   /// The master m3u8 of a dub's stream; with [height], that quality's own playlist (downloads).
-  static Future<String> resolve(String ref, {int? height}) async {
+  static Future<String> resolve(String ref, {int? height, void Function(int height)? got}) async {
     final j = jsonDecode(utf8.decode(base64Url.decode(ref.substring(5)))) as Map;
     final url = await _playlist('${j['f']}', '${j['k']}', j['h'] as String?, '${j['o']}');
     if (!url.startsWith('http')) throw SiteError.noStream;
@@ -113,6 +113,7 @@ class HdvbClient {
         best = Uri.parse(url).resolve(lines[i + 1].trim()).toString();
       }
     }
+    if (bestH > 0) got?.call(bestH);
     return best ?? url;
   }
 
@@ -297,6 +298,18 @@ class VeonClient {
 
   static bool isProbed(String url) => _probed.containsKey(url);
   static VeonFile? info(String url) => _probed[url];
+
+  /// The living copy in the quality asked, or the next below, else the lowest known.
+  static Future<String?> pick(List<String> urls, int height) async {
+    await probeAll(urls);
+    final known = [for (final u in urls) if ((_probed[u]?.quality ?? 0) > 0) (u, _probed[u]!.quality)]
+      ..sort((a, b) => b.$2.compareTo(a.$2));
+    return (known.where((x) => x.$2 <= height).firstOrNull ?? known.lastOrNull)?.$1;
+  }
+
+  /// The qualities of the living copies, best first.
+  static List<int> qualities(List<String> urls) =>
+      ({for (final u in urls) _probed[u]?.quality ?? 0}..remove(0)).toList()..sort((a, b) => b.compareTo(a));
 
   /// One file after another: VEON's server answers 500 to several requests at once.
   static Future<void> probeAll(List<String> urls) async {
@@ -522,6 +535,35 @@ class StreamQuality {
 }
 
 class HLS {
+  /// One quality and one voice of a master playlist that keeps the sound apart (CCDN): the picture's
+  /// own list and the voice's. The quality asked, or the next below, else the lowest.
+  static ({String video, String? audio, int height})? pick(String text, Uri base, int height, int voice) {
+    final lines = [for (final l in const LineSplitter().convert(text)) l.trim()];
+    final all = <({String url, String? group, int height})>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      final res = RegExp(r'RESOLUTION=(\d+)x(\d+)').firstMatch(lines[i]);
+      final next = lines.skip(i + 1).where((l) => l.isNotEmpty && !l.startsWith('#')).firstOrNull;
+      if (res == null || next == null) continue;
+      all.add((
+        url: base.resolve(next).toString(),
+        group: Text2.first(r'AUDIO="([^"]+)"', lines[i]),
+        height: nominalHeight(int.parse(res.group(1)!), int.parse(res.group(2)!)),
+      ));
+    }
+    if (all.isEmpty) return null;
+    all.sort((a, b) => b.height.compareTo(a.height));
+    final v = all.where((x) => x.height <= height).firstOrNull ?? all.last;
+    final voices = [
+      for (final l in lines)
+        if (l.startsWith('#EXT-X-MEDIA') && l.contains('TYPE=AUDIO') && l.contains('GROUP-ID="${v.group}"'))
+          ?Text2.first(r'URI="([^"]+)"', l)
+    ];
+    if (voices.isEmpty) return (video: v.url, audio: null, height: v.height);
+    if (voice >= voices.length) return null;
+    return (video: v.url, audio: base.resolve(voices[voice]).toString(), height: v.height);
+  }
+
   /// Qualities in an HLS master playlist, named by width the way players do (1272x530 is 720p).
   static Future<List<StreamQuality>> qualities(String master, Provider p) async {
     try {

@@ -195,9 +195,14 @@ class AllohaClient {
     // (its key comes back over the socket), then its player checks the copies one by one.
     if (_liveController != null && mirrors.isNotEmpty) {
       _report('playback_start');
-      for (var i = 0; i < 20 && !_edge; i++) {
+      // The socket opens some 2.2 s after the links (22.12, measured): with a wait of 2 s the
+      // links were asked for without the key and every copy answered 403, while the site played.
+      final asked = DateTime.now();
+      final c = _liveController;
+      while (!_edge && identical(c, _liveController) && Diag.ms(asked) < 12000) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
+      Diag.log('alloha', 'key-wait', {'ms': Diag.ms(asked), 'key': _edge});
       final tried = <String>[];
       for (final m in mirrors) {
         final r = await fetchViaPlayer(m);

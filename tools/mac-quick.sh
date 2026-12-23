@@ -3,8 +3,8 @@
 # the Dart code is compiled (about half a minute) and put into the installed Vzor.app, which is then
 # signed again with its own rights and started.
 #
-# The installed app must have the same native parts (plugins, app/macos, Flutter) as this checkout;
-# when they changed, build it fully on GitHub (gh workflow run mac-test.yml) and install that, then
+# Changed plugin or Runner code is compiled here too (tools/mac-native.sh). Other plugin versions, a new
+# Flutter or resources need a full build on GitHub (gh workflow run mac-test.yml): install that, then
 # run "tools/mac-quick.sh --mark" to note its native parts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,9 +15,19 @@ APP=/Applications/Vzor.app
 native() { echo "$(git rev-parse HEAD:app/macos) $(git rev-parse HEAD:app/packages) $(git hash-object app/pubspec.lock) $(cat "$HOME/flutter/bin/internal/engine.version" 2>/dev/null)"; }
 
 if [ "${1:-}" = "--mark" ]; then native > "$MARK"; echo "marked: $(cat "$MARK")"; exit 0; fi
-if [ ! -f "$MARK" ] || [ "$(cat "$MARK")" != "$(native)" ]; then
-  echo "Native parts differ from the installed app's: a full build on GitHub is needed (then --mark)." >&2
-  exit 2
+# Same: only the Dart code. Changed plugins or Runner code: the native part is built here too
+# (tools/mac-native.sh, under a minute, seconds when one file changed). Other plugin versions, another
+# Flutter, resources or the Info.plist: a full build on GitHub.
+BUILD_NATIVE=
+read -r m0 p0 l0 e0 < <(cat "$MARK" 2>/dev/null || echo "- - - -") || true
+read -r m1 p1 l1 e1 <<< "$(native)"
+if [ "$m0 $p0 $l0 $e0" != "$m1 $p1 $l1 $e1" ]; then
+  if [ "$l0 $e0" != "$l1 $e1" ] || ! git cat-file -e "$m0" 2>/dev/null ||
+    git diff --name-only "$m0" "$m1" | grep -qvE '^(Runner/[A-Za-z]+\.swift|Flutter/GeneratedPluginRegistrant\.swift)$'; then
+    echo "The installed app's plugins, Flutter or resources differ: a full build on GitHub is needed (then --mark)." >&2
+    exit 2
+  fi
+  BUILD_NATIVE=1
 fi
 if ! git diff --quiet HEAD -- app/macos app/packages app/pubspec.lock; then
   echo "Uncommitted changes in app/macos, app/packages or app/pubspec.lock: they need a full build." >&2
@@ -26,6 +36,11 @@ fi
 
 T0=$(date +%s)
 step() { echo "  $1: $(( $(date +%s) - T0 ))s"; }
+if [ -n "$BUILD_NATIVE" ]; then
+  # Before the app is closed: it goes on playing meanwhile.
+  bash tools/mac-native.sh "$HOME/.cache/vzor-mac/Vzor"
+  step "native part"
+fi
 # The app is closed first: it is started again anyway, and on this Mac's 4 GB the Dart compiler
 # next to a playing Vzor goes to swap (2.5 min instead of half a minute).
 # A busy app (playing) may not answer "quit": macOS waits 2 min for it by default.
@@ -60,6 +75,7 @@ plutil -p "$OUT/entitlements.plist" | grep -q app-sandbox || { echo "installed a
 plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$NEW/Contents/Info.plist"
 plutil -replace 'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-write' \
   -json '["/Library/Containers/com.kinogo.kinogo/"]' "$OUT/entitlements.plist"
+[ -z "$BUILD_NATIVE" ] || cp "$HOME/.cache/vzor-mac/Vzor" "$NEW/Contents/MacOS/Vzor"
 rm -rf "$NEW/Contents/Frameworks/App.framework"
 ditto "$OUT/App.framework" "$NEW/Contents/Frameworks/App.framework"
 # Signed again as Xcode does (ad hoc), with the app's rights: without its sandbox it would look for
@@ -79,6 +95,7 @@ rm -rf /tmp/Vzor-old.app
 mv "$APP" /tmp/Vzor-old.app
 ditto "$NEW" "$APP"
 rm -rf "$OUT"
+[ -z "$BUILD_NATIVE" ] || native > "$MARK"
 # The app gets the environment of whoever starts it: a proxy set in this shell (an agent's sandbox
 # one answers "500 Unable to connect" to most video servers) broke CCDN and KINOGO here.
 env -u https_proxy -u http_proxy -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u ALL_PROXY \

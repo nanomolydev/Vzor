@@ -38,7 +38,7 @@ if [ "${1:-}" = "--base" ]; then
 fi
 [ -f "$BASE" ] && [ -f "$T/base.commit" ] || { echo "no base APK: run tools/android-quick.sh --base" >&2; exit 2; }
 B0=$(cat "$T/base.commit")
-VOICE='^app/packages/flutter_webrtc/(third_party|android/src/main/cpp|ios|macos|common/darwin)/'
+VOICE='^app/packages/flutter_webrtc/((third_party|android/src/main/cpp|ios|macos|common/darwin)/|android/CMakeLists\.txt$)'
 SO=
 if [ "$(native "$B0")" != "$(native HEAD)" ] &&
   ! git diff --name-only "$B0" HEAD -- app/android app/packages app/pubspec.lock | grep -qvE "$VOICE"; then

@@ -47,8 +47,10 @@ static int gate_run = 0, gate_hang = 0;
 static float gain = 0, gain_to = 0;
 static int clear_hang = 0; /* frames a clear voice still counts as such */
 
-/* A voice must stand this much above what the film alone would sound like at the microphone. */
-#define OWN_ABOVE 10.0f
+/* A voice must stand this much above what the film alone would sound like at the microphone. With 10 a
+ * voice as loud as the film there was heard 14% of the time, with 6 43%, and the film alone still
+ * never scored as speech (23.12, a phone at full volume). */
+#define OWN_ABOVE 6.0f
 #define CLEAR_ABOVE 14.0f /* and this much to go without GTCRN */
 
 static void gate_update(float p, float db, int own) {

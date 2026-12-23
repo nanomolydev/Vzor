@@ -102,6 +102,93 @@ NSArray<RTC_OBJC_TYPE(RTCVideoCodecInfo) *>* motifyH264ProfileLevelId(
 }
 @end
 
+#if TARGET_OS_OSX
+#import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <CoreAudio/CoreAudio.h>
+
+/* Vzor: the microphone the person picked. The library's own choice never reaches Apple's voice
+ * processing (it opens the system's default input whatever was set, 23.12: the iPhone's microphone was
+ * picked, the headphones' one recorded), and with voice processing off it fails with -10851. The engine
+ * is handed over here just before it starts, and its input is set on the audio unit itself. */
+static NSString* gVzorMicUID = nil;
+
+static AudioDeviceID VzorMicDevice(NSString* uid) {
+  if (uid.length == 0) return kAudioObjectUnknown;
+  AudioDeviceID d = kAudioObjectUnknown;
+  UInt32 size = sizeof(d);
+  CFStringRef cf = (__bridge CFStringRef)uid;
+  AudioObjectPropertyAddress a = {kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal, 0};
+  OSStatus e = AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof(cf), &cf, &size, &d);
+  return e == noErr ? d : kAudioObjectUnknown;
+}
+
+@interface VzorMicPicker : NSObject <RTCAudioDeviceModuleDelegate>
++ (instancetype)shared;
+@end
+
+@implementation VzorMicPicker
++ (instancetype)shared {
+  static VzorMicPicker* one;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    one = [VzorMicPicker new];
+  });
+  return one;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m willStartEngine:(AVAudioEngine*)engine isPlayoutEnabled:(BOOL)play isRecordingEnabled:(BOOL)rec {
+  NSString* uid;
+  @synchronized([VzorMicPicker class]) {
+    uid = gVzorMicUID;
+  }
+  if (!rec || uid.length == 0) return 0;
+  AudioDeviceID d = VzorMicDevice(uid);
+  if (d == kAudioObjectUnknown) {
+    NSLog(@"vzor: the picked microphone is not here, the system's one is used");
+    return 0;
+  }
+  AudioUnit unit = engine.inputNode.audioUnit;
+  OSStatus e = unit ? AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 1, &d, sizeof(d)) : -1;
+  NSLog(@"vzor: microphone set to device %u: %d", (unsigned)d, (int)e);
+  return 0;
+}
+- (void)audioDeviceModule:(RTCAudioDeviceModule*)m didReceiveSpeechActivityEvent:(NSInteger)e {
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m didCreateEngine:(AVAudioEngine*)e {
+  return 0;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m willEnableEngine:(AVAudioEngine*)e isPlayoutEnabled:(BOOL)p isRecordingEnabled:(BOOL)r {
+  return 0;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m didStopEngine:(AVAudioEngine*)e isPlayoutEnabled:(BOOL)p isRecordingEnabled:(BOOL)r {
+  return 0;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m didDisableEngine:(AVAudioEngine*)e isPlayoutEnabled:(BOOL)p isRecordingEnabled:(BOOL)r {
+  return 0;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m willReleaseEngine:(AVAudioEngine*)e {
+  return 0;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m engine:(AVAudioEngine*)e configureInputFromSource:(AVAudioNode*)s toDestination:(AVAudioNode*)d withFormat:(AVAudioFormat*)f context:(NSDictionary*)c {
+  return 0;
+}
+- (NSInteger)audioDeviceModule:(RTCAudioDeviceModule*)m engine:(AVAudioEngine*)e configureOutputFromSource:(AVAudioNode*)s toDestination:(AVAudioNode*)d withFormat:(AVAudioFormat*)f context:(NSDictionary*)c {
+  return 0;
+}
+- (void)audioDeviceModuleDidUpdateDevices:(RTCAudioDeviceModule*)m {
+}
+@end
+
+void VzorPickMicrophone(NSString* uid) {
+  @synchronized([VzorMicPicker class]) {
+    gVzorMicUID = [uid copy];
+  }
+}
+id<RTCAudioDeviceModuleDelegate> VzorMicObserver(void) {
+  return [VzorMicPicker shared];
+}
+#endif
+
 #define VZOR_EVENTS_MAX 2000
 
 void postEvent(FlutterEventSink _Nullable sink, id _Nullable event) {
@@ -505,6 +592,11 @@ static void FlutterWebRTCApplyFieldTrials(void) {
         if (gAudioDeviceModuleObserver != nil) {
             _peerConnectionFactory.audioDeviceModule.observer = gAudioDeviceModuleObserver;
         }
+#if TARGET_OS_OSX
+        else {
+            _peerConnectionFactory.audioDeviceModule.observer = VzorMicObserver();
+        }
+#endif
 
 #if TARGET_OS_OSX
         // CoreAudio ADM requires explicit device initialization on macOS

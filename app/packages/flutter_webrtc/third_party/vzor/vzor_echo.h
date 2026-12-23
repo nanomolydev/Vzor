@@ -28,9 +28,10 @@ float vzor_film_taken(void);
 /// [5] its age (s), [6] playing, [7] gain, [8] capture frames since the last call, [9] of them with
 /// a file, [10] the reference's RMS, [11] the microphone's RMS (int16 scale), [12] capture rate,
 /// [13] samples per frame, [14] how much earlier the reference is read for the measured delay (ms),
-/// [15] how sure that measure was (correlation), [16] microphone samples at full scale (%).
+/// [15] how sure that measure was (correlation), [16] microphone samples at full scale (%),
+/// [17] milliseconds of the microphone the phone had lost, put back for the canceller.
 /// Returns how many were written.
-#define VZOR_FILM_STATS 17
+#define VZOR_FILM_STATS 18
 
 /// 1 while the film the microphone is cleaned of is open but paused (or its clock went quiet).
 int vzor_film_paused(void);

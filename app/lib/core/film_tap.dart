@@ -141,6 +141,8 @@ class FilmTap {
           if (v.length > 15) 'shiftMs': (v[14] as num).round(),
           if (v.length > 15) 'delayConf': _r(v[15], 2),
           if (v.length > 16) 'clipPct': _r(v[16], 2),
+          // The microphone's sound the phone lost (TECNO, 23.12: 2..7 ms about once a second).
+          if (v.length > 17) 'lostMs': _r(v[17], 0),
         },
       };
     } catch (e) {

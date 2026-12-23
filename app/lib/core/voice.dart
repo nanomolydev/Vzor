@@ -228,13 +228,14 @@ class Voice extends ChangeNotifier {
   /// capture on macOS some seconds later (log 2026-12-02: sent bytes froze after a switch).
   /// Quick picks in a row restart once.
   void reopenMic() {
-    if (!on) return;
+    if (!on && !_recovering && !starting) return;
     _reopen?.cancel();
     _reopen = Timer(const Duration(milliseconds: 500), () async {
-      if (!on || _recovering) return;
+      if (_recovering || starting) return reopenMic(); // busy reconnecting: right after it
+      if (!on) return;
       _recovering = true;
       final wasMuted = muted;
-      Diag.log('voice', 'reopen');
+      Diag.log('voice', 'reopen', {'mic': Settings.shared.mic.isEmpty ? 'system' : Settings.shared.mic});
       try {
         await stop(quiet: true);
         if (_wanted) await start(quiet: true);

@@ -1335,7 +1335,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final fitSpeed = _speedFrom(s.prov, roomAt);
     if (fitSpeed != _baseRate) {
       _baseRate = fitSpeed;
-      if (!(_rateTimer?.isActive ?? false)) player.setRate(_baseRate);
+      if (!(_rateTimer?.isActive ?? false)) _setRate(_baseRate);
     }
     if (diff.abs() > 0.3 && DateTime.now().difference(_followSaid) > const Duration(seconds: 5)) {
       _followSaid = DateTime.now();
@@ -1376,10 +1376,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Small drift: catch up by playing a touch faster or slower instead of a jumpy seek.
       final speed = (diff.abs() * 0.5).clamp(0.03, diff.abs() > 1 ? 0.25 : 0.15);
       _rateTimer?.cancel();
-      player.setRate(_baseRate * (1 + (diff > 0 ? speed : -speed)));
-      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / speed * 1000).round().clamp(200, 8000)), () => player.setRate(_baseRate));
+      _setRate(_baseRate * (1 + (diff > 0 ? speed : -speed)));
+      _rateTimer = Timer(Duration(milliseconds: (diff.abs() / speed * 1000).round().clamp(200, 8000)), () => _setRate(_baseRate));
     }
   }
+
+  /// A speed near the usual one is played as it is, without mpv keeping the pitch: for that mpv cuts
+  /// the sound into pieces at the usual speed and jumps between them, and the film removal, which
+  /// reads the film evenly, took 0.3 dB out of the microphone instead of 4-12 (23.12: ACDN at 0.999
+  /// to match CCDN). A tenth of a percent can't be heard; the 4% between KINOGO and the others
+  /// makes the pitch the same as at the friend's.
+  void _setRate(double rate) {
+    final p = player.platform;
+    if (p is NativePlayer) {
+      final keep = (rate - 1).abs() > 0.05;
+      if (keep != _keepsPitch) {
+        _keepsPitch = keep;
+        unawaited(p.setProperty('audio-pitch-correction', keep ? 'yes' : 'no'));
+      }
+    }
+    unawaited(player.setRate(rate));
+  }
+
+  /// mpv's own default is to keep the pitch.
+  bool _keepsPitch = true;
 
   /// The speed this player keeps while following the room (see [_applyRemote]).
   double _baseRate = 1.0;
@@ -1600,7 +1620,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if ((!party.active || party.leader) && _baseRate != 1.0) {
         _baseRate = 1.0;
         _rateTimer?.cancel();
-        player.setRate(1.0);
+        _setRate(1.0);
       }
     });
     final s = party.state;

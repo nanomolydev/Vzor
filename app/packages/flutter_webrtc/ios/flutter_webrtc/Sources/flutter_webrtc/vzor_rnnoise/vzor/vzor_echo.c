@@ -68,8 +68,9 @@ double vzor_echo_test_now = 0;
 #define LEAD 0.15
 /* The canceller's span. The reference is moved to just before the echo (see the delay estimate
  * below), so it models only the room's tail: 0.8 s with the delay inside it took a minute to learn
- * on Android and again after each pause (the sound's way through the phone changes then, 20.12). */
-#define TAIL 0.4
+ * on Android and again after each pause (the sound's way through the phone changes then, 20.12).
+ * A shorter tail follows the lost samples sooner (23.12: 0.25 took out 1-3 dB more than 0.4). */
+#define TAIL 0.25
 /* A clock not heard from for this long: the film counts as stopped (no reference). */
 #define STALE 2.0
 #define MAX_FRAME 960
@@ -317,6 +318,7 @@ static void reference(double from, double step, float gain, float* out, int n) {
  * its reference, so a fixed delay longer than a fast phone's roundtrip would cancel nothing.
  * With no new speaker audio for SP_STALE frames the old ring isn't used. */
 #define SP_RING_MS 1500
+#define SP_TAIL 0.4
 #define SP_DELAY_MS 0
 #define SP_STALE 30
 #define SP_RING_CAP (48000 * SP_RING_MS / 1000)
@@ -373,7 +375,7 @@ void vzor_speaker_cancel(float* x, int frames, int rate) {
 
     if (!mdf_sp || fresh || mdf_sp_rate != rate || mdf_sp_frames != frames) {
         if (mdf_sp) speex_echo_state_destroy(mdf_sp);
-        mdf_sp = speex_echo_state_init(frames, (int)(rate * TAIL));
+        mdf_sp = speex_echo_state_init(frames, (int)(rate * SP_TAIL));
         speex_echo_ctl(mdf_sp, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);
         mdf_sp_rate = rate;
         mdf_sp_frames = frames;
@@ -388,7 +390,162 @@ void vzor_speaker_cancel(float* x, int frames, int rate) {
         x[i] = out[i];
 }
 
+/* Lost microphone samples. Some phones lose pieces of the microphone's sound while the film plays (23.12,
+ * TECNO: 2..7 ms about once a second, 47808 samples a second instead of 48000). After each the film
+ * in the microphone comes that much earlier than the canceller learnt, and it took out 0.3 dB instead
+ * of 12-20. The lost length is found by comparing the microphone with the echo the canceller
+ * expects (the same but for the shift), and as many samples are put into the canceller's
+ * input and left out of its output: what it has learnt and the film's own past both stay true. */
+#define TRK_MIN 0.55f  /* a match this good at least */
+#define TRK_DEC 4      /* compared at a quarter of the rate */
+#define TRK_N 8192     /* full-rate samples kept, a power of two */
+#define TRK_MS 9       /* the longest loss looked for */
+#define TRK_WIN 5760   /* full-rate samples compared: 120 ms at 48 kHz */
+static float trk_mic[TRK_N], trk_echo[TRK_N];
+static unsigned trk_at = 0;
+static int trk_tick = 0, trk_last = 0, trk_found = 0;
+static long long st_lost = 0; /* samples put back since the last stats */
+
+static void trk_clear(void) {
+  memset(trk_mic, 0, sizeof(trk_mic));
+  memset(trk_echo, 0, sizeof(trk_echo));
+  trk_tick = trk_last = trk_found = 0;
+}
+
+static float trk_corr(const float* a, const float* b, int n, int lag) {
+  /* a: the microphone, b: the echo; lag > 0: the microphone is ahead (it lost that much). */
+  double ab = 0, aa = 1, bb = 1;
+  for (int i = 0; i < n; i++) {
+    float u = a[i], v = b[i + lag];
+    ab += u * v;
+    aa += u * u;
+    bb += v * v;
+  }
+  return (float)(ab / sqrt(aa * bb));
+}
+
+/* One canceller frame's microphone and expected echo; sets trk_found to the samples lost. */
+static void trk_frame(const short* mic, const short* echo_out, int n, int rate) {
+  static float pm = 0, pe = 0;
+  for (int i = 0; i < n; i++) {
+    float m = mic[i], e = (float)mic[i] - echo_out[i];
+    unsigned k = trk_at++ & (TRK_N - 1);
+    /* Differences: the low end alone would make every shift look alike. */
+    trk_mic[k] = m - pm;
+    trk_echo[k] = e - pe;
+    pm = m;
+    pe = e;
+  }
+  if (++trk_tick % 3) return;
+  int span = rate * TRK_MS / 1000 / TRK_DEC, w = TRK_WIN / TRK_DEC;
+  if ((w + span + 2) * TRK_DEC > TRK_N) return;
+  static float a[TRK_N / TRK_DEC], b[TRK_N / TRK_DEC];
+  int total = w + span + 1;
+  unsigned from = trk_at - (unsigned)(total * TRK_DEC);
+  for (int i = 0; i < total; i++) {
+    float u = 0, v = 0;
+    for (int j = 0; j < TRK_DEC; j++) {
+      unsigned k = (from + i * TRK_DEC + j) & (TRK_N - 1);
+      u += trk_mic[k];
+      v += trk_echo[k];
+    }
+    a[i] = u;
+    b[i] = v;
+  }
+  /* The microphone's window ends [span] before now, so the echo's later samples are there. */
+  float here = trk_corr(a, b, w, 0), best = here;
+  int lag = 0;
+  for (int L = 2; L <= span; L++) {
+    float c = trk_corr(a, b, w, L);
+    if (c > best) {
+      best = c;
+      lag = L;
+    }
+  }
+  if (lag < 2 || best < TRK_MIN || best < here * 1.3f + 0.05f) {
+    trk_last = 0;
+    return;
+  }
+  if (abs(lag - trk_last) > 1) { /* the same twice in a row */
+    trk_last = lag;
+    return;
+  }
+  trk_last = 0;
+  /* To the sample. */
+  float fb = -1;
+  int fine = lag * TRK_DEC;
+  unsigned f0 = trk_at - (unsigned)((w + span) * TRK_DEC);
+  for (int L = (lag - 1) * TRK_DEC; L <= (lag + 1) * TRK_DEC; L++) {
+    double c = 0;
+    for (int i = 0; i < w * TRK_DEC; i++) c += trk_mic[(f0 + i) & (TRK_N - 1)] * trk_echo[(f0 + i + L) & (TRK_N - 1)];
+    if (c > fb || L == (lag - 1) * TRK_DEC) {
+      fb = (float)c;
+      fine = L;
+    }
+  }
+  trk_found = fine;
+}
+
+static void film_frame(float* x, int frames, int rate);
+
+/* The canceller's frames, with the lost samples put back: [q_in] waits for a whole frame, [q_out]
+ * gives back exactly as many samples as came (one frame later). */
+#define Q_CAP 8192
+static float q_in[Q_CAP], q_out[Q_CAP];
+static int q_in_n = 0, q_out_n = 0, q_frames = 0;
+static long long q_seen = 0;            /* samples put into q_in */
+static long long q_done = 0;            /* samples the canceller gave back */
+static long long q_skip_at = 0;
+static int q_skip = 0;                  /* of them, from q_skip_at on, to leave out */
+
 void vzor_film_cancel(float* x, int frames, int rate) {
+  if (!mu_ready || !file || frames <= 0 || frames > MAX_FRAME) {
+    q_frames = 0;
+    film_frame(x, frames, rate);
+    return;
+  }
+  if (q_frames != frames) {
+    q_frames = frames;
+    q_in_n = 0;
+    q_out_n = frames;
+    memset(q_out, 0, sizeof(float) * frames);
+    q_seen = q_done = 0;
+    q_skip = 0;
+    trk_clear();
+  }
+  if (trk_found > 0 && q_skip == 0) {
+    int d = trk_found;
+    float from = q_in_n > 0 ? q_in[q_in_n - 1] : x[0];
+    for (int i = 0; i < d; i++) q_in[q_in_n++] = from + (x[0] - from) * (i + 1) / (d + 1);
+    q_skip_at = q_seen;
+    q_skip = d;
+    q_seen += d;
+    st_lost += d;
+    trk_clear();
+  }
+  memcpy(q_in + q_in_n, x, sizeof(float) * frames);
+  q_in_n += frames;
+  q_seen += frames;
+  while (q_in_n >= frames) {
+    float y[MAX_FRAME];
+    memcpy(y, q_in, sizeof(float) * frames);
+    q_in_n -= frames;
+    memmove(q_in, q_in + frames, sizeof(float) * q_in_n);
+    film_frame(y, frames, rate);
+    for (int i = 0; i < frames; i++, q_done++) {
+      if (q_skip > 0 && q_done >= q_skip_at) {
+        q_skip--;
+        continue;
+      }
+      q_out[q_out_n++] = y[i];
+    }
+  }
+  memcpy(x, q_out, sizeof(float) * frames);
+  q_out_n -= frames;
+  memmove(q_out, q_out + frames, sizeof(float) * q_out_n);
+}
+
+static void film_frame(float* x, int frames, int rate) {
   st_calls++;
   memset(ref_was, 0, sizeof(ref_was));
   st_rate = rate;
@@ -513,6 +670,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     }
   }
   speex_echo_cancellation(mdf, in, filmref, out);
+  if (playing) trk_frame(in, out, frames, rate);
   if (pp && playing) speex_preprocess_run(pp, out);
   for (int i = 0; i < frames; i++) {
     x[i] = out[i];
@@ -556,6 +714,8 @@ int vzor_film_stats(double* out, int n) {
   v[14] = st_lag;
   v[15] = st_conf;
   v[16] = st_calls > 0 && st_frames > 0 ? 100.0 * st_clip / ((double)st_calls * st_frames) : 0;
+  v[17] = st_rate > 0 ? 1000.0 * st_lost / st_rate : 0;
+  st_lost = 0;
   st_calls = st_used = 0;
   st_clip = 0;
   st_ref = st_mic = 0;

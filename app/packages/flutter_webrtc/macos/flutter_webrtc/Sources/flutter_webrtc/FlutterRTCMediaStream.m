@@ -8,6 +8,10 @@
 #import "LocalVideoTrack.h"
 #import "LocalAudioTrack.h"
 
+#if TARGET_OS_OSX
+void VzorPickMicrophone(NSString* uid);
+#endif
+
 @implementation RTCMediaStreamTrack (Flutter)
 
 - (id)settings {
@@ -760,7 +764,9 @@ typedef void (^NavigatorUserMediaSuccessCallback)(RTCMediaStream* mediaStream);
   NSArray* inputDevices = [audioDeviceModule inputDevices];
   for (RTCIODevice* device in inputDevices) {
     if ([deviceId isEqualToString:device.deviceId]) {
-      [audioDeviceModule setInputDevice:device];
+      /* Vzor: set on the engine itself when it starts (VzorMicPicker); the library's own choice is
+       * ignored with Apple's voice processing and fails without it. "default": the system's one. */
+      VzorPickMicrophone([deviceId isEqualToString:@"default"] ? nil : deviceId);
       if (result)
         result(nil);
       return;

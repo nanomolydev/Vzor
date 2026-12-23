@@ -71,17 +71,39 @@ class Aligner {
     return wide.$2.sublist(i, min(i + n, wide.$2.length));
   }
 
+  /// Values a part may lack and still be whole (a frame or two at its ends).
+  static const _short = 6;
+
   static Future<List<double>> _loudnessSplit(AlignSource s, double from, double secs, int parts) async {
     final each = secs / parts;
     final got = await Future.wait([for (var i = 0; i < parts; i++) _loudness(s, from + i * each, each)]);
-    // Each in its own place (10 values a second); a part that came short leaves silence (-90 dB,
-    // the floor [AlignMath.shape] clamps to anyway) rather than moving the parts after it.
-    final n = (secs * 10).round();
+    // One that came short is read once more, from 12 s earlier: a source's list can begin a piece late.
+    const early = 12.0;
+    await Future.wait([
+      for (var i = 0; i < parts - 1; i++)
+        if (got[i].isNotEmpty && got[i].length < each * 10 - _short && from + i * each >= early)
+          _loudness(s, from + i * each - early, each + early).then((again) {
+            if (again.length >= (each + early) * 10 - _short) got[i] = again.sublist((early * 10).round());
+          })
+    ]);
+    return join(got, secs);
+  }
+
+  /// The parts read at once, each in its own place (10 values a second); what is missing is silence (-90 dB,
+  /// the floor [AlignMath.shape] clamps to anyway). A part before the last that came short is left out
+  /// whole: it may lack its start as well as its end. One without its first 7 s was put at its start,
+  /// and the room went 7 s apart, sure of it (0.85, 23.12). The last may end with the film.
+  static List<double> join(List<List<double>> got, double secs) {
+    final parts = got.length, each = secs / parts, n = (secs * 10).round();
     final out = List<double>.filled(n, -90.0);
     var last = 0;
     for (var i = 0; i < parts; i++) {
       final at = (i * each * 10).round();
       final p = got[i];
+      if (i < parts - 1 && p.isNotEmpty && p.length < each * 10 - _short) {
+        Diag.log('align', 'part-short', {'part': i, 'got': p.length / 10, 'of': each.round()});
+        continue;
+      }
       for (var j = 0; j < p.length && at + j < n; j++) {
         out[at + j] = p[j];
       }
@@ -249,6 +271,17 @@ class Fit {
   double map(double at) => y + (at - x) * speed;
   double shiftAt(double at) => map(at) - at;
   Fit get inverse => Fit(y, x, 1 / speed, r, next);
+
+  /// At speed 1 when an [earlier] measure 5 minutes or more away has the same shift: one short line can't tell
+  /// 1.001 from 1, and held at 0.999 a film was 0.6 s off ten minutes after its measure (23.12).
+  Fit steadied(List<Fit> earlier) {
+    if (speed == 1 || (speed - 1).abs() > 0.002) return this;
+    for (final o in earlier) {
+      if (o.r < 0 || (x - o.x).abs() < 300) continue;
+      if (((y - o.y) / (x - o.x) - 1).abs() < 0.0004) return Fit(x, y, 1, r, next);
+    }
+    return this;
+  }
 
   /// How far the peak stands out from the best place 3 s or more away from it. Two dubs share only
   /// music and noises: with 60 s lines the right place gave 0.25-0.3 on real lines, unrelated sound

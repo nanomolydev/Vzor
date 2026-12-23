@@ -836,6 +836,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (_playingProv != to) got = null; // the player changed while measuring
     Fit? take;
+    // Sure, but seconds away from what this very viewing measured before: an ad or a cut, or a misread
+    // line (23.12, 7 s). Taken when the next measure, started at once, says the same.
+    final jump = got != null && before != null && _checked.contains(k) && (got.map(at) - before.map(at)).abs() > 1.5;
+    if (got != null && got.clear && jump && !(_unsure[k] ?? const <Fit>[]).any(got.agrees)) {
+      Diag.log('align', 'jump', {'fit': '$got', 'was': '$before'});
+      final un = _unsure[k] ??= [];
+      un.add(got);
+      if (un.length > 4) un.removeAt(0);
+      _measureFailed[k] = DateTime.now().add(const Duration(seconds: 2));
+      return null;
+    }
     if (got != null && got.clear) {
       take = got;
     } else if (got != null && got.likely) {
@@ -859,6 +870,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return null;
     }
     if (!mounted || ep != episode.id) return null;
+    take = take.steadied(_fits[k] ?? const []);
     Diag.log('align', 'taken', {'fit': '$take', 'shift': (take.shiftAt(at) * 10).round() / 10, 'was': before?.toString()});
     _addFit(k, take);
     _addFit(_offKey(to, from), take.inverse);

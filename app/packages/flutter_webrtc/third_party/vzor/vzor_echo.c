@@ -166,7 +166,11 @@ int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() -
 #define COUPLE_VOICE 0.01f /* dB a frame: this far over it is most likely a voice */
 #define COUPLE_UP 0.04f
 #define COUPLE_DOWN 0.015f
-#define LEFT_DOWN 0.003f
+/* How much of the film is left is learnt slowly upwards: a voice lets everything through for a second
+ * or two, and taking that for "the film is not removed" shut the voice off in the middle of a phrase. */
+#define LEFT_DOWN 0.01f
+#define LEFT_UP 0.005f
+#define LEFT_MIN -30
 static float couple = -10, left = 0, ref_peak = 0, mic_db = 0, out_db = 0;
 static int film_hold = 0;
 static volatile float margin = 100;
@@ -198,9 +202,9 @@ static void margin_update(double ein, double eref, double eout, int frames, int 
     /* Only frames that are the film's alone tell what is left of it. */
     if (mic_db < ref_peak + couple + 6 && mic_db > 30) {
       float l = out_db - mic_db;
-      left += (l - left) * (l < left ? LEFT_DOWN : 0.1f);
+      left += (l - left) * (l < left ? LEFT_DOWN : LEFT_UP);
       if (left > 0) left = 0;
-      if (left < -20) left = -20;
+      if (left < LEFT_MIN) left = LEFT_MIN;
     }
   }
   margin = out_db - (ref_peak + couple + left);

@@ -323,6 +323,8 @@ class Voice extends ChangeNotifier {
     final out = <String, Object?>{'peer': peer.length > 8 ? peer.substring(0, 8) : peer, 'muted': muted};
     for (final r in stats) {
       final v = r.values;
+      // The link itself: the ping in seconds of the pair in use.
+      if (r.type == 'candidate-pair' && v['nominated'] == true && v['currentRoundTripTime'] != null) out['rtt'] = v['currentRoundTripTime'];
       if ((v['kind'] ?? v['mediaType']) != 'audio') continue;
       switch (r.type) {
         case 'media-source':
@@ -335,6 +337,9 @@ class Voice extends ChangeNotifier {
           out['gotBytes'] = v['bytesReceived'];
           out['gotLevel'] = v['audioLevel'];
           out['gotEnergy'] = v['totalAudioEnergy'];
+          out['lost'] = v['packetsLost'];
+          out['jitter'] = v['jitter'];
+          out['concealed'] = v['concealedSamples'];
       }
     }
     out['tracks'] = [for (final t in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) t.enabled];

@@ -39,7 +39,7 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
  * so nothing clicks. With no film [others] sinks back within some seconds. */
 #define GATE_OPEN 3      /* 30 ms */
 #define GATE_HANG 50     /* 500 ms */
-#define GATE_ABOVE 8.0f  /* dB over the film's voices to open */
+#define GATE_ABOVE 5.0f  /* dB over the film's voices to open */
 #define GATE_KEEP 2.0f   /* dB over them to stay open */
 #define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
 static float others = GATE_MIN;
@@ -47,11 +47,12 @@ static int gate_run = 0, gate_hang = 0;
 static float gain = 0, gain_to = 0;
 static int clear_hang = 0; /* frames a clear voice still counts as such */
 
-/* A voice must stand this much above what the film alone would sound like at the microphone. With 10 a
- * voice as loud as the film there was heard 14% of the time, with 6 43%, and the film alone still
- * never scored as speech (23.12, a phone at full volume). */
-#define OWN_ABOVE 6.0f
-#define CLEAR_ABOVE 14.0f /* and this much to go without GTCRN */
+/* A voice must stand this much above what the film alone would sound like at the microphone. On a real
+ * talk over a film (23.12) loud words were let through 16% of the time with 6 and the old LEFT_UP,
+ * 96% with these; the film alone opens the gate a little more often, so talking needs SCORE_ABOVE. */
+#define OWN_ABOVE 4.0f
+#define CLEAR_ABOVE 8.0f  /* this much to go without GTCRN */
+#define SCORE_ABOVE 12.0f /* and this much to count as talking (the film is turned down, or paused) */
 
 static void gate_update(float p, float db, int own) {
   float need = others + GATE_ABOVE;
@@ -209,7 +210,7 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   float p = rnnoise_process_frame(st, out, in);
   float over = vzor_film_margin();
   int own = over > OWN_ABOVE;
-  if (p > 0.5f && db > 40.0f && own) {
+  if (p > 0.5f && db > 40.0f && over > SCORE_ABOVE) {
     if (run > 0 && db >= run_peak - HOLD_DB) {
       run++;
       if (db > run_peak) run_peak = db;

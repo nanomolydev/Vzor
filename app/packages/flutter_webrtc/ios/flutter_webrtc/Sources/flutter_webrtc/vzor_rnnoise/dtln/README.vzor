@@ -1,0 +1,5 @@
+DTLN-aec, a neural echo canceller (https://github.com/breizhn/DTLN-aec, MIT, see LICENSE), the 128-unit
+model from pretrained_models, its weights turned into text by gen.py (8 bits a weight):
+  python gen.py dtln_aec_128_1.tflite dtln_aec_128_2.tflite dtln_model.inc
+The network itself is written out in ../vzor/vzor_dtln.c. Checked against the same steps in numpy with
+the full weights on 40 s of a call: the difference is 36 dB under the voice.

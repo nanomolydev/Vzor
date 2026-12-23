@@ -12,6 +12,7 @@
 #include "../speex/preprocess.inc"
 
 #include "vzor_echo.h"
+#include "vzor_dtln.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -196,6 +197,7 @@ void vzor_film_open(const char* path, int rate) {
   ensure_lock();
   if (path) room_load(path);
   /* Its tables take longer than a frame of the microphone may. */
+  if (path) vzor_dtln_load();
   if (path && !sy_fft_on) {
     spx_drft_init(&sy_fft, SY_FFT);
     sy_fft_on = 1;
@@ -333,7 +335,10 @@ static unsigned char left_was[LEFT_WIN]; /* 0..39: -39..0 dB */
 static int left_i = 0;
 static volatile float margin = 100;
 
+static volatile int net_on = 0;
 float vzor_film_margin(void) { return margin; }
+/* How loud the voice is that the neural canceller found under the film, dB; below 0: it isn't at work. */
+float vzor_film_voice(void) { return net_on ? vzor_dtln_level() : -1; }
 float vzor_film_left(void) { return left; }
 
 /* The last frame's reference, for the test recording (silence where there was none). */
@@ -929,6 +934,7 @@ static void trk_frame(const short* mic, const short* echo_out, int n, int rate) 
 }
 
 static void film_frame(float* x, int frames, int rate);
+static void film_net(float* x, int frames, int rate);
 
 /* The canceller's frames, with the lost samples put back: [q_in] waits for a whole frame, [q_out]
  * gives back exactly as many samples as came (one frame later). */
@@ -943,6 +949,7 @@ static int q_skip = 0;                  /* of them, from q_skip_at on, to leave 
 void vzor_film_cancel(float* x, int frames, int rate) {
   if (!mu_ready || !file || frames <= 0 || frames > MAX_FRAME) {
     q_frames = 0;
+    net_on = 0;
     film_frame(x, frames, rate);
     return;
   }
@@ -973,7 +980,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     memcpy(y, q_in, sizeof(float) * frames);
     q_in_n -= frames;
     memmove(q_in, q_in + frames, sizeof(float) * q_in_n);
-    film_frame(y, frames, rate);
+    film_net(y, frames, rate);
     for (int i = 0; i < frames; i++, q_done++) {
       if (q_skip > 0 && q_done >= q_skip_at) {
         q_skip--;
@@ -985,6 +992,30 @@ void vzor_film_cancel(float* x, int frames, int rate) {
   memcpy(x, q_out, sizeof(float) * frames);
   q_out_n -= frames;
   memmove(q_out, q_out + frames, sizeof(float) * q_out_n);
+}
+
+/* The neural canceller after this one (vzor_dtln.c): what it gets, and whether its voice goes out. */
+static float net_in[MAX_FRAME];
+static float net_echo[MAX_FRAME]; /* the film as the canceller found it there */
+static float net_want = 0;
+/* The film's sound for it, this much ahead: it tells best with the film 30-60 ms before its echo. */
+#define NET_AHEAD 0.06
+static float net_ref[MAX_FRAME];
+
+static void film_net(float* x, int frames, int rate) {
+  if (!vzor_dtln_ready(rate)) {
+    net_on = 0;
+    film_frame(x, frames, rate);
+    return;
+  }
+  memcpy(net_in, x, sizeof(float) * frames);
+  net_want = 0;
+  memset(net_ref, 0, sizeof(net_ref));
+  memset(net_echo, 0, sizeof(net_echo));
+  film_frame(x, frames, rate);
+  /* Always through it while there is a film, so that the voice doesn't jump in time as it stops. */
+  vzor_dtln_process(net_in, net_echo, net_ref, x, frames, rate, net_want);
+  net_on = net_want > 0;
 }
 
 static void film_frame(float* x, int frames, int rate) {
@@ -1038,6 +1069,7 @@ static void film_frame(float* x, int frames, int rate) {
     }
     sy_move = 0;
     reference(rpos, step, gain_at(now - GAIN_LATE), ref, frames);
+    reference(rpos + NET_AHEAD * file_rate, step, gain_at(now - GAIN_LATE), net_ref, frames);
     rpos += step * frames;
     rpos_seen = rpos;
   } else {
@@ -1168,6 +1200,13 @@ static void film_frame(float* x, int frames, int rate) {
       room_ask = 2;
     }
   }
+  /* To the network goes what the canceller leaves, not pressed down: it tells the voice from it better
+   * (voice against the rest 15 dB, 13.4 with it pressed down first; 23.12). */
+  for (int i = 0; i < frames; i++) {
+    net_in[i] = out[i];
+    net_echo[i] = (float)in[i] - out[i];
+  }
+  net_want = 1;
   if (pp && playing) speex_preprocess_run(pp, out);
   for (int i = 0; i < frames; i++) {
     x[i] = out[i];

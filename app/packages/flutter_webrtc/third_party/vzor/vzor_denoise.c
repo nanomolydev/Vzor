@@ -75,6 +75,18 @@ static int clear_hang = 0; /* frames a clear voice still counts as such */
 static unsigned char dense[DENSE_WIN];
 static int dense_i = 0, dense_n = 0;
 
+/* Behind the neural canceller (vzor_dtln.c) no more guessing is needed: with the film alone its output
+ * is 0-27 dB (99% of the time, two films' loud parts), a quiet voice beside the phone is 36 (23.12). */
+#define NET_ABOVE 30.0f
+#define NET_OPEN 2
+static int net_run = 0;
+static void gate_net(float level) {
+  net_run = level > NET_ABOVE ? net_run + 1 : 0;
+  if (net_run >= NET_OPEN) gate_hang = FILM_HANG;
+  else if (gate_hang > 0) gate_hang--;
+  gain_to = gate_hang > 0 ? 1.0f : 0.0f;
+}
+
 static void gate_update(float p, float db, float over) {
   int film = over < 99, own = over > OWN_ABOVE;
   float need = others + GATE_ABOVE;
@@ -258,7 +270,8 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   for (int i = 0; i < RN_FRAME; i++) e += in[i] * in[i];
   float db = 10.0f * log10f(e / RN_FRAME + 1.0f);
   float p = rnnoise_process_frame(st, out, in);
-  float over = vzor_film_margin();
+  float net = vzor_film_voice();
+  float over = net >= 0 ? net - NET_ABOVE : vzor_film_margin();
   int risen = vzor_film_risen() && over < 99;
   if (!risen && p > 0.5f && db > (over < 99 ? FILM_MIN : 40.0f) && over > SCORE_ABOVE) {
     if (run > 0 && db >= run_peak - HOLD_DB) {
@@ -286,7 +299,8 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   int blind = vzor_film_blind();
   if (blind) score = 0; /* may be the film itself: it paused itself so */
   voice = score > 1 ? 1.0f : score;
-  gate_update(p, db, over);
+  if (net >= 0) gate_net(net);
+  else gate_update(p, db, over);
   /* The film stands still (its sound has died away too): nothing of it to keep out, so the voice goes
    * out whole, with the noise and the other person taken out only (23.12, asked for by ear). */
   static int still = 0;
@@ -302,9 +316,22 @@ void vzor_denoise_process(float* x, int frames, int rate) {
    * and nearly all of it above 1 kHz, with no film playing (23.12, a phone's recording). GTCRN
    * keeps the rest: noise, and what is left of the film. */
   if (still > FREE_AFTER) clear_hang = 30;
+  else if (net >= 0) clear_hang = 30;
   else if (over > CLEAR_ABOVE && p > 0.5f && db > others + GATE_ABOVE) clear_hang = 30;
   else if (clear_hang > 0) clear_hang--;
 
+  /* The neural canceller's voice goes past RNNoise: it is clean of noise already, and RNNoise took 3 dB
+   * of its clearness away (23.12). As late as RNNoise makes it (two frames), so that nothing jumps when
+   * the film stops. */
+  static float late[3 * RN_FRAME];
+  static float past = 0;
+  memmove(late, late + RN_FRAME, sizeof(float) * 2 * RN_FRAME);
+  memcpy(late + 2 * RN_FRAME, in, sizeof(in));
+  for (int i = 0; i < RN_FRAME; i++) {
+    past += net >= 0 ? 1.0f / RN_FRAME : -1.0f / RN_FRAME;
+    past = past > 1 ? 1 : past < 0 ? 0 : past;
+    out[i] = late[i] * past + out[i] * (1 - past);
+  }
   if (enabled) {
     if (frames == RN_FRAME) {
       memcpy(x, out, sizeof(out));

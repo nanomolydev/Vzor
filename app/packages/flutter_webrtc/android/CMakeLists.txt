@@ -10,6 +10,7 @@ add_library(vzor_denoise SHARED
   ${VZ}/vzor_denoise.c
   ${VZ}/vzor_echo.c
   ${VZ}/vzor_gtcrn.c
+  ${VZ}/vzor_dtln.c
   ${RN}/src/denoise.c
   ${RN}/src/rnn.c
   ${RN}/src/pitch.c

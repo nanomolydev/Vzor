@@ -7,6 +7,7 @@ add_library(vzor_denoise STATIC
   ${VZOR_DIR}/vzor_denoise.c
   ${VZOR_DIR}/vzor_echo.c
   ${VZOR_DIR}/vzor_gtcrn.c
+  ${VZOR_DIR}/vzor_dtln.c
   ${VZOR_RN}/src/denoise.c
   ${VZOR_RN}/src/rnn.c
   ${VZOR_RN}/src/pitch.c

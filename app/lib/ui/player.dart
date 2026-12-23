@@ -1209,8 +1209,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final v = Voice.shared;
     // This one's own voice ducks the film too: without it the voice gate (vzor_denoise.c) let a voice
     // over the film through only now and then (20.12, c29bac2).
-    _duckTo(Settings.shared.duck && v.on && v.anyoneTalking ? 60 : 100);
+    final can = Settings.shared.duck && v.on;
+    if (can && v.anyoneTalking) {
+      _duckHold?.cancel();
+      _duckHold = null;
+      _duckTo(50);
+    } else if (can && _fadeTarget < 100) {
+      // Quiet for as long as the talk goes on: turned up between phrases, the film was loud again in the
+      // first half a second of each, and that is what the others heard under the voice (23.12).
+      _duckHold ??= Timer(const Duration(milliseconds: 1800), () {
+        _duckHold = null;
+        if (mounted && !Voice.shared.anyoneTalking) _duckTo(100);
+      });
+    } else {
+      _duckHold?.cancel();
+      _duckHold = null;
+      _duckTo(100);
+    }
   }
+
+  Timer? _duckHold;
 
   void _duckTo(double target) {
     if (_fade != null && _fadeTarget == target) return;
@@ -1853,6 +1871,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _resyncTimer?.cancel();
     _endTimer?.cancel();
     Voice.shared.removeListener(_onVoice);
+    _duckHold?.cancel();
     StreamResolver.late.removeListener(_lateSources);
     VeonClient.probed.removeListener(_lateSources);
     DownloadCenter.shared.removeListener(_onDownloads);

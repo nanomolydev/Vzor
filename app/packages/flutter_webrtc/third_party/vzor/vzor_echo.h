@@ -45,6 +45,7 @@ int vzor_film_risen(void);
 float vzor_film_margin(void);
 /* What the canceller leaves of the film, dB (0: all of it). Capture thread only. */
 float vzor_film_left(void);
+float vzor_film_voice(void);
 /// The film's sound the last capture frame was compared with (its length is that frame's).
 const float* vzor_film_ref(void);
 int vzor_film_stats(double* out, int n);

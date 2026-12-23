@@ -76,6 +76,9 @@ plutil -replace CFBundleIdentifier -string com.nanomolydev.vzor "$NEW/Contents/I
 plutil -replace 'com\.apple\.security\.temporary-exception\.files\.home-relative-path\.read-write' \
   -json '["/Library/Containers/com.kinogo.kinogo/"]' "$OUT/entitlements.plist"
 [ -z "$BUILD_NATIVE" ] || cp "$HOME/.cache/vzor-mac/Vzor" "$NEW/Contents/MacOS/Vzor"
+# The executable keeps its build id: macOS ties the right to reach the local network to it.
+# VZOR_UUID_FROM: another executable to take the id from.
+python3 -I tools/mac-uuid.py "${VZOR_UUID_FROM:-$APP/Contents/MacOS/Vzor}" "$NEW/Contents/MacOS/Vzor"
 rm -rf "$NEW/Contents/Frameworks/App.framework"
 ditto "$OUT/App.framework" "$NEW/Contents/Frameworks/App.framework"
 # Signed again as Xcode does (ad hoc), with the app's rights: without its sandbox it would look for

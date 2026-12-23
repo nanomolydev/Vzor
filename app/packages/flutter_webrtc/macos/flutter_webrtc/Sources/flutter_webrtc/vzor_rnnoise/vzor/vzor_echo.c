@@ -415,7 +415,9 @@ void vzor_speaker_cancel(float* x, int frames, int rate) {
  * of 12-20. The lost length is found by comparing the microphone with the echo the canceller
  * expects (the same but for the shift), and as many samples are put into the canceller's
  * input and left out of its output: what it has learnt and the film's own past both stay true. */
-#define TRK_MIN 0.55f  /* a match this good at least */
+#ifndef TRK_MIN
+#define TRK_MIN 0.40f  /* a match this good at least */
+#endif
 #define TRK_DEC 4      /* compared at a quarter of the rate */
 #define TRK_N 8192     /* full-rate samples kept, a power of two */
 #define TRK_MS 9       /* the longest loss looked for */
@@ -443,12 +445,235 @@ static float trk_corr(const float* a, const float* b, int n, int lag) {
   return (float)(ab / sqrt(aa * bb));
 }
 
-/* One canceller frame's microphone and expected echo; sets trk_found to the samples lost. */
+/* The canceller as it was while it removed the film well. A loud voice over the film (or the film turned
+ * down under it) can lead the canceller astray: it added the film instead of taking it out, SpeexDSP
+ * then wiped it, and it learnt anew for some 4 s, the film heard whole at the end of a phrase (23.12),
+ * while what it knew before fitted again two seconds later. So the copy runs along: when it takes out
+ * more than the canceller does, the canceller goes on from it. Lost samples are looked for with it too.
+ * The copy in use is at least half a second older than the newest, so that a slip that has just
+ * begun is not in it. */
+#ifndef KEEP_AT
+#define KEEP_AT 0.16f /* what is left, to keep a copy: -8 dB */
+#endif
+static float *keep_good = NULL, *keep_next = NULL;
+#ifndef KEEP_BETTER
+#define KEEP_BETTER 1.26 /* 1 dB */
+#endif
+static int st_back = 0; /* times gone back to the copy, for the stats */
+static int keep_len = 0, keep_have = 0, keep_age = 0;
+static double keep_in = 0, keep_out = 0;
+
+static void keep_drop(void) {
+  keep_have = keep_age = 0;
+  keep_in = keep_out = 0;
+}
+
+/* After a canceller frame: its energies; moves the copies on. */
+static void keep_frame(double ein, double eout) {
+  int len = mdf->window_size * mdf->M;
+  if (keep_len != len) {
+    free(keep_good);
+    free(keep_next);
+    keep_good = malloc(sizeof(float) * len);
+    keep_next = malloc(sizeof(float) * len);
+    keep_len = keep_good && keep_next ? len : 0;
+    keep_drop();
+    if (!keep_len) return;
+  }
+  keep_in = keep_in * 0.95 + ein * 0.05;
+  keep_out = keep_out * 0.95 + eout * 0.05;
+  if (++keep_age < 50 || keep_in < 1e5 || keep_out > keep_in * KEEP_AT) return;
+  if (keep_have > 0) {
+    float* t = keep_good;
+    keep_good = keep_next;
+    keep_next = t;
+  }
+  memcpy(keep_next, mdf->foreground, sizeof(float) * len);
+  if (keep_have < 2) keep_have++;
+  keep_age = 0;
+}
+
+static void keep_restore(void) {
+  if (keep_have < 2) return;
+  memcpy(mdf->foreground, keep_good, sizeof(float) * keep_len);
+  memcpy(mdf->W, keep_good, sizeof(float) * keep_len);
+  mdf->Davg1 = mdf->Davg2 = 0;
+  mdf->Dvar1 = mdf->Dvar2 = 0;
+  mdf->screwed_up = 0;
+}
+
+/* The film comes back from a pause (a jump, a new file) that many ms later or earlier than before: the
+ * player's sound starts with a delay of its own each time (+27, +30, +36, +72 ms in one call, 23.12).
+ * What was learnt holds but for that shift (0.94 alike with it, 0 without), yet the canceller learnt
+ * anew for 5 s, the film whole in the microphone or the voice shut off with it. So while the kept copy
+ * matches nothing, its film is looked for in the microphone up to SY_SPAN either way, the reference is
+ * moved by that much and the canceller goes on from the copy. The search is spread over SY_PARTS
+ * frames; every sound here is at 1/8 of the rate. */
+#define SY_DEC 8
+#define SY_N 32768 /* full-rate samples kept, a power of two */
+#define SY_MS 250
+#define SY_WIN_MS 250
+#define SY_PARTS 10
+#define SY_SURE 0.6f /* taken at once; from SY_MIN on when found twice */
+#define SY_MIN 0.35f
+static float sy_mic[SY_N], sy_echo[SY_N];
+static float sy_a[SY_N / SY_DEC], sy_b[SY_N / SY_DEC];
+static unsigned sy_at = 0;
+static int sy_have = 0, sy_part = 0, sy_w = 0, sy_span = 0, sy_wait = 0, sy_best_lag = 0, sy_last = 1 << 30;
+static float sy_best = 0, sy_zero = 0;
+/* Found in the microphone itself: surer than the app's clock, which settles for seconds after a start. */
+#define SNAP_SYNCED 0.3
+static int synced = 0;
+static double sync_off = 0; /* what was found, in the film file's samples, on top of the app's clock */
+static int sy_move = 0;     /* found, to be applied to the reference: samples at the microphone's rate */
+static int st_sync = 0, st_sync_ms = 0;
+
+static void sy_clear(void) { sy_have = sy_part = 0; sy_last = 1 << 30; }
+
+/* mic[i] against echo[i - lag] over the newest samples both have. */
+static float sy_corr(int lag) {
+  int n = sy_w + sy_span;
+  const float* a = sy_a + n - sy_w - (lag < 0 ? -lag : 0);
+  const float* b = sy_b + n - sy_w - (lag > 0 ? lag : 0);
+  float ab = 0, aa = 1, bb = 1;
+  for (int i = 0; i < sy_w; i++) {
+    ab += a[i] * b[i];
+    aa += a[i] * a[i];
+    bb += b[i] * b[i];
+  }
+  /* The film expected much quieter than the microphone: any match is by chance. */
+  if (bb < aa * 0.02f) return 0;
+  return ab / sqrtf(aa * bb);
+}
+
+static void sy_frame(const float* mic, const float* echo_y, int n, int rate, int bad) {
+  for (int i = 0; i < n; i++) {
+    unsigned k = sy_at++ & (SY_N - 1);
+    sy_mic[k] = mic[i];
+    sy_echo[k] = echo_y[i];
+  }
+  if (sy_have < SY_N) sy_have += n;
+  if (sy_wait > 0) sy_wait--;
+  if (sy_part == 0) {
+    sy_w = rate * SY_WIN_MS / 1000 / SY_DEC;
+    sy_span = rate * SY_MS / 1000 / SY_DEC;
+    int total = sy_w + sy_span;
+    if (!bad || sy_wait > 0 || total * SY_DEC > SY_N || sy_have < total * SY_DEC) return;
+    unsigned from = sy_at - (unsigned)(total * SY_DEC);
+    for (int i = 0; i < total; i++) {
+      float u = 0, v = 0;
+      for (int j = 0; j < SY_DEC; j++) {
+        unsigned k = (from + i * SY_DEC + j) & (SY_N - 1);
+        u += sy_mic[k];
+        v += sy_echo[k];
+      }
+      sy_a[i] = u;
+      sy_b[i] = v;
+    }
+    sy_best = 0;
+    sy_best_lag = 0;
+    sy_zero = sy_corr(0);
+  }
+  int all = 2 * sy_span + 1, from = -sy_span + all * sy_part / SY_PARTS, to = -sy_span + all * (sy_part + 1) / SY_PARTS;
+  for (int L = from; L < to; L++) {
+    float c = sy_corr(L);
+    if (c > sy_best) {
+      sy_best = c;
+      sy_best_lag = L;
+    }
+  }
+  if (++sy_part < SY_PARTS) return;
+  sy_part = 0;
+  if (sy_best < SY_MIN || sy_best < sy_zero + 0.2f || abs(sy_best_lag) * SY_DEC * 1000 < 3 * rate) { /* under 3 ms: lost samples, see trk */
+    sy_last = 1 << 30;
+    return;
+  }
+  int twice = abs(sy_best_lag - sy_last) <= 1;
+  sy_last = sy_best_lag;
+  if (sy_best < SY_SURE && !twice) return;
+  /* To the sample, on the newest sound. */
+  int w = sy_w * SY_DEC, fine = sy_best_lag * SY_DEC;
+  float fb = -1;
+  for (int L = fine - SY_DEC; L <= fine + SY_DEC; L++) {
+    unsigned a = sy_at - (unsigned)(w + (L < 0 ? -L : 0)), b = sy_at - (unsigned)(w + (L > 0 ? L : 0));
+    float c = 0;
+    for (int i = 0; i < w; i += 1) c += sy_mic[(a + i) & (SY_N - 1)] * sy_echo[(b + i) & (SY_N - 1)];
+    if (c > fb) {
+      fb = c;
+      sy_move = L;
+    }
+  }
+  sy_clear();
+  sy_wait = 20;
+}
+
+/* The canceller's past of the reference, as if it had been read from the new place all along. */
+static float sy_past[(64 + 2) * MAX_FRAME];
+static void sy_refill(int frames) {
+  int M = mdf->M, N = mdf->window_size;
+  float mem = 0;
+  static float x[2 * MAX_FRAME];
+  memset(x, 0, sizeof(x));
+  /* The oldest frame first; X[1] is the last one done, X[0] is made by the canceller itself. */
+  for (int j = M + 1; j >= 1; j--) {
+    const float* p = sy_past + (M + 1 - j) * frames;
+    memmove(x, x + frames, sizeof(float) * frames);
+    for (int i = 0; i < frames; i++) {
+      x[frames + i] = p[i] - mdf->preemph * mem;
+      mem = p[i];
+    }
+    if (j <= M) spx_fft(mdf->fft_table, x, mdf->X + (j - 1) * N);
+  }
+  memcpy(mdf->x, x, sizeof(float) * N);
+  mdf->memX[0] = mem;
+}
+
+/* One canceller frame's microphone and expected echo (the kept copy's, or before there is one the
+ * canceller's own); sets trk_found to the samples lost. */
 static void trk_frame(const short* mic, const short* echo_out, int n, int rate) {
+  static float kept_y[2 * MAX_FRAME], kept_Y[2 * MAX_FRAME];
+  int kept = keep_have == 2 && mdf->window_size <= 2 * MAX_FRAME;
+  if (kept) {
+    spectral_mul_accum(mdf->X, keep_good, kept_Y, mdf->window_size, mdf->M);
+    spx_ifft(mdf->fft_table, kept_Y, kept_y);
+    static float now_y[2 * MAX_FRAME], now_Y[2 * MAX_FRAME];
+    static double e_good = 0, e_now = 0;
+    double a = 0, b = 0;
+    spectral_mul_accum(mdf->X, mdf->foreground, now_Y, mdf->window_size, mdf->M);
+    spx_ifft(mdf->fft_table, now_Y, now_y);
+    for (int i = 0; i < n; i++) {
+      double u = mdf->input[i] - kept_y[i + n], v = mdf->input[i] - now_y[i + n];
+      a += u * u;
+      b += v * v;
+    }
+    e_good = e_good * 0.9 + a * 0.1;
+    e_now = e_now * 0.9 + b * 0.1;
+    if (e_now > e_good * KEEP_BETTER) {
+      keep_restore();
+      e_now = e_good;
+      st_back++;
+    }
+    double in_e = 0, y_e = 0;
+    static double e_mic = 0, e_y = 0;
+    for (int i = 0; i < n; i++) {
+      in_e += (double)mdf->input[i] * mdf->input[i];
+      y_e += (double)kept_y[i + n] * kept_y[i + n];
+    }
+    e_mic = e_mic * 0.9 + in_e * 0.1;
+    e_y = e_y * 0.9 + y_e * 0.1;
+    sy_frame(mdf->input, kept_y + n, n, rate, e_y > n * 100.0 && e_good > e_mic * 0.6);
+  }
   static float pm = 0, pe = 0;
   for (int i = 0; i < n; i++) {
     float m = mic[i], e = (float)mic[i] - echo_out[i];
     unsigned k = trk_at++ & (TRK_N - 1);
+    if (kept) { /* both as the canceller has them, the low end down already */
+      trk_mic[k] = mdf->input[i];
+      trk_echo[k] = kept_y[i + n];
+      pm = m;
+      pe = e;
+      continue;
+    }
     /* Differences: the low end alone would make every shift look alike. */
     trk_mic[k] = m - pm;
     trk_echo[k] = e - pe;
@@ -503,6 +728,7 @@ static void trk_frame(const short* mic, const short* echo_out, int n, int rate) 
     }
   }
   trk_found = fine;
+  keep_restore();
 }
 
 static void film_frame(float* x, int frames, int rate);
@@ -579,20 +805,35 @@ static void film_frame(float* x, int frames, int rate) {
   double now = now_s();
   int playing = clock_playing && now - clock_at < STALE;
   double t = clock_moment + (playing ? (now - clock_at) * clock_speed : 0) + LEAD - (double)shift_frames * frames / rate;
-  double target = (t - map_start) * file_rate;
+  double target = (t - map_start) * file_rate + sync_off;
   double step = (double)file_rate / rate * clock_speed;
   int fresh = reset;
   reset = 0;
   float ref[MAX_FRAME];
+  int moved = 0;
   if (playing) {
     double off = (target - rpos) / file_rate;
     rerr = rerr * 0.995 + off * 0.005; /* about 2 s of frames */
-    if (!rvalid || fresh || fabs(off) > 1.0 || fabs(rerr) > SNAP) {
+    if (!rvalid || fresh || fabs(off) > 1.0 || fabs(rerr) > (synced ? SNAP_SYNCED : SNAP)) {
+      synced = 0;
       rpos = target;
       rerr = 0;
       rvalid = 1;
     }
     double late = (double)shift_frames * frames / rate - LEAD;
+    if (sy_move && mdf && mdf->frame_size == frames && mdf->M < 64) {
+      double by = (double)sy_move * file_rate / rate;
+      rpos -= by;
+      sync_off -= by;
+      float g = gain_at(now - (late > 0 ? late : 0) - 0.05);
+      for (int j = mdf->M + 1; j >= 1; j--) reference(rpos - step * frames * j, step, g, sy_past + (mdf->M + 1 - j) * frames, frames);
+      moved = 1;
+      synced = 1;
+      rerr = 0;
+      st_sync++;
+      st_sync_ms = sy_move * 1000 / rate;
+    }
+    sy_move = 0;
     reference(rpos, step, gain_at(now - (late > 0 ? late : 0) - 0.05), ref, frames);
     rpos += step * frames;
     rpos_seen = rpos;
@@ -600,6 +841,7 @@ static void film_frame(float* x, int frames, int rate) {
     memset(ref, 0, sizeof(ref));
   }
   if (fresh) rvalid = 0;
+  if (fresh || !playing) synced = 0;
   unlock(&mu);
   memcpy(ref_was, ref, sizeof(float) * frames);
 
@@ -622,6 +864,7 @@ static void film_frame(float* x, int frames, int rate) {
     if (pp) speex_preprocess_state_destroy(pp);
     pp = NULL;
     if (mdf) speex_echo_state_destroy(mdf);
+    keep_drop();
     mdf = speex_echo_state_init(frames, (int)(rate * TAIL));
     speex_echo_ctl(mdf, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);
     pp = speex_preprocess_state_init(frames, rate);
@@ -682,14 +925,26 @@ static void film_frame(float* x, int frames, int rate) {
             env_clear();
             /* The echo is somewhere else now: what was learnt is of no use. */
             if (mdf) speex_echo_state_reset(mdf);
+            keep_drop();
           }
         }
         lag_seen = L;
       }
     }
   }
+  if (moved) {
+    sy_refill(frames);
+    keep_restore();
+    trk_clear();
+    env_clear();
+  }
   speex_echo_cancellation(mdf, in, filmref, out);
-  if (playing) trk_frame(in, out, frames, rate);
+  if (playing) {
+    double left_e = 0;
+    for (int i = 0; i < frames; i++) left_e += (double)out[i] * out[i];
+    if (mdf->frame_size == frames) keep_frame(ein, left_e);
+    trk_frame(in, out, frames, rate);
+  }
   if (pp && playing) speex_preprocess_run(pp, out);
   for (int i = 0; i < frames; i++) {
     x[i] = out[i];

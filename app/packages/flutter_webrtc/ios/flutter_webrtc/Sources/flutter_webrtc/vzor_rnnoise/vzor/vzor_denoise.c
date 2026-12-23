@@ -45,9 +45,10 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
  * the film was heard at the end of every phrase (23.12). A voice SURE dB over what is left of the film
  * opens it whatever [others] says. */
 #define FILM_HANG 35
-#define TAIL_AT 6
-#define TAIL_GAIN 0.15f
+#define TAIL_AT 14
+#define TAIL_GAIN 0.25f
 #define SURE 10.0f
+#define FREE_AFTER 60 /* frames: the last sound is up to 0.4 s on its way, and the room rings on */
 #define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
 static float others = GATE_MIN;
 static int gate_run = 0, gate_hang = 0;
@@ -250,10 +251,21 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   if (often > score) score = often;
   voice = score > 1 ? 1.0f : score;
   gate_update(p, db, over);
+  /* The film stands still (its sound has died away too): nothing of it to keep out, so the voice goes
+   * out whole, with the noise and the other person taken out only (23.12, asked for by ear). */
+  static int still = 0;
+  still = vzor_film_paused() ? still + 1 : 0;
+  if (still > FREE_AFTER) {
+    gain_to = 1;
+    gate_hang = 0;
+    others = GATE_MIN;
+  }
+  vzor_gtcrn_high(over < 99 ? 0.0f : 1.0f);
   /* A clear voice at the microphone goes through RNNoise alone: GTCRN took 13-16 dB off a loud one
    * and nearly all of it above 1 kHz, with no film playing (23.12, a phone's recording). GTCRN
    * keeps the rest: noise, and what is left of the film. */
-  if (over > CLEAR_ABOVE && p > 0.5f && db > others + GATE_ABOVE) clear_hang = 30;
+  if (still > FREE_AFTER) clear_hang = 30;
+  else if (over > CLEAR_ABOVE && p > 0.5f && db > others + GATE_ABOVE) clear_hang = 30;
   else if (clear_hang > 0) clear_hang--;
 
   if (enabled) {

@@ -150,6 +150,9 @@ static float pop16(void) {
   return v;
 }
 
+static float high = 1, high_want = 1;
+void vzor_gtcrn_high(float want) { high_want = want; }
+
 void vzor_gtcrn_process(const float* in, const float* rn, float* out, int frames, int rate, float want) {
   if (!vzor_gtcrn_supported(rate) || frames > MAX_FRAME) return;
   if (rate != rate_) reset(rate);
@@ -195,6 +198,7 @@ void vzor_gtcrn_process(const float* in, const float* rn, float* out, int frames
     /* To RNNoise in 10 ms (this path is 34 ms late, so a word's start is not lost), back in 100. */
     if (share > want) share = share - 1.0f / (rate * 0.01f) < want ? want : share - 1.0f / (rate * 0.01f);
     else if (share < want) share = share + 1.0f / (rate * 0.1f) > want ? want : share + 1.0f / (rate * 0.1f);
-    out[i] = lo * share + delay_lo[j] * (1 - share) + delay[j];
+    high += (high_want - high) * (50.0f / rate); /* in some 40 ms */
+    out[i] = lo * share + delay_lo[j] * (1 - share) + delay[j] * high;
   }
 }

@@ -1690,7 +1690,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _tapTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _tapTick());
     if (AutoTest.on) {
       PlayerScreen._test = this;
-      _filmVolume = 0; // two copies side by side: silent
+      if (!AutoTest.voice) _filmVolume = 0; // two copies side by side: silent
       _applyVolume();
     }
     final saved = Settings.shared.choiceFor(widget.media.url);
@@ -2076,7 +2076,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = player.state.position.inMilliseconds / 1000;
     final dur = player.state.duration.inMilliseconds / 1000;
     if (!started || pos <= 5) return;
-    WatchHistory.shared.record(widget.media, episode, pos, dur, force: force);
+    if (!AutoTest.on) WatchHistory.shared.record(widget.media, episode, pos, dur, force: force);
     if (dur > 0 && pos / dur > 0.92 && episode.isMovie && Library.shared.status(widget.media.url) != WatchStatus.completed) {
       Library.shared.set(widget.media, WatchStatus.completed);
     }

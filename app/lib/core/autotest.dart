@@ -7,6 +7,7 @@ import 'dart:ui' show Rect, Size;
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'build_info.dart';
 import 'diag.dart';
 import 'models.dart';
 
@@ -20,7 +21,7 @@ import 'models.dart';
 /// the script: seconds from when its video started, what to do. Normal starts never see this.
 class AutoTest {
   static final Map<String, dynamic>? cfg = () {
-    final raw = Platform.environment['VZOR_AUTOTEST'];
+    final raw = Platform.environment['VZOR_AUTOTEST'] ?? _phone();
     if (raw == null || raw.isEmpty) return null;
     try {
       return Map<String, dynamic>.from(jsonDecode(raw) as Map);
@@ -29,7 +30,25 @@ class AutoTest {
     }
   }();
 
+  /// Android test builds have no environment to be given it by: a file put beside the voice's recordings
+  /// over adb, good for one start.
+  static String? _phone() {
+    if (!Platform.isAndroid || kBuild.isEmpty) return null;
+    try {
+      final f = File('/storage/emulated/0/Android/data/com.nanomolydev.vzor/files/autotest.json');
+      if (!f.existsSync()) return null;
+      final s = f.readAsStringSync();
+      f.deleteSync();
+      return s;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static bool get on => cfg != null;
+
+  /// The voice's self-check: the film is heard, and the microphone goes to this device itself.
+  static bool get voice => cfg?['voice'] == true;
   static String get role => '${cfg?['role'] ?? 'host'}';
   static bool get host => role == 'host';
 

@@ -143,9 +143,9 @@ static void resample(const float* x, int n, float prev, float* y, int m) {
 static char dump_dir[512];
 static volatile int dump_gen = 0;
 static volatile int dump_secs = 0;
-static FILE* dump_f[5]; /* the fifth: the film as the canceller got it */
-static int dump_at_gen[5];
-static long dump_left[5];
+static FILE* dump_f[6]; /* the fifth: the film as the canceller got it; the sixth: the test voice */
+static int dump_at_gen[6];
+static long dump_left[6];
 
 void vzor_denoise_dump(const char* dir, int seconds) {
   if (!dir) return;
@@ -180,6 +180,33 @@ static void dump(int k, const float* x, const short* s, int n, int rate) {
   dump_left[k] -= n;
 }
 
+/* A self-check of the voice: "voice-test.pcm" (int16 mono, 48 kHz) put into the recordings' folder is
+ * added to one call's microphone and taken away from the folder, so what goes out can be held
+ * against a voice that is known. The sixth recording is that voice, in step with the others. */
+static FILE* test_f = NULL;
+static int test_gen = 0;
+
+static void test_voice(float* x, int n, int rate) {
+  if (test_gen != dump_gen) {
+    test_gen = dump_gen;
+    if (test_f) fclose(test_f);
+    char p[600];
+    snprintf(p, sizeof(p), "%s/voice-test.pcm", dump_dir);
+    test_f = fopen(p, "rb");
+    if (test_f) remove(p);
+  }
+  if (!test_f || rate != 48000) return;
+  short b[MAX_FRAME];
+  int got = (int)fread(b, 2, n, test_f);
+  memset(b + got, 0, (n - got) * sizeof(short));
+  for (int i = 0; i < n; i++) x[i] += b[i];
+  dump(5, NULL, b, n, rate);
+  if (got < n) {
+    fclose(test_f);
+    test_f = NULL;
+  }
+}
+
 /* Set once the platform hands the raw microphone over (vzor_denoise_early): the film is then taken
  * out there, before the platform's own processing. */
 static volatile int early = 0;
@@ -189,6 +216,7 @@ void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
   early = 1;
   float x[MAX_FRAME];
   for (int i = 0; i < frames; i++) x[i] = channels == 1 ? pcm[i] : 0.5f * ((float)pcm[2 * i] + pcm[2 * i + 1]);
+  if (dump_gen) test_voice(x, frames, rate);
   if (dump_gen) dump(0, x, NULL, frames, rate);
   vzor_film_cancel(x, frames, rate);
   if (dump_gen) dump(1, x, NULL, frames, rate);

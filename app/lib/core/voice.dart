@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'autotest.dart';
 import 'build_info.dart';
 import 'chime.dart';
 import 'diag.dart';
@@ -128,6 +129,29 @@ class Voice extends ChangeNotifier {
       Diag.log('voice', 'dump', {'dir': dir.path});
     } catch (e) {
       Diag.log('voice', 'dump-failed', {'error': '$e'});
+    }
+  }
+
+  /// The voice's self-check with nobody else in the room: a call from this device to itself, not
+  /// heard, so the microphone goes the whole way it does in a real one.
+  Future<void> _loopTest() async {
+    try {
+      final a = await createPeerConnection({}), b = await createPeerConnection({});
+      a.onIceCandidate = (c) => b.addCandidate(c);
+      b.onIceCandidate = (c) => a.addCandidate(c);
+      b.onTrack = (e) => e.track.enabled = false;
+      for (final t in _mic!.getAudioTracks()) {
+        await a.addTrack(t, _mic!);
+      }
+      final offer = await a.createOffer();
+      await a.setLocalDescription(offer);
+      await b.setRemoteDescription(offer);
+      final answer = await b.createAnswer();
+      await b.setLocalDescription(answer);
+      await a.setRemoteDescription(answer);
+      Diag.log('voice', 'loop-test');
+    } catch (e) {
+      Diag.log('voice', 'loop-test-failed', {'error': '$e'});
     }
   }
 
@@ -462,6 +486,7 @@ class Voice extends ChangeNotifier {
       _levels = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
       Diag.log('voice', 'on');
       _dumpTest();
+      if (AutoTest.voice) unawaited(_loopTest());
       _silence.clear();
       Future.delayed(const Duration(seconds: 3), _logAudioState);
       _announce(quiet: quiet);

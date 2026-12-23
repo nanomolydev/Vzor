@@ -238,6 +238,27 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
     }
     mPeerConnectionObservers.clear();
   }
+  /** A home-network address on an interface that is none of Android's own networks: the hotspot. */
+  private boolean sharesInternet() {
+    try {
+      android.net.ConnectivityManager cm = (android.net.ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+      java.util.Set<String> known = new java.util.HashSet<>();
+      for (android.net.Network n : cm.getAllNetworks()) {
+        android.net.LinkProperties l = cm.getLinkProperties(n);
+        if (l != null && l.getInterfaceName() != null) known.add(l.getInterfaceName());
+      }
+      for (java.net.NetworkInterface i : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+        if (!i.isUp() || i.isLoopback() || i.isPointToPoint() || known.contains(i.getName())) continue;
+        for (java.net.InetAddress a : java.util.Collections.list(i.getInetAddresses())) {
+          if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) return true;
+        }
+      }
+    } catch (Exception e) {
+      Log.w(TAG, "vzor: hotspot not checked: " + e);
+    }
+    return false;
+  }
+
   private void initialize(boolean bypassVoiceProcessing, boolean androidUseHardwareAudioProcessing, int networkIgnoreMask, boolean forceSWCodec, List<String> forceSWCodecList,
   @Nullable ConstraintsMap androidAudioConfiguration, Severity logSeverity, @Nullable Integer audioSampleRate, @Nullable Integer audioOutputSampleRate, boolean enableWARP, boolean zeroPlayoutDelay) {
     if (mFactory != null) {
@@ -390,6 +411,11 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
 
     final Options options = new Options();
     options.networkIgnoreMask = networkIgnoreMask;
+    // Vzor: the phone shares its internet and the friend is on its hotspot. Android's network monitor
+    // doesn't list the hotspot's own address, so the call went out over the internet and back (240 ms
+    // for two devices side by side, 23.12). Without the monitor WebRTC lists every interface itself.
+    options.disableNetworkMonitor = sharesInternet();
+    Log.i(TAG, "vzor: hotspot " + options.disableNetworkMonitor);
 
     final PeerConnectionFactory.Builder factoryBuilder = PeerConnectionFactory.builder()
             .setOptions(options);

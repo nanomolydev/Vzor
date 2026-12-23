@@ -39,8 +39,15 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
  * so nothing clicks. With no film [others] sinks back within some seconds. */
 #define GATE_OPEN 3      /* 30 ms */
 #define GATE_HANG 50     /* 500 ms */
-#define GATE_ABOVE 5.0f  /* dB over the film's voices to open */
+#define GATE_ABOVE 2.0f  /* dB over the film's voices to open */
 #define GATE_KEEP 2.0f   /* dB over them to stay open */
+/* While a film plays the gate stays open for less after a word, and after TAIL_AT frames only quietly:
+ * the film was heard at the end of every phrase (23.12). A voice SURE dB over what is left of the film
+ * opens it whatever [others] says. */
+#define FILM_HANG 35
+#define TAIL_AT 6
+#define TAIL_GAIN 0.15f
+#define SURE 10.0f
 #define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
 static float others = GATE_MIN;
 static int gate_run = 0, gate_hang = 0;
@@ -52,15 +59,24 @@ static int clear_hang = 0; /* frames a clear voice still counts as such */
  * 96% with these; the film alone opens the gate a little more often, so talking needs SCORE_ABOVE. */
 #define OWN_ABOVE 4.0f
 #define CLEAR_ABOVE 8.0f  /* this much to go without GTCRN */
-#define SCORE_ABOVE 12.0f /* and this much to count as talking (the film is turned down, or paused) */
+#define SCORE_ABOVE 10.0f /* and this much to count as talking (the film is turned down, or paused) */
+/* Over a film also talking: a voice DENSE_ABOVE dB over what is left of it in DENSE of the last
+ * DENSE_WIN frames, once the film is well removed (DENSE_LEFT dB). Vowels alone broke up there. */
+#define DENSE_ABOVE 7.0f
+#define DENSE_LEFT -10.0f
+#define DENSE 0.3f
+#define DENSE_WIN 100
+static unsigned char dense[DENSE_WIN];
+static int dense_i = 0, dense_n = 0;
 
-static void gate_update(float p, float db, int own) {
+static void gate_update(float p, float db, float over) {
+  int film = over < 99, own = over > OWN_ABOVE;
   float need = others + GATE_ABOVE;
   int voice_now = p > 0.6f && db > GATE_MIN;
-  int open = voice_now && own && db > need;
+  int open = voice_now && own && (db > need || (film && over > SURE));
   gate_run = open ? gate_run + 1 : 0;
   if (gate_run >= GATE_OPEN || (gain_to > 0 && own && p > 0.4f && db > others + GATE_KEEP)) {
-    gate_hang = GATE_HANG;
+    gate_hang = film ? FILM_HANG : GATE_HANG;
   } else if (gate_hang > 0) {
     gate_hang--;
   }
@@ -78,7 +94,7 @@ static void gate_update(float p, float db, int own) {
     /* Down to the minimum in about 20 s with no voices. */
     others += (GATE_MIN - others) * 0.0005f;
   }
-  gain_to = gate_hang > 0 ? 1.0f : 0.0f;
+  gain_to = gate_hang <= 0 ? 0.0f : film && gate_hang < FILM_HANG - TAIL_AT ? TAIL_GAIN : 1.0f;
 }
 
 /* The gate's gain on one frame: up in about 5 ms, down in about 60 ms. */
@@ -209,7 +225,6 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   float db = 10.0f * log10f(e / RN_FRAME + 1.0f);
   float p = rnnoise_process_frame(st, out, in);
   float over = vzor_film_margin();
-  int own = over > OWN_ABOVE;
   if (p > 0.5f && db > 40.0f && over > SCORE_ABOVE) {
     if (run > 0 && db >= run_peak - HOLD_DB) {
       run++;
@@ -227,8 +242,14 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   for (int i = 0; i < WINDOW; i++) {
     if (runs[i] > longest) longest = runs[i];
   }
-  voice = longest >= FULL_RUN ? 1.0f : (float)longest / FULL_RUN;
-  gate_update(p, db, own);
+  int hit = over < 99 && over > DENSE_ABOVE && p > 0.7f && db > GATE_MIN && vzor_film_left() < DENSE_LEFT;
+  dense_n += hit - dense[dense_i];
+  dense[dense_i] = (unsigned char)hit;
+  dense_i = (dense_i + 1) % DENSE_WIN;
+  float score = (float)longest / FULL_RUN, often = dense_n / (DENSE * DENSE_WIN);
+  if (often > score) score = often;
+  voice = score > 1 ? 1.0f : score;
+  gate_update(p, db, over);
   /* A clear voice at the microphone goes through RNNoise alone: GTCRN took 13-16 dB off a loud one
    * and nearly all of it above 1 kHz, with no film playing (23.12, a phone's recording). GTCRN
    * keeps the rest: noise, and what is left of the film. */

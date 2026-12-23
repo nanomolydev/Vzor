@@ -166,16 +166,22 @@ int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() -
 #define COUPLE_VOICE 0.01f /* dB a frame: this far over it is most likely a voice */
 #define COUPLE_UP 0.04f
 #define COUPLE_DOWN 0.015f
-/* How much of the film is left is learnt slowly upwards: a voice lets everything through for a second
- * or two, and taking that for "the film is not removed" shut the voice off in the middle of a phrase. */
-#define LEFT_DOWN 0.01f
-#define LEFT_UP 0.005f
+/* How much of the film the canceller leaves is read between the words: the quiet fifth (LEFT_PCT) of
+ * the last LEFT_WIN frames, and LEFT_OVER dB on top. An average took a long talk for film that is not
+ * removed: the more this person said, the less went out, and speech never lasted over 1.8 s, so the
+ * film was not paused (23.12). When the film starts again all of it counts as left. */
+#define LEFT_WIN 250
+#define LEFT_PCT 20
+#define LEFT_OVER 3
 #define LEFT_MIN -30
 static float couple = -10, left = 0, ref_peak = 0, mic_db = 0, out_db = 0;
 static int film_hold = 0;
+static unsigned char left_was[LEFT_WIN]; /* 0..39: -39..0 dB */
+static int left_i = 0;
 static volatile float margin = 100;
 
 float vzor_film_margin(void) { return margin; }
+float vzor_film_left(void) { return left; }
 
 /* The last frame's reference, for the test recording (silence where there was none). */
 static float ref_was[MAX_FRAME];
@@ -188,6 +194,10 @@ static void margin_update(double ein, double eref, double eout, int frames, int 
   out_db += (o - out_db) * 0.3f;
   /* The loudest of the last half second or so: the echo comes later than the reference. */
   ref_peak = r > ref_peak ? r : ref_peak - 0.15f;
+  if (playing && r > 40 && film_hold == 0) {
+    memset(left_was, 39, sizeof(left_was));
+    left = 0;
+  }
   if (playing && r > 40) film_hold = 60;
   else if (film_hold > 0) film_hold--;
   if (film_hold == 0) {
@@ -202,7 +212,12 @@ static void margin_update(double ein, double eref, double eout, int frames, int 
     /* Only frames that are the film's alone tell what is left of it. */
     if (mic_db < ref_peak + couple + 6 && mic_db > 30) {
       float l = out_db - mic_db;
-      left += (l - left) * (l < left ? LEFT_DOWN : LEFT_UP);
+      left_was[left_i] = l < -39 ? 0 : l >= 0 ? 39 : (unsigned char)(l + 39);
+      left_i = (left_i + 1) % LEFT_WIN;
+      int hist[40] = {0}, k = 0;
+      for (int i = 0; i < LEFT_WIN; i++) hist[left_was[i]]++;
+      for (int sum = hist[0]; sum <= LEFT_WIN * LEFT_PCT / 100 && k < 39; sum += hist[++k]) {}
+      left = k - 39 + LEFT_OVER;
       if (left > 0) left = 0;
       if (left < LEFT_MIN) left = LEFT_MIN;
     }

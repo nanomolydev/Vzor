@@ -39,6 +39,8 @@ int vzor_film_paused(void);
 /// film's loudness at the microphone is learnt (it is known at once after a pause, while the
 /// canceller learns the room anew), less what the canceller takes out. 100 when no film sounds.
 float vzor_film_margin(void);
+/* What the canceller leaves of the film, dB (0: all of it). Capture thread only. */
+float vzor_film_left(void);
 /// The film's sound the last capture frame was compared with (its length is that frame's).
 const float* vzor_film_ref(void);
 int vzor_film_stats(double* out, int n);

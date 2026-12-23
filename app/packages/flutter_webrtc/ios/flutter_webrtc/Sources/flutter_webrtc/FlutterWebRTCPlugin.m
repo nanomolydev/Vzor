@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #import "FlutterWebRTCPlugin.h"
 #import <AVFoundation/AVFoundation.h>
 #include "vzor_denoise.h"
@@ -101,13 +102,30 @@ NSArray<RTC_OBJC_TYPE(RTCVideoCodecInfo) *>* motifyH264ProfileLevelId(
 }
 @end
 
+#define VZOR_EVENTS_MAX 2000
+
 void postEvent(FlutterEventSink _Nullable sink, id _Nullable event) {
     if (sink == nil) {
         NSLog(@"postEvent: sink is nil, skipping event dispatch");
         return;
     }
+    // Vzor: a flood of events (23.12: millions within minutes of a call that had lost its network)
+    // filled the main queue, the window hung and the app took 15 GB. Past VZOR_EVENTS_MAX waiting
+    // ones the rest are dropped, and the system log says which event it was.
+    static atomic_int waiting = 0;
+    static atomic_int dropped = 0;
+    if (atomic_fetch_add(&waiting, 1) >= VZOR_EVENTS_MAX) {
+        atomic_fetch_sub(&waiting, 1);
+        int n = atomic_fetch_add(&dropped, 1);
+        if (n % 100000 == 0) {
+            id name = [event isKindOfClass:[NSDictionary class]] ? ((NSDictionary*)event)[@"event"] : nil;
+            NSLog(@"vzor: event flood, dropped %d, now \"%@\"", n + 1, name);
+        }
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
       sink(event);
+      atomic_fetch_sub(&waiting, 1);
     });
 }
 

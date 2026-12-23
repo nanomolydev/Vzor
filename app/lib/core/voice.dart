@@ -61,6 +61,7 @@ class Voice extends ChangeNotifier {
           _turnFailed = DateTime.now();
         } else {
           _turn = v;
+          Diag.log('voice', 'turn-pass');
         }
         return v;
       }).whenComplete(() => _turnAsking = null);
@@ -617,10 +618,12 @@ class Voice extends ChangeNotifier {
   final _retry = <String, Timer>{};
   final _restarts = <String, int>{};
 
-  void _scheduleRestart(String id, {required bool failed}) {
+  /// [again]: after a try of ours. It gets its time: the next one came a second later and broke it off,
+  /// seven in seven seconds, and then none ever again (23.12).
+  void _scheduleRestart(String id, {required bool failed, bool again = false}) {
     if (!on || _retry.containsKey(id)) return;
     final first = party.me.compareTo(id) < 0;
-    final wait = Duration(seconds: (failed ? 1 : 4) + (first ? 0 : 6));
+    final wait = Duration(seconds: (again ? ((_restarts[id] ?? 0) > 6 ? 30 : 12) : failed ? 1 : 4) + (first ? 0 : 6));
     _retry[id] = Timer(wait, () async {
       _retry.remove(id);
       final pc = _peers[id];
@@ -631,15 +634,20 @@ class Voice extends ChangeNotifier {
       if (n > 3) {
         error = 'Голос не соединяется. Попробуй другую сеть или выключи VPN.';
         notifyListeners();
-        if (n > 6) return;
         // Made anew: the old connection may be stuck in a state a restart can't leave.
         await _close(id);
         _restarts[id] = n;
-        if (first) await _call(id);
-        _scheduleRestart(id, failed: true);
+        if (first) {
+          await _call(id);
+        } else {
+          _announce(quiet: true); // the other side calls when it has no link to this one
+        }
+        _scheduleRestart(id, failed: true, again: true);
         return;
       }
       try {
+        // With the TURN pass, if it came after the link was made.
+        await pc.setConfiguration(await _iceConfig());
         final offer = await pc.createOffer({'offerToReceiveAudio': true, 'iceRestart': true});
         await pc.setLocalDescription(offer);
         party.send('rtc', {'to': id, 'type': 'offer', 'sdp': offer.sdp});
@@ -647,7 +655,7 @@ class Voice extends ChangeNotifier {
         Diag.log('voice', 'restart-failed', {'error': '$e'});
       }
       // Not back in a while: try again.
-      _scheduleRestart(id, failed: true);
+      _scheduleRestart(id, failed: true, again: true);
     });
   }
 

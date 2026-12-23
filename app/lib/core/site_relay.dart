@@ -193,8 +193,8 @@ r8+L
   static Future<({String user, String pass, DateTime until})?> turnPass() =>
       // The whole of it: the connect's own timeout ends with the TCP connection, and a handshake
       // that hung (the server out of reach for a while) held every voice link 2 min (20.12).
-      _turnPass().timeout(const Duration(seconds: 8), onTimeout: () {
-        Diag.log('voice', 'turn-pass-failed', {'error': 'no answer in 8 s'});
+      _turnPass().timeout(const Duration(seconds: 15), onTimeout: () {
+        Diag.log('voice', 'turn-pass-failed', {'error': 'no answer in 15 s'});
         return null;
       });
 
@@ -204,8 +204,9 @@ r8+L
       s = await _relay();
       s.write('GET /turn HTTP/1.1\r\nHost: $_relayHost\r\nX-Vzor: $_key\r\n\r\n');
       await s.flush();
-      final bytes = await s.fold<List<int>>(<int>[], (a, b) => a..addAll(b)).timeout(const Duration(seconds: 8));
-      final text = utf8.decode(bytes);
+      // Read by its length: the server's closing never reaches Dart as the end of the stream (its TLS
+      // waits for ours), so every pass was thrown away after 8 s and no call had the TURN way (23.12).
+      final text = await _answer(s).timeout(const Duration(seconds: 8));
       final j = jsonDecode(text.substring(text.indexOf('\r\n\r\n') + 4)) as Map;
       final ttl = (j['ttl'] as num).toInt();
       return (user: j['username'] as String, pass: j['credential'] as String, until: DateTime.now().add(Duration(seconds: ttl - 3600)));
@@ -215,6 +216,19 @@ r8+L
     } finally {
       s?.destroy();
     }
+  }
+
+  static Future<String> _answer(Stream<List<int>> s) async {
+    final bytes = <int>[];
+    await for (final part in s) {
+      bytes.addAll(part);
+      final text = latin1.decode(bytes);
+      final head = text.indexOf('\r\n\r\n');
+      if (head < 0) continue;
+      final n = RegExp(r'content-length: *(\d+)', caseSensitive: false).firstMatch(text.substring(0, head));
+      if (n != null && bytes.length >= head + 4 + int.parse(n.group(1)!)) break;
+    }
+    return utf8.decode(bytes);
   }
 
   /// With the TLS handshake counted too: [SecureSocket.connect]'s timeout stops at TCP.

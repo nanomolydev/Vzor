@@ -47,7 +47,8 @@ static int down_phase = 0;
 static float up_hist[TAPS_MAX + MAX_FRAME];
 /* RNNoise's output: history for the low-pass, delay line for the high band. */
 static float rn_hist[TAPS_MAX + MAX_FRAME];
-static float delay[DELAY_MAX];
+static float delay[DELAY_MAX], delay_lo[DELAY_MAX];
+static float share = 1; /* of the network in the voice band, moving to what is asked */
 static int delay_i = 0;
 
 int vzor_gtcrn_supported(int rate) { return rate == 16000 || rate == 32000 || rate == 48000; }
@@ -94,6 +95,7 @@ static void reset(int rate) {
   memset(up_hist, 0, sizeof up_hist);
   memset(rn_hist, 0, sizeof rn_hist);
   memset(delay, 0, sizeof delay);
+  memset(delay_lo, 0, sizeof delay_lo);
   down_phase = 0;
   delay_i = 0;
 }
@@ -148,7 +150,7 @@ static float pop16(void) {
   return v;
 }
 
-void vzor_gtcrn_process(const float* in, const float* rn, float* out, int frames, int rate) {
+void vzor_gtcrn_process(const float* in, const float* rn, float* out, int frames, int rate, float want) {
   if (!vzor_gtcrn_supported(rate) || frames > MAX_FRAME) return;
   if (rate != rate_) reset(rate);
   if (f_ == 1) {
@@ -186,9 +188,13 @@ void vzor_gtcrn_process(const float* in, const float* rn, float* out, int frames
     /* RNNoise above the cut: its sample dfir ago minus its low-pass, delayed to meet the low band. */
     float hi = r[taps - 1 - dfir] - rlo;
     delay[delay_i] = hi;
+    delay_lo[delay_i] = rlo;
     int j = delay_i - extra;
     if (j < 0) j += DELAY_MAX;
     delay_i = (delay_i + 1) % DELAY_MAX;
-    out[i] = lo + delay[j];
+    /* To RNNoise in 10 ms (this path is 34 ms late, so a word's start is not lost), back in 100. */
+    if (share > want) share = share - 1.0f / (rate * 0.01f) < want ? want : share - 1.0f / (rate * 0.01f);
+    else if (share < want) share = share + 1.0f / (rate * 0.1f) > want ? want : share + 1.0f / (rate * 0.1f);
+    out[i] = lo * share + delay_lo[j] * (1 - share) + delay[j];
   }
 }

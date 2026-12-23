@@ -45,13 +45,18 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
 static float others = GATE_MIN;
 static int gate_run = 0, gate_hang = 0;
 static float gain = 0, gain_to = 0;
+static int clear_hang = 0; /* frames a clear voice still counts as such */
 
-static void gate_update(float p, float db) {
+/* A voice must stand this much above what the film alone would sound like at the microphone. */
+#define OWN_ABOVE 10.0f
+#define CLEAR_ABOVE 14.0f /* and this much to go without GTCRN */
+
+static void gate_update(float p, float db, int own) {
   float need = others + GATE_ABOVE;
   int voice_now = p > 0.6f && db > GATE_MIN;
-  int open = voice_now && db > need;
+  int open = voice_now && own && db > need;
   gate_run = open ? gate_run + 1 : 0;
-  if (gate_run >= GATE_OPEN || (gain_to > 0 && p > 0.4f && db > others + GATE_KEEP)) {
+  if (gate_run >= GATE_OPEN || (gain_to > 0 && own && p > 0.4f && db > others + GATE_KEEP)) {
     gate_hang = GATE_HANG;
   } else if (gate_hang > 0) {
     gate_hang--;
@@ -113,9 +118,9 @@ static void resample(const float* x, int n, float prev, float* y, int m) {
 static char dump_dir[512];
 static volatile int dump_gen = 0;
 static volatile int dump_secs = 0;
-static FILE* dump_f[4];
-static int dump_at_gen[4];
-static long dump_left[4];
+static FILE* dump_f[5]; /* the fifth: the film as the canceller got it */
+static int dump_at_gen[5];
+static long dump_left[5];
 
 void vzor_denoise_dump(const char* dir, int seconds) {
   if (!dir) return;
@@ -162,6 +167,7 @@ void vzor_denoise_early(short* pcm, int frames, int channels, int rate) {
   if (dump_gen) dump(0, x, NULL, frames, rate);
   vzor_film_cancel(x, frames, rate);
   if (dump_gen) dump(1, x, NULL, frames, rate);
+  if (dump_gen) dump(4, vzor_film_ref(), NULL, frames, rate);
   for (int i = 0; i < frames; i++) {
     float v = x[i];
     short s = (short)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
@@ -199,7 +205,9 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   for (int i = 0; i < RN_FRAME; i++) e += in[i] * in[i];
   float db = 10.0f * log10f(e / RN_FRAME + 1.0f);
   float p = rnnoise_process_frame(st, out, in);
-  if (p > 0.5f && db > 40.0f) {
+  float over = vzor_film_margin();
+  int own = over > OWN_ABOVE;
+  if (p > 0.5f && db > 40.0f && own) {
     if (run > 0 && db >= run_peak - HOLD_DB) {
       run++;
       if (db > run_peak) run_peak = db;
@@ -217,7 +225,12 @@ void vzor_denoise_process(float* x, int frames, int rate) {
     if (runs[i] > longest) longest = runs[i];
   }
   voice = longest >= FULL_RUN ? 1.0f : (float)longest / FULL_RUN;
-  gate_update(p, db);
+  gate_update(p, db, own);
+  /* A clear voice at the microphone goes through RNNoise alone: GTCRN took 13-16 dB off a loud one
+   * and nearly all of it above 1 kHz, with no film playing (23.12, a phone's recording). GTCRN
+   * keeps the rest: noise, and what is left of the film. */
+  if (over > CLEAR_ABOVE && p > 0.5f && db > others + GATE_ABOVE) clear_hang = 30;
+  else if (clear_hang > 0) clear_hang--;
 
   if (enabled) {
     if (frames == RN_FRAME) {
@@ -227,7 +240,7 @@ void vzor_denoise_process(float* x, int frames, int rate) {
     }
     last_out = out[RN_FRAME - 1];
     /* GTCRN for the voice band, RNNoise above it (see vzor_gtcrn.c). */
-    if (gtcrn && vzor_gtcrn_supported(rate)) vzor_gtcrn_process(mic, x, x, frames, rate);
+    if (gtcrn && vzor_gtcrn_supported(rate)) vzor_gtcrn_process(mic, x, x, frames, rate, clear_hang > 0 ? 0.0f : 1.0f);
   }
   if (gate) gate_apply(x, frames);
   if (dump_gen) dump(3, x, NULL, frames, rate);

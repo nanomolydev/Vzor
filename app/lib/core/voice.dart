@@ -115,15 +115,15 @@ class Voice extends ChangeNotifier {
   /// Peers with an open audio link, for the little indicators.
   final connected = <String>{};
 
-  /// Test builds on Android: the call's first two minutes recorded at four points of the microphone's
-  /// way (raw, the film out, after WebRTC's processing, sent), into the app's folder on the shared
+  /// Test builds on Android: the call's first five minutes recorded at four points of the microphone's
+  /// way (raw, the film out, after WebRTC's processing, sent) and the film's own sound, into the app's folder on the shared
   /// storage, to hear where the voice suffers (fetched over adb).
   Future<void> _dumpTest() async {
     if (!Platform.isAndroid || kBuild.isEmpty) return;
     try {
       final dir = await getExternalStorageDirectory();
       if (dir == null) return;
-      await WebRTC.invokeMethod<void, dynamic>('vzorFilm', {'op': 'dump', 'dir': dir.path, 'seconds': 120});
+      await WebRTC.invokeMethod<void, dynamic>('vzorFilm', {'op': 'dump', 'dir': dir.path, 'seconds': 300});
       Diag.log('voice', 'dump', {'dir': dir.path});
     } catch (e) {
       Diag.log('voice', 'dump-failed', {'error': '$e'});

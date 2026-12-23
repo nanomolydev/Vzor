@@ -369,16 +369,23 @@ class AllohaClient {
 
   static Future<void>? _renewing;
 
-  /// Asks for a new key by a report and waits for it, 3 s at most. Once for all the pieces refused
+  /// Asks for a new key by a report and waits for it, 5 s at most. Once for all the pieces refused
   /// together.
   static Future<void> _renewKey() => _renewing ??= () async {
         final was = live['Accepts-Controls'];
         final asked = DateTime.now();
         _report('playing');
+        // No key in a second: through a new socket (after the network was gone for a minute the old
+        // one gave none, and every piece was refused for good, 23.12).
+        var fresh = false;
         do {
           await Future<void>.delayed(const Duration(milliseconds: 100));
-        } while (live['Accepts-Controls'] == was && Diag.ms(asked) < 3000);
-        Diag.log('alloha', 'key-renew', {'ms': Diag.ms(asked), 'new': live['Accepts-Controls'] != was});
+          if (!fresh && live['Accepts-Controls'] == was && Diag.ms(asked) > 1000) {
+            fresh = true;
+            _report('playing', fresh: true);
+          }
+        } while (live['Accepts-Controls'] == was && Diag.ms(asked) < 5000);
+        Diag.log('alloha', 'key-renew', {'ms': Diag.ms(asked), 'new': live['Accepts-Controls'] != was, 'socket': fresh});
       }()
           .whenComplete(() => _renewing = null);
 
@@ -424,11 +431,11 @@ class AllohaClient {
     _beat = Timer.periodic(const Duration(seconds: 30), (_) => _report('playing'));
   }
 
-  static void _report(String type) {
+  static void _report(String type, {bool fresh = false}) {
     final c = _liveController;
     if (c == null) return;
     final t = position?.call().inSeconds ?? 0;
-    final m = jsonEncode({'type': type, 't': t, 'res': ?height, 'track': ?track});
+    final m = jsonEncode({'type': type, 't': t, 'res': ?height, 'track': ?track, if (fresh) 'fresh': true});
     c
         .evaluateJavascript(
           source: "(function(){var f=document.querySelector('iframe');"
@@ -574,6 +581,8 @@ class AllohaClient {
     var m = e.data && e.data.vzorWs;
     if (!m) return;
     var ws = window.__vzorWs;
+    // Asked for a new one: after the network was gone the old socket stays "open" and says nothing.
+    if (m.fresh && ws) { try { ws.close(); } catch (er) {} ws = window.__vzorWs = null; }
     if (ws && ws.readyState === 1) { ws.send(frame(m)); return; }
     if (ws && ws.readyState === 0) { ws.addEventListener('open', function () { ws.send(frame(m)); }); return; }
     var b = window.__vzorBnsi;

@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'build_info.dart';
+
 /// Small event log, kept on disk so a report can be shared from the app.
 class Diag {
   static final List<Map<String, dynamic>> _recent = [];
-  static File? _file;
+  static File? _file, _mirror;
 
   static Future<void> start() async {
     try {
@@ -16,6 +18,16 @@ class Diag {
       final role = Platform.environment['VZOR_AUTOTEST'] == null ? null : RegExp(r'"role"\s*:\s*"(\w+)"').firstMatch(Platform.environment['VZOR_AUTOTEST']!)?.group(1);
       _file = File('${dir.path}/events${role == null ? '' : '-$role'}.jsonl');
       if (await _file!.exists() && await _file!.length() > 4 << 20) await _file!.writeAsString('');
+      // Test builds on Android keep a copy where adb can read it: a report went out only every 4
+      // minutes of a room, and what came after the last one stayed on the phone (23.12).
+      if (Platform.isAndroid && kBuild.isNotEmpty) {
+        final out = await getExternalStorageDirectory();
+        if (out != null) {
+          final m = File('${out.path}/events.jsonl');
+          if (await m.exists() && await m.length() > 4 << 20) await m.writeAsString('');
+          _mirror = m;
+        }
+      }
     } catch (_) {}
   }
 
@@ -49,6 +61,7 @@ class Diag {
     final text = _pending.toString();
     _pending.clear();
     final w = _file!.writeAsString(text, mode: FileMode.append).then((_) {}, onError: (_) {});
+    _mirror?.writeAsString(text, mode: FileMode.append).ignore();
     _writing = w;
     await w;
   }

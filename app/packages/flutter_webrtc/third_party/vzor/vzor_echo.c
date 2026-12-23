@@ -157,6 +157,54 @@ float vzor_film_taken(void) { return taken; }
 
 int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() - clock_at < STALE); }
 
+/* The film's own loudness in the microphone, to tell a voice from the film the canceller has not
+ * taken out yet: after a pause, a stall or a jump it learns the room anew for some seconds, and the
+ * film's voices went out as this person's and even paused the film (23.12). [couple] is how much
+ * louder the microphone hears the film than the file has it, near its loudest moments (a voice moves it
+ * by 1 dB a second at most); [left] what the canceller leaves of it. Capture thread only. */
+#define COUPLE_VOICE 0.01f /* dB a frame: this far over it is most likely a voice */
+#define COUPLE_UP 0.04f
+#define COUPLE_DOWN 0.015f
+#define LEFT_DOWN 0.003f
+static float couple = -10, left = 0, ref_peak = 0, mic_db = 0, out_db = 0;
+static int film_hold = 0;
+static volatile float margin = 100;
+
+float vzor_film_margin(void) { return margin; }
+
+/* The last frame's reference, for the test recording (silence where there was none). */
+static float ref_was[MAX_FRAME];
+const float* vzor_film_ref(void) { return ref_was; }
+
+static void margin_update(double ein, double eref, double eout, int frames, int playing) {
+  float m = (float)(10 * log10(ein / frames + 1)), r = (float)(10 * log10(eref / frames + 1));
+  float o = (float)(10 * log10(eout / frames + 1));
+  mic_db += (m - mic_db) * 0.3f;
+  out_db += (o - out_db) * 0.3f;
+  /* The loudest of the last half second or so: the echo comes later than the reference. */
+  ref_peak = r > ref_peak ? r : ref_peak - 0.15f;
+  if (playing && r > 40) film_hold = 60;
+  else if (film_hold > 0) film_hold--;
+  if (film_hold == 0) {
+    margin = 100;
+    return;
+  }
+  if (playing && r > 40) {
+    float c = mic_db - ref_peak;
+    couple += c > couple + 10 ? COUPLE_VOICE : c > couple ? COUPLE_UP : -COUPLE_DOWN;
+    if (couple < -45) couple = -45;
+    if (couple > 25) couple = 25;
+    /* Only frames that are the film's alone tell what is left of it. */
+    if (mic_db < ref_peak + couple + 6 && mic_db > 30) {
+      float l = out_db - mic_db;
+      left += (l - left) * (l < left ? LEFT_DOWN : 0.1f);
+      if (left > 0) left = 0;
+      if (left < -20) left = -20;
+    }
+  }
+  margin = out_db - (ref_peak + couple + left);
+}
+
 /* Since the last vzor_film_stats: capture frames seen, frames with a file, their mean square. */
 static long long st_calls = 0, st_used = 0;
 static double st_ref = 0, st_mic = 0;
@@ -342,12 +390,14 @@ void vzor_speaker_cancel(float* x, int frames, int rate) {
 
 void vzor_film_cancel(float* x, int frames, int rate) {
   st_calls++;
+  memset(ref_was, 0, sizeof(ref_was));
   st_rate = rate;
   st_frames = frames;
   if (!mu_ready || frames <= 0 || frames > MAX_FRAME) return;
   if (!try_lock(&mu)) return;
   if (!file) {
     unlock(&mu);
+    margin = 100;
     return;
   }
   double now = now_s();
@@ -375,6 +425,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
   }
   if (fresh) rvalid = 0;
   unlock(&mu);
+  memcpy(ref_was, ref, sizeof(float) * frames);
 
   /* The film stopped longer than the canceller reaches back: the microphone passes untouched (it
    * went through the canceller anyway, and the voice sounded worse with the film paused, 20.12). */
@@ -382,6 +433,11 @@ void vzor_film_cancel(float* x, int frames, int rate) {
   if (paused_frames > (int)((TAIL + 0.1) * rate / frames)) {
     if (!playing) env_clear();
     was_playing = 0;
+    /* The canceller starts on the next piece of film with what it learnt before it, if that still
+     * holds: until it shows, all of the film counts as left. */
+    left = 0;
+    margin = 100;
+    film_hold = 0;
     return;
   }
 
@@ -462,6 +518,7 @@ void vzor_film_cancel(float* x, int frames, int rate) {
     x[i] = out[i];
     eout += (double)out[i] * out[i];
   }
+  margin_update(ein, eref, eout, frames, playing);
   st_used++;
   st_ref += eref / frames;
   st_mic += ein / frames;

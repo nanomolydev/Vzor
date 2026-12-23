@@ -150,7 +150,12 @@ class Voice extends ChangeNotifier {
       }
       final offer = await a.createOffer();
       await a.setLocalDescription(offer);
-      await b.setRemoteDescription(offer);
+      // Under the same track id the far end's silence below would be this microphone's.
+      var sdp = offer.sdp ?? '';
+      for (final t in _mic!.getAudioTracks()) {
+        if (t.id != null) sdp = sdp.replaceAll(t.id!, 'vzor-loop-test');
+      }
+      await b.setRemoteDescription(RTCSessionDescription(sdp, offer.type));
       final answer = await b.createAnswer();
       await b.setLocalDescription(answer);
       await a.setRemoteDescription(answer);

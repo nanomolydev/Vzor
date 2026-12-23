@@ -50,6 +50,10 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
 #define SURE 10.0f
 #define BLIND_GAIN 0.3f
 #define FREE_AFTER 60 /* frames: the last sound is up to 0.4 s on its way, and the room rings on */
+/* And while a film plays. What is left of it now and then sounds like a voice, at 36-58 dB, crackles
+ * at the friend's side; this person's words over a film came at 59-80 dB (a phone's calls, 23.12: half as
+ * many sounds let through, every word still there). */
+#define FILM_MIN 56.0f
 #define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
 static float others = GATE_MIN;
 static int gate_run = 0, gate_hang = 0;
@@ -75,9 +79,9 @@ static void gate_update(float p, float db, float over) {
   int film = over < 99, own = over > OWN_ABOVE;
   float need = others + GATE_ABOVE;
   int voice_now = p > 0.6f && db > GATE_MIN;
-  int open = voice_now && own && (db > need || (film && over > SURE));
+  int open = voice_now && own && (db > need || (film && over > SURE)) && (!film || db > FILM_MIN);
   gate_run = open ? gate_run + 1 : 0;
-  if (gate_run >= GATE_OPEN || (gain_to > 0 && own && p > 0.4f && db > others + GATE_KEEP)) {
+  if (gate_run >= GATE_OPEN || (gain_to > 0 && own && p > 0.4f && db > others + GATE_KEEP && (!film || db > FILM_MIN - 6))) {
     gate_hang = film ? FILM_HANG : GATE_HANG;
   } else if (gate_hang > 0) {
     gate_hang--;
@@ -228,7 +232,7 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   float p = rnnoise_process_frame(st, out, in);
   float over = vzor_film_margin();
   int risen = vzor_film_risen() && over < 99;
-  if (!risen && p > 0.5f && db > 40.0f && over > SCORE_ABOVE) {
+  if (!risen && p > 0.5f && db > (over < 99 ? FILM_MIN : 40.0f) && over > SCORE_ABOVE) {
     if (run > 0 && db >= run_peak - HOLD_DB) {
       run++;
       if (db > run_peak) run_peak = db;

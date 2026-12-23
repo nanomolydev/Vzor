@@ -37,7 +37,7 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
  * the voices are that the gate let by (the film's), and the gate opens on GATE_OPEN frames of voice
  * GATE_ABOVE over them; it stays open GATE_HANG frames after the last voice, and fades in and out
  * so nothing clicks. With no film [others] sinks back within some seconds. */
-#define GATE_OPEN 3      /* 30 ms */
+#define GATE_OPEN 5      /* 50 ms */
 #define GATE_HANG 50     /* 500 ms */
 #define GATE_ABOVE 2.0f  /* dB over the film's voices to open */
 #define GATE_KEEP 2.0f   /* dB over them to stay open */
@@ -53,7 +53,7 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
 /* And while a film plays. What is left of it now and then sounds like a voice, at 36-58 dB, crackles
  * at the friend's side; this person's words over a film came at 59-80 dB (a phone's calls, 23.12: half as
  * many sounds let through, every word still there). */
-#define FILM_MIN 56.0f
+#define FILM_MIN 46.0f
 #define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
 static float others = GATE_MIN;
 static int gate_run = 0, gate_hang = 0;
@@ -78,7 +78,7 @@ static int dense_i = 0, dense_n = 0;
 static void gate_update(float p, float db, float over) {
   int film = over < 99, own = over > OWN_ABOVE;
   float need = others + GATE_ABOVE;
-  int voice_now = p > 0.6f && db > GATE_MIN;
+  int voice_now = p > (film ? 0.75f : 0.6f) && db > GATE_MIN;
   int open = voice_now && own && (db > need || (film && over > SURE)) && (!film || db > FILM_MIN);
   gate_run = open ? gate_run + 1 : 0;
   if (gate_run >= GATE_OPEN || (gain_to > 0 && own && p > 0.4f && db > others + GATE_KEEP && (!film || db > FILM_MIN - 6))) {

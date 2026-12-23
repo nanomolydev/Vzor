@@ -137,8 +137,13 @@ class Voice extends ChangeNotifier {
   Future<void> _loopTest() async {
     try {
       final a = await createPeerConnection({}), b = await createPeerConnection({});
-      a.onIceCandidate = (c) => b.addCandidate(c);
-      b.onIceCandidate = (c) => a.addCandidate(c);
+      // Kept until both sides know each other: one given too early is refused.
+      final early = <Future<void> Function()>[];
+      var ready = false;
+      void give(RTCPeerConnection to, RTCIceCandidate c) => ready ? to.addCandidate(c) : early.add(() => to.addCandidate(c));
+      a.onIceCandidate = (c) => give(b, c);
+      b.onIceCandidate = (c) => give(a, c);
+      a.onConnectionState = (s) => Diag.log('voice', 'loop-state', {'state': s.name});
       b.onTrack = (e) => e.track.enabled = false;
       for (final t in _mic!.getAudioTracks()) {
         await a.addTrack(t, _mic!);
@@ -149,7 +154,11 @@ class Voice extends ChangeNotifier {
       final answer = await b.createAnswer();
       await b.setLocalDescription(answer);
       await a.setRemoteDescription(answer);
-      Diag.log('voice', 'loop-test');
+      ready = true;
+      for (final f in early) {
+        await f();
+      }
+      Diag.log('voice', 'loop-test', {'early': early.length});
     } catch (e) {
       Diag.log('voice', 'loop-test-failed', {'error': '$e'});
     }

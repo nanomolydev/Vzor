@@ -253,6 +253,10 @@ int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() -
 #define LEFT_MIN -30
 static float couple = -10, left = 0, ref_peak = 0, mic_db = 0, out_db = 0;
 static int film_hold = 0;
+/* The film starts after standing still, a jump or anew: what is left of it is not known. A quiet scene
+ * is not that: after each one all of the film counted as left, and this person was silent for the next
+ * seconds (23.12, a known voice put into a phone's microphone). */
+static int left_anew = 1;
 static unsigned char left_was[LEFT_WIN]; /* 0..39: -39..0 dB */
 static int left_i = 0;
 static volatile float margin = 100;
@@ -271,7 +275,8 @@ static void margin_update(double ein, double eref, double eout, int frames, int 
   out_db += (o - out_db) * 0.3f;
   /* The loudest of the last half second or so: the echo comes later than the reference. */
   ref_peak = r > ref_peak ? r : ref_peak - 0.15f;
-  if (playing && r > 40 && film_hold == 0) {
+  if (playing && r > 40 && left_anew) {
+    left_anew = 0;
     memset(left_was, 39, sizeof(left_was));
     left = 0;
   }
@@ -927,6 +932,7 @@ static void film_frame(float* x, int frames, int rate) {
     memset(ref, 0, sizeof(ref));
   }
   if (fresh) rvalid = 0;
+  if (fresh) left_anew = 1;
   if (fresh || !playing) synced = 0;
   unlock(&mu);
   memcpy(ref_was, ref, sizeof(float) * frames);
@@ -940,6 +946,7 @@ static void film_frame(float* x, int frames, int rate) {
     /* The canceller starts on the next piece of film with what it learnt before it, if that still
      * holds: until it shows, all of the film counts as left. */
     left = 0;
+    left_anew = 1;
     margin = 100;
     film_hold = 0;
     return;

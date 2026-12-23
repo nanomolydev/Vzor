@@ -130,11 +130,12 @@ static void ensure_lock(void) {
  * the film's sound: every start of the app learnt it anew, the film heard for 15 s and more, though it
  * is 80-94% the same from call to call (23.12). Read once, at the first film; written every 15 s or so
  * while the film is removed well (vzor_film_stats). */
-#define ROOM_MAGIC 0x315a5652
+#define ROOM_MAGIC 0x335a5652
+#define BANDS 3
 #define ROOM_MAX (1 << 17)
 typedef struct {
   int magic, rate, frames, len, shift;
-  float couple;
+  float couple[BANDS];
 } room_head;
 static char room_path[1024];
 static int room_tried = 0, room_known = 0;
@@ -149,14 +150,15 @@ static void room_load(const char* film) {
   if (!cut || cut - film > 990) return;
   room_tried = 1;
   memcpy(room_path, film, cut - film + 1);
-  strcpy(room_path + (cut - film) + 1, "vzor-room-1.bin");
+  strcpy(room_path + (cut - film) + 1, "vzor-room-2.bin");
   FILE* f = fopen(room_path, "rb");
   if (!f) return;
   room_head h;
   if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == ROOM_MAGIC && h.len > 0 && h.len <= ROOM_MAX && h.shift >= 0 &&
-      h.shift < 200 && h.couple > -46 && h.couple < 26 && (room_in_w = malloc(sizeof(float) * h.len)) != NULL) {
+      h.shift < 200 && (room_in_w = malloc(sizeof(float) * h.len)) != NULL) {
     if (fread(room_in_w, sizeof(float), h.len, f) == (size_t)h.len) {
       int ok = 1;
+      for (int i = 0; i < BANDS; i++) ok &= h.couple[i] > -46 && h.couple[i] < 46;
       for (int i = 0; i < h.len; i++) ok &= room_in_w[i] > -1e4f && room_in_w[i] < 1e4f;
       if (ok) {
         room_in = h;
@@ -186,9 +188,18 @@ static void room_save(void) {
   if (room_ask == 0 && room_path[0]) room_ask = 1;
 }
 
+#define SY_FFT 32768
+static struct drft_lookup sy_fft; /* for the search of the film's shift, see sy_frame */
+static volatile int sy_fft_on = 0;
+
 void vzor_film_open(const char* path, int rate) {
   ensure_lock();
   if (path) room_load(path);
+  /* Its tables take longer than a frame of the microphone may. */
+  if (path && !sy_fft_on) {
+    spx_drft_init(&sy_fft, SY_FFT);
+    sy_fft_on = 1;
+  }
   lock(&mu);
   if (file) fclose(file);
   file = path ? open_read(path) : NULL;
@@ -251,7 +262,68 @@ int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() -
 #define LEFT_PCT 20
 #define LEFT_OVER 3
 #define LEFT_MIN -30
-static float couple = -10, left = 0, ref_peak = 0, mic_db = 0, out_db = 0;
+/* In bands: a phone's speaker gives 3-10 dB less of the lows and 17-24 dB more of the highs than the
+ * film has, so in one number a quiet ringing sound of the film was louder than the film could be and
+ * went out as a voice (23.12, three recordings). */
+static const float band_hz[BANDS] = {250, 600, 1200};
+/* All below 1.5 kHz: the speaker distorts the film's loud hisses, 3-19 dB of them is taken out at
+ * 2-8 kHz and 20-40 dB below in the same moment, and each went out as a voice (the same ones in two
+ * runs of a film, 23.12). A person's words are there below as well. Steep (6th order): a hiss is 40 dB
+ * louder than what is left under it. */
+#define LOW_HZ 1500
+#define LOWS 3
+static const float low_q[LOWS] = {0.5176f, 0.7071f, 1.9319f};
+static float couple[BANDS] = {-14, -8, 0}, ref_peak[BANDS], mic_b[BANDS];
+static float left = 0, mic_db = 0, out_db = 0, full_db = 0;
+#define HISS_FROM 2
+typedef struct {
+  float x1[BANDS], x2[BANDS], y1[BANDS], y2[BANDS], l1[LOWS], l2[LOWS];
+} band_state;
+static band_state bs_mic, bs_ref, bs_out;
+static float band_c[BANDS][3]; /* b0, a1, a2 of a band-pass (Q 1, 0 dB at its middle) */
+static float low_c[LOWS][5];   /* b0, b1, b2, a1, a2 of the low-pass's three steps */
+static int band_rate = 0;
+
+static void band_energy(band_state* s, const float* in, int n, float* e) {
+  float x[MAX_FRAME];
+  memcpy(x, in, sizeof(float) * n);
+  for (int k = 0; k < LOWS; k++) {
+    const float* c = low_c[k];
+    float d1 = s->l1[k], d2 = s->l2[k];
+    for (int i = 0; i < n; i++) {
+      float v = x[i], y = c[0] * v + d1;
+      d1 = c[1] * v - c[3] * y + d2;
+      d2 = c[2] * v - c[4] * y;
+      x[i] = y;
+    }
+    s->l1[k] = fabsf(d1) < 1e-15f ? 0 : d1;
+    s->l2[k] = fabsf(d2) < 1e-15f ? 0 : d2;
+  }
+  for (int b = 0; b < BANDS; b++) {
+    float b0 = band_c[b][0], a1 = band_c[b][1], a2 = band_c[b][2];
+    float x1 = s->x1[b], x2 = s->x2[b], y1 = s->y1[b], y2 = s->y2[b], sum = 0;
+    for (int i = 0; i < n; i++) {
+      float y = b0 * (x[i] - x2) - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = x[i];
+      y2 = y1;
+      y1 = y;
+      sum += y * y;
+    }
+    s->x1[b] = x1;
+    s->x2[b] = x2;
+    s->y1[b] = fabsf(y1) < 1e-15f ? 0 : y1;
+    s->y2[b] = fabsf(y2) < 1e-15f ? 0 : y2;
+    e[b] = sum / n;
+  }
+}
+
+/* How loud the film can be in the microphone now, in the bands it is told by. */
+static float film_db(void) {
+  float e = 1;
+  for (int b = 0; b < BANDS; b++) e += powf(10, 0.1f * (ref_peak[b] + couple[b]));
+  return 10 * log10f(e);
+}
 static int film_hold = 0;
 /* The film starts after standing still, a jump or anew: what is left of it is not known. A quiet scene
  * is not that: after each one all of the film counted as left, and this person was silent for the next
@@ -268,13 +340,44 @@ float vzor_film_left(void) { return left; }
 static float ref_was[MAX_FRAME];
 const float* vzor_film_ref(void) { return ref_was; }
 
-static void margin_update(double ein, double eref, double eout, int frames, int playing) {
-  float m = (float)(10 * log10(ein / frames + 1)), r = (float)(10 * log10(eref / frames + 1));
-  float o = (float)(10 * log10(eout / frames + 1));
+static void margin_update(const float* mic, const float* film, const float* res, double eref, int frames, int rate, int playing) {
+  if (band_rate != rate) {
+    band_rate = rate;
+    for (int b = 0; b < BANDS; b++) {
+      double w = 2 * M_PI * band_hz[b] / rate, al = sin(w) / 2, a0 = 1 + al;
+      band_c[b][0] = (float)(al / a0);
+      band_c[b][1] = (float)(-2 * cos(w) / a0);
+      band_c[b][2] = (float)((1 - al) / a0);
+    }
+    for (int k = 0; k < LOWS; k++) {
+      double w = 2 * M_PI * LOW_HZ / rate, al = sin(w) / (2 * low_q[k]), a0 = 1 + al;
+      low_c[k][0] = low_c[k][2] = (float)((1 - cos(w)) / 2 / a0);
+      low_c[k][1] = (float)((1 - cos(w)) / a0);
+      low_c[k][3] = (float)(-2 * cos(w) / a0);
+      low_c[k][4] = (float)((1 - al) / a0);
+    }
+    memset(&bs_mic, 0, sizeof(bs_mic));
+    memset(&bs_ref, 0, sizeof(bs_ref));
+    memset(&bs_out, 0, sizeof(bs_out));
+  }
+  float em[BANDS], er[BANDS], eo[BANDS], sm = 0, so = 0;
+  band_energy(&bs_mic, mic, frames, em);
+  band_energy(&bs_ref, film, frames, er);
+  band_energy(&bs_out, res, frames, eo);
+  for (int b = 0; b < BANDS; b++) sm += em[b], so += eo[b];
+  float r = (float)(10 * log10(eref / frames + 1));
+  float m = 10 * log10f(sm + 1), o = 10 * log10f(so + 1);
   mic_db += (m - mic_db) * 0.3f;
   out_db += (o - out_db) * 0.3f;
+  float all = 0;
+  for (int i = 0; i < frames; i++) all += res[i] * res[i];
+  full_db += (10 * log10f(all / frames + 1) - full_db) * 0.3f;
   /* The loudest of the last half second or so: the echo comes later than the reference. */
-  ref_peak = r > ref_peak ? r : ref_peak - 0.15f;
+  for (int b = 0; b < BANDS; b++) {
+    float v = 10 * log10f(er[b] + 1);
+    ref_peak[b] = v > ref_peak[b] ? v : ref_peak[b] - 0.15f;
+    mic_b[b] += (10 * log10f(em[b] + 1) - mic_b[b]) * 0.3f;
+  }
   if (playing && r > 40 && left_anew) {
     left_anew = 0;
     memset(left_was, 39, sizeof(left_was));
@@ -287,12 +390,15 @@ static void margin_update(double ein, double eref, double eout, int frames, int 
     return;
   }
   if (playing && r > 40) {
-    float c = mic_db - ref_peak;
-    couple += c > couple + 10 ? COUPLE_VOICE : c > couple ? COUPLE_UP : -COUPLE_DOWN;
-    if (couple < -45) couple = -45;
-    if (couple > 25) couple = 25;
+    for (int b = 0; b < BANDS; b++) {
+      if (ref_peak[b] < 25) continue;
+      float c = mic_b[b] - ref_peak[b];
+      couple[b] += c > couple[b] + 10 ? COUPLE_VOICE : c > couple[b] ? COUPLE_UP : -COUPLE_DOWN;
+      if (couple[b] < -45) couple[b] = -45;
+      if (couple[b] > 45) couple[b] = 45;
+    }
     /* Only frames that are the film's alone tell what is left of it. */
-    if (mic_db < ref_peak + couple + 6 && mic_db > 30) {
+    if (mic_db < film_db() + 6 && mic_db > 30) {
       float l = out_db - mic_db;
       left_was[left_i] = l < -39 ? 0 : l >= 0 ? 39 : (unsigned char)(l + 39);
       left_i = (left_i + 1) % LEFT_WIN;
@@ -304,7 +410,12 @@ static void margin_update(double ein, double eref, double eout, int frames, int 
       if (left < LEFT_MIN) left = LEFT_MIN;
     }
   }
-  margin = out_db - (ref_peak + couple + left);
+  margin = out_db - (film_db() + left);
+  /* Nearly all of it a hiss: the film's, distorted by the speaker; a person's words have their weight
+   * below (23.12: 17-45 dB there under a hiss of 60-77, and a little more than expected opened the
+   * way for all of it). */
+  float hiss = full_db - out_db - HISS_FROM;
+  if (hiss > 0) margin -= hiss;
 }
 
 /* Since the last vzor_film_stats: capture frames seen, frames with a file, their mean square. */
@@ -591,21 +702,23 @@ static void keep_restore(void) {
  * What was learnt holds but for that shift (0.94 alike with it, 0 without), yet the canceller learnt
  * anew for 5 s, the film whole in the microphone or the voice shut off with it. So while the kept copy
  * matches nothing, its film is looked for in the microphone up to SY_SPAN either way, the reference is
- * moved by that much and the canceller goes on from the copy. The search is spread over SY_PARTS
- * frames; every sound here is at 1/8 of the rate. */
-#define SY_DEC 8
+ * moved by that much and the canceller goes on from the copy.
+ * Looked for by the phases alone (a whitened correlation of the last half second at 16 kHz): right in 98-100%
+ * of tries on four recordings, where loudness and waveform together took 4-6 s and longer; till then
+ * nothing of the film was taken out (23.12: 12 s after its start). A step a frame. */
+#define SY_RATE 16000
 #define SY_N 65536 /* full-rate samples kept, a power of two */
+/* Half a second: the player moves the film's sound in the middle too, and all of it went out for 1-2.5 s
+ * till it was found (23.12). With 0.3 s a wrong place was taken once and the film never went. */
+#define SY_WIN 8000
+#define SY_AGAIN 5
 #define SY_MS 900 /* a film started or gone on after a pause came 400 ms later than before (23.12) */
-#define SY_WIN_MS 250
-#define SY_PARTS 24
-#define SY_SURE 0.6f /* taken at once; from SY_MIN on when found twice */
-#define SY_MIN 0.35f
+#define SY_SURE 1.6f /* the peak against the next one: taken at once; from SY_MIN on when found twice */
+#define SY_MIN 1.2f
 static float sy_mic[SY_N], sy_echo[SY_N];
-static float sy_a[SY_N / SY_DEC], sy_b[SY_N / SY_DEC];
-static double sy_ea[SY_N / SY_DEC + 1], sy_eb[SY_N / SY_DEC + 1]; /* their energy up to there */
+static float sy_a[SY_FFT], sy_b[SY_FFT];
 static unsigned sy_at = 0;
-static int sy_have = 0, sy_part = 0, sy_w = 0, sy_span = 0, sy_wait = 0, sy_best_lag = 0, sy_last = 1 << 30;
-static float sy_best = 0, sy_zero = 0;
+static int sy_have = 0, sy_part = 0, sy_wait = 0, sy_last = 1 << 30;
 /* Found in the microphone itself: surer than the app's clock, which settles for seconds after a start. */
 #define SNAP_SYNCED 0.3
 static int synced = 0;
@@ -615,18 +728,16 @@ static int st_sync = 0, st_sync_ms = 0;
 
 static void sy_clear(void) { sy_have = sy_part = 0; sy_last = 1 << 30; }
 
-/* mic[i] against echo[i - lag] over the newest samples both have. */
-static float sy_corr(int lag) {
-  int n = sy_w + sy_span;
-  const float* a = sy_a + n - sy_w - (lag < 0 ? -lag : 0);
-  const float* b = sy_b + n - sy_w - (lag > 0 ? lag : 0);
-  float ab = 0;
-  for (int i = 0; i < sy_w; i++) ab += a[i] * b[i];
-  int ia = (int)(a - sy_a), ib = (int)(b - sy_b);
-  float aa = 1 + (float)(sy_ea[ia + sy_w] - sy_ea[ia]), bb = 1 + (float)(sy_eb[ib + sy_w] - sy_eb[ib]);
-  /* The film expected much quieter than the microphone: any match is by chance. */
-  if (bb < aa * 0.02f) return 0;
-  return ab / sqrtf(aa * bb);
+/* The newest SY_WIN samples of a ring, at SY_RATE. */
+static void sy_take(const float* from_ring, float* out, int dec) {
+  int n = SY_WIN;
+  unsigned from = sy_at - (unsigned)(n * dec);
+  for (int i = 0; i < n; i++) {
+    float u = 0;
+    for (int j = 0; j < dec; j++) u += from_ring[(from + i * dec + j) & (SY_N - 1)];
+    out[i] = u;
+  }
+  memset(out + n, 0, sizeof(float) * (SY_FFT - n));
 }
 
 static void sy_frame(const float* mic, const float* echo_y, int n, int rate, int bad) {
@@ -637,57 +748,58 @@ static void sy_frame(const float* mic, const float* echo_y, int n, int rate, int
   }
   if (sy_have < SY_N) sy_have += n;
   if (sy_wait > 0) sy_wait--;
+  int dec = rate / SY_RATE;
+  if (!sy_fft_on || dec < 1 || dec * SY_RATE != rate) return;
   if (sy_part == 0) {
-    sy_w = rate * SY_WIN_MS / 1000 / SY_DEC;
-    sy_span = rate * SY_MS / 1000 / SY_DEC;
-    int total = sy_w + sy_span;
-    if (!bad || sy_wait > 0 || total * SY_DEC > SY_N || sy_have < total * SY_DEC) return;
-    unsigned from = sy_at - (unsigned)(total * SY_DEC);
-    for (int i = 0; i < total; i++) {
-      float u = 0, v = 0;
-      for (int j = 0; j < SY_DEC; j++) {
-        unsigned k = (from + i * SY_DEC + j) & (SY_N - 1);
-        u += sy_mic[k];
-        v += sy_echo[k];
-      }
-      sy_a[i] = u;
-      sy_b[i] = v;
-      sy_ea[i + 1] = sy_ea[i] + (double)u * u;
-      sy_eb[i + 1] = sy_eb[i] + (double)v * v;
-    }
-    sy_best = 0;
-    sy_best_lag = 0;
-    sy_zero = sy_corr(0);
+    if (!bad || sy_wait > 0 || sy_have < SY_WIN * dec || SY_WIN * dec > SY_N) return;
+    sy_take(sy_mic, sy_a, dec);
+    sy_take(sy_echo, sy_b, dec);
+    sy_part = 1;
+    return;
   }
-  int all = 2 * sy_span + 1, from = -sy_span + all * sy_part / SY_PARTS, to = -sy_span + all * (sy_part + 1) / SY_PARTS;
-  for (int L = from; L < to; L++) {
-    float c = sy_corr(L);
-    if (c > sy_best) {
-      sy_best = c;
-      sy_best_lag = L;
-    }
+  if (sy_part == 1 || sy_part == 2) {
+    spx_drft_forward(&sy_fft, sy_part == 1 ? sy_a : sy_b);
+    sy_part++;
+    return;
   }
-  if (++sy_part < SY_PARTS) return;
+  if (sy_part == 3) {
+    /* mic x conj(echo), each frequency by its phase only, 400-5000 Hz; packed r0, r1, i1, r2, i2... */
+    sy_a[0] = sy_a[SY_FFT - 1] = 0;
+    for (int k = 1; k < SY_FFT / 2; k++) {
+      float *p = sy_a + 2 * k - 1, *q = sy_b + 2 * k - 1;
+      float re = p[0] * q[0] + p[1] * q[1], im = p[1] * q[0] - p[0] * q[1];
+      float hz = (float)k * SY_RATE / SY_FFT, g = 0;
+      if (hz > 400 && hz < 5000) g = 1.0f / (sqrtf(re * re + im * im) + 1e-3f);
+      p[0] = re * g;
+      p[1] = im * g;
+    }
+    spx_drft_backward(&sy_fft, sy_a);
+    sy_part = 4;
+    return;
+  }
   sy_part = 0;
-  if (sy_best < SY_MIN || sy_best < sy_zero + 0.2f || abs(sy_best_lag) * SY_DEC * 1000 < 3 * rate) { /* under 3 ms: lost samples, see trk */
+  sy_wait = SY_AGAIN;
+  int span = SY_RATE * SY_MS / 1000, near = SY_RATE / 200;
+  float best = 0, next = 0;
+  int at = 0;
+  for (int L = -span; L <= span; L++) {
+    float c = fabsf(sy_a[L & (SY_FFT - 1)]);
+    if (c > best) best = c, at = L;
+  }
+  for (int L = -span; L <= span; L++) {
+    float c = fabsf(sy_a[L & (SY_FFT - 1)]);
+    if (abs(L - at) > near && c > next) next = c;
+  }
+  if (best < SY_MIN * next || abs(at) * 1000 < 3 * SY_RATE) { /* under 3 ms: lost samples, see trk */
     sy_last = 1 << 30;
     return;
   }
-  int twice = abs(sy_best_lag - sy_last) <= 1;
-  sy_last = sy_best_lag;
-  if (sy_best < SY_SURE && !twice) return;
-  /* To the sample, on the newest sound. */
-  int w = sy_w * SY_DEC, fine = sy_best_lag * SY_DEC;
-  float fb = -1;
-  for (int L = fine - SY_DEC; L <= fine + SY_DEC; L++) {
-    unsigned a = sy_at - (unsigned)(w + (L < 0 ? -L : 0)), b = sy_at - (unsigned)(w + (L > 0 ? L : 0));
-    float c = 0;
-    for (int i = 0; i < w; i += 1) c += sy_mic[(a + i) & (SY_N - 1)] * sy_echo[(b + i) & (SY_N - 1)];
-    if (c > fb) {
-      fb = c;
-      sy_move = L;
-    }
-  }
+  int twice = abs(at - sy_last) <= 2;
+  sy_last = at;
+  if (best < SY_SURE * next && !twice) return;
+  /* To the sample: the top of the peak lies between the points of 16 kHz. */
+  float l = fabsf(sy_a[(at - 1) & (SY_FFT - 1)]), h = fabsf(sy_a[(at + 1) & (SY_FFT - 1)]), d = l - 2 * best + h;
+  sy_move = at * dec + (int)lrintf(d < 0 ? dec * 0.5f * (l - h) / d : 0);
   sy_clear();
   sy_wait = 20;
 }
@@ -882,7 +994,7 @@ static void film_frame(float* x, int frames, int rate) {
   st_frames = frames;
   if (!mu_ready || frames <= 0 || frames > MAX_FRAME) return;
   if (!try_lock(&mu)) return;
-  int is_blind = clock_playing && now_s() - clock_at < STALE && couple > -20 && (mdf || room_known);
+  int is_blind = clock_playing && now_s() - clock_at < STALE && couple[2] > -20 && (mdf || room_known);
   if (is_blind && file) {
     long long size = file_size(file);
     is_blind = rvalid && size >= 0 && rpos > size / 2;
@@ -977,6 +1089,8 @@ static void film_frame(float* x, int frames, int rate) {
     mdf_frames = frames;
     e_in = e_out = 0;
   }
+  float mic_was[MAX_FRAME];
+  memcpy(mic_was, x, sizeof(float) * frames);
   short in[MAX_FRAME], filmref[MAX_FRAME], out[MAX_FRAME];  /* not "far": a macro in windows.h */
   double ein = 0, eref = 0, eout = 0;
   for (int i = 0; i < frames; i++) {
@@ -1050,7 +1164,7 @@ static void film_frame(float* x, int frames, int rate) {
       room_out.frames = frames;
       room_out.len = keep_len;
       room_out.shift = shift_frames;
-      room_out.couple = couple;
+      memcpy(room_out.couple, couple, sizeof(couple));
       room_ask = 2;
     }
   }
@@ -1059,7 +1173,7 @@ static void film_frame(float* x, int frames, int rate) {
     x[i] = out[i];
     eout += (double)out[i] * out[i];
   }
-  margin_update(ein, eref, eout, frames, playing);
+  margin_update(mic_was, ref, x, eref, frames, rate, playing);
   st_used++;
   st_ref += eref / frames;
   st_mic += ein / frames;
@@ -1092,7 +1206,7 @@ static void room_use(int rate) {
   keep_age = 0;
   shift_frames = room_in.shift;
   st_lag = shift_frames * 1000 * mdf->frame_size / rate;
-  couple = room_in.couple;
+  memcpy(couple, room_in.couple, sizeof(couple));
   keep_restore();
 }
 

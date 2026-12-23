@@ -924,7 +924,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// film could not be made silent.
   double _filmVolume = 100;
   Timer? _volumeLog;
-  void _applyVolume() => player.setVolume(_volume * _filmVolume / 100);
+  void _applyVolume() {
+    player.setVolume(_volume * _filmVolume / 100);
+    // The microphone's film canceller told at once, not at its next tick (up to 0.2 s later).
+    if (FilmTap.shared.running) _tapTick();
+  }
 
   // ---- TV remote (Android): the touch controls have no keys, so OK, the arrows and the media keys
   // drive the player here, and a bar at the bottom shows where it is for a few seconds.

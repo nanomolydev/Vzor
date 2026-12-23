@@ -48,6 +48,7 @@ static float last_in = 0, last_out = 0; /* continuity for the resampler between 
 #define TAIL_AT 14
 #define TAIL_GAIN 0.25f
 #define SURE 10.0f
+#define BLIND_GAIN 0.3f
 #define FREE_AFTER 60 /* frames: the last sound is up to 0.4 s on its way, and the room rings on */
 #define GATE_MIN 40.0f   /* a voice quieter than this never opens it */
 static float others = GATE_MIN;
@@ -226,7 +227,8 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   float db = 10.0f * log10f(e / RN_FRAME + 1.0f);
   float p = rnnoise_process_frame(st, out, in);
   float over = vzor_film_margin();
-  if (p > 0.5f && db > 40.0f && over > SCORE_ABOVE) {
+  int risen = vzor_film_risen() && over < 99;
+  if (!risen && p > 0.5f && db > 40.0f && over > SCORE_ABOVE) {
     if (run > 0 && db >= run_peak - HOLD_DB) {
       run++;
       if (db > run_peak) run_peak = db;
@@ -243,12 +245,14 @@ void vzor_denoise_process(float* x, int frames, int rate) {
   for (int i = 0; i < WINDOW; i++) {
     if (runs[i] > longest) longest = runs[i];
   }
-  int hit = over < 99 && over > DENSE_ABOVE && p > 0.7f && db > GATE_MIN && vzor_film_left() < DENSE_LEFT;
+  int hit = !risen && over < 99 && over > DENSE_ABOVE && p > 0.7f && db > GATE_MIN && vzor_film_left() < DENSE_LEFT;
   dense_n += hit - dense[dense_i];
   dense[dense_i] = (unsigned char)hit;
   dense_i = (dense_i + 1) % DENSE_WIN;
   float score = (float)longest / FULL_RUN, often = dense_n / (DENSE * DENSE_WIN);
   if (often > score) score = often;
+  int blind = vzor_film_blind();
+  if (blind) score = 0; /* may be the film itself: it paused itself so */
   voice = score > 1 ? 1.0f : score;
   gate_update(p, db, over);
   /* The film stands still (its sound has died away too): nothing of it to keep out, so the voice goes
@@ -260,7 +264,8 @@ void vzor_denoise_process(float* x, int frames, int rate) {
     gate_hang = 0;
     others = GATE_MIN;
   }
-  vzor_gtcrn_high(over < 99 ? 0.0f : 1.0f);
+  if (blind && gain_to > BLIND_GAIN) gain_to = BLIND_GAIN;
+  vzor_gtcrn_high(blind || over < 99 ? 0.0f : 1.0f);
   /* A clear voice at the microphone goes through RNNoise alone: GTCRN took 13-16 dB off a loud one
    * and nearly all of it above 1 kHz, with no film playing (23.12, a phone's recording). GTCRN
    * keeps the rest: noise, and what is left of the film. */

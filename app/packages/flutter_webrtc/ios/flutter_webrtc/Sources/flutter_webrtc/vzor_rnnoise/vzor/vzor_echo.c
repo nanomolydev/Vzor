@@ -93,6 +93,13 @@ static double gain_t[GAIN_N];
 static float gain_v[GAIN_N];
 static int gain_n = 0;
 
+/* From the volume set to the microphone hearing it. It was taken for as long as the film's delay, but that is
+ * mostly the player's clock being off: with 760 ms of it the reference had each change 0.35 s late, the
+ * film turned up again stood 13 dB over what was expected, was taken for a voice and turned down again,
+ * round and round every 3 s (measured on a phone's calls, 23.12). */
+#define GAIN_LATE 0.25
+static volatile double risen_at = -1000; /* when the film was last turned up */
+
 static float gain_at(double t) {
   for (int k = 0; k < GAIN_N && k < gain_n; k++) {
     int i = (gain_n - 1 - k) % GAIN_N;
@@ -119,8 +126,69 @@ static void ensure_lock(void) {
   }
 }
 
+/* What was learnt of the film's way from this device's speaker to its microphone, kept in a file beside
+ * the film's sound: every start of the app learnt it anew, the film heard for 15 s and more, though it
+ * is 80-94% the same from call to call (23.12). Read once, at the first film; written every 15 s or so
+ * while the film is removed well (vzor_film_stats). */
+#define ROOM_MAGIC 0x315a5652
+#define ROOM_MAX (1 << 17)
+typedef struct {
+  int magic, rate, frames, len, shift;
+  float couple;
+} room_head;
+static char room_path[1024];
+static int room_tried = 0, room_known = 0;
+static room_head room_in, room_out;
+static float *room_in_w = NULL, *room_out_w = NULL;
+static volatile int room_ask = 0; /* 1: the capture thread puts a copy into room_out, 2: it is there */
+
+static void room_load(const char* film) {
+  if (room_tried) return;
+  const char *a = strrchr(film, '/'), *b = strrchr(film, '\\');
+  const char* cut = a > b ? a : b;
+  if (!cut || cut - film > 990) return;
+  room_tried = 1;
+  memcpy(room_path, film, cut - film + 1);
+  strcpy(room_path + (cut - film) + 1, "vzor-room-1.bin");
+  FILE* f = fopen(room_path, "rb");
+  if (!f) return;
+  room_head h;
+  if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == ROOM_MAGIC && h.len > 0 && h.len <= ROOM_MAX && h.shift >= 0 &&
+      h.shift < 200 && h.couple > -46 && h.couple < 26 && (room_in_w = malloc(sizeof(float) * h.len)) != NULL) {
+    if (fread(room_in_w, sizeof(float), h.len, f) == (size_t)h.len) {
+      int ok = 1;
+      for (int i = 0; i < h.len; i++) ok &= room_in_w[i] > -1e4f && room_in_w[i] < 1e4f;
+      if (ok) {
+        room_in = h;
+        room_known = 1;
+      }
+    }
+  }
+  fclose(f);
+}
+
+static void room_save(void) {
+  if (room_ask == 2) {
+    char tmp[1040];
+    strcpy(tmp, room_path);
+    strcat(tmp, ".new");
+    FILE* f = fopen(tmp, "wb");
+    if (f) {
+      int ok = fwrite(&room_out, sizeof(room_out), 1, f) == 1 && fwrite(room_out_w, sizeof(float), room_out.len, f) == (size_t)room_out.len;
+      ok = fclose(f) == 0 && ok;
+#ifdef _WIN32
+      if (ok) remove(room_path);
+#endif
+      if (!ok || rename(tmp, room_path) != 0) remove(tmp);
+    }
+    room_ask = 0;
+  }
+  if (room_ask == 0 && room_path[0]) room_ask = 1;
+}
+
 void vzor_film_open(const char* path, int rate) {
   ensure_lock();
+  if (path) room_load(path);
   lock(&mu);
   if (file) fclose(file);
   file = path ? open_read(path) : NULL;
@@ -147,6 +215,7 @@ void vzor_film_clock(double moment, double speed, int playing, float gain) {
   clock_gain = gain < 0 ? 0 : gain;
   clock_at = now_s();
   if (gain_n == 0 || gain_v[(gain_n - 1) % GAIN_N] != clock_gain) {
+    if (gain_n > 0 && clock_gain > gain_v[(gain_n - 1) % GAIN_N]) risen_at = clock_at;
     gain_t[gain_n % GAIN_N] = clock_at;
     gain_v[gain_n % GAIN_N] = clock_gain;
     gain_n++;
@@ -155,6 +224,14 @@ void vzor_film_clock(double moment, double speed, int playing, float gain) {
 }
 
 float vzor_film_taken(void) { return taken; }
+
+/* The film plays, but its sound to compare with is not here (yet): nothing tells it from a voice. At most
+ * BLIND_MAX frames in a row, and only where the microphone is known to hear the film. */
+#define BLIND_MAX 1200
+static volatile int blind = 0;
+static int blind_n = 0;
+int vzor_film_blind(void) { return blind; }
+int vzor_film_risen(void) { return now_s() - risen_at < 0.8; }
 
 int vzor_film_paused(void) { return file != NULL && !(clock_playing && now_s() - clock_at < STALE); }
 
@@ -493,6 +570,8 @@ static void keep_frame(double ein, double eout) {
   keep_age = 0;
 }
 
+/* The canceller just made: with what the last call learnt. */
+static void room_use(int rate);
 static void keep_restore(void) {
   if (keep_have < 2) return;
   memcpy(mdf->foreground, keep_good, sizeof(float) * keep_len);
@@ -510,14 +589,15 @@ static void keep_restore(void) {
  * moved by that much and the canceller goes on from the copy. The search is spread over SY_PARTS
  * frames; every sound here is at 1/8 of the rate. */
 #define SY_DEC 8
-#define SY_N 32768 /* full-rate samples kept, a power of two */
-#define SY_MS 250
+#define SY_N 65536 /* full-rate samples kept, a power of two */
+#define SY_MS 900 /* a film started or gone on after a pause came 400 ms later than before (23.12) */
 #define SY_WIN_MS 250
-#define SY_PARTS 10
+#define SY_PARTS 24
 #define SY_SURE 0.6f /* taken at once; from SY_MIN on when found twice */
 #define SY_MIN 0.35f
 static float sy_mic[SY_N], sy_echo[SY_N];
 static float sy_a[SY_N / SY_DEC], sy_b[SY_N / SY_DEC];
+static double sy_ea[SY_N / SY_DEC + 1], sy_eb[SY_N / SY_DEC + 1]; /* their energy up to there */
 static unsigned sy_at = 0;
 static int sy_have = 0, sy_part = 0, sy_w = 0, sy_span = 0, sy_wait = 0, sy_best_lag = 0, sy_last = 1 << 30;
 static float sy_best = 0, sy_zero = 0;
@@ -535,12 +615,10 @@ static float sy_corr(int lag) {
   int n = sy_w + sy_span;
   const float* a = sy_a + n - sy_w - (lag < 0 ? -lag : 0);
   const float* b = sy_b + n - sy_w - (lag > 0 ? lag : 0);
-  float ab = 0, aa = 1, bb = 1;
-  for (int i = 0; i < sy_w; i++) {
-    ab += a[i] * b[i];
-    aa += a[i] * a[i];
-    bb += b[i] * b[i];
-  }
+  float ab = 0;
+  for (int i = 0; i < sy_w; i++) ab += a[i] * b[i];
+  int ia = (int)(a - sy_a), ib = (int)(b - sy_b);
+  float aa = 1 + (float)(sy_ea[ia + sy_w] - sy_ea[ia]), bb = 1 + (float)(sy_eb[ib + sy_w] - sy_eb[ib]);
   /* The film expected much quieter than the microphone: any match is by chance. */
   if (bb < aa * 0.02f) return 0;
   return ab / sqrtf(aa * bb);
@@ -569,6 +647,8 @@ static void sy_frame(const float* mic, const float* echo_y, int n, int rate, int
       }
       sy_a[i] = u;
       sy_b[i] = v;
+      sy_ea[i + 1] = sy_ea[i] + (double)u * u;
+      sy_eb[i + 1] = sy_eb[i] + (double)v * v;
     }
     sy_best = 0;
     sy_best_lag = 0;
@@ -797,6 +877,13 @@ static void film_frame(float* x, int frames, int rate) {
   st_frames = frames;
   if (!mu_ready || frames <= 0 || frames > MAX_FRAME) return;
   if (!try_lock(&mu)) return;
+  int is_blind = clock_playing && now_s() - clock_at < STALE && couple > -20 && (mdf || room_known);
+  if (is_blind && file) {
+    long long size = file_size(file);
+    is_blind = rvalid && size >= 0 && rpos > size / 2;
+  }
+  blind_n = is_blind ? blind_n + 1 : 0;
+  blind = is_blind && blind_n < BLIND_MAX;
   if (!file) {
     unlock(&mu);
     margin = 100;
@@ -820,12 +907,11 @@ static void film_frame(float* x, int frames, int rate) {
       rerr = 0;
       rvalid = 1;
     }
-    double late = (double)shift_frames * frames / rate - LEAD;
     if (sy_move && mdf && mdf->frame_size == frames && mdf->M < 64) {
       double by = (double)sy_move * file_rate / rate;
       rpos -= by;
       sync_off -= by;
-      float g = gain_at(now - (late > 0 ? late : 0) - 0.05);
+      float g = gain_at(now - GAIN_LATE);
       for (int j = mdf->M + 1; j >= 1; j--) reference(rpos - step * frames * j, step, g, sy_past + (mdf->M + 1 - j) * frames, frames);
       moved = 1;
       synced = 1;
@@ -834,7 +920,7 @@ static void film_frame(float* x, int frames, int rate) {
       st_sync_ms = sy_move * 1000 / rate;
     }
     sy_move = 0;
-    reference(rpos, step, gain_at(now - (late > 0 ? late : 0) - 0.05), ref, frames);
+    reference(rpos, step, gain_at(now - GAIN_LATE), ref, frames);
     rpos += step * frames;
     rpos_seen = rpos;
   } else {
@@ -866,6 +952,7 @@ static void film_frame(float* x, int frames, int rate) {
     if (mdf) speex_echo_state_destroy(mdf);
     keep_drop();
     mdf = speex_echo_state_init(frames, (int)(rate * TAIL));
+    room_use(rate);
     speex_echo_ctl(mdf, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);
     pp = speex_preprocess_state_init(frames, rate);
     if (pp) {
@@ -923,9 +1010,10 @@ static void film_frame(float* x, int frames, int rate) {
             shift_frames = want;
             st_lag = shift_frames * 1000 * frames / rate;
             env_clear();
-            /* The echo is somewhere else now: what was learnt is of no use. */
+            /* The echo is somewhere else now; the kept copy finds its place (sy_frame). */
             if (mdf) speex_echo_state_reset(mdf);
-            keep_drop();
+            if (keep_have < 2) keep_drop();
+            sy_clear();
           }
         }
         lag_seen = L;
@@ -945,6 +1033,20 @@ static void film_frame(float* x, int frames, int rate) {
     if (mdf->frame_size == frames) keep_frame(ein, left_e);
     trk_frame(in, out, frames, rate);
   }
+  if (room_ask == 1 && playing && keep_have == 2 && keep_len > 0 && keep_len <= ROOM_MAX && keep_in > 1e5 &&
+      keep_out < keep_in * KEEP_AT) {
+    if (!room_out_w) room_out_w = malloc(sizeof(float) * ROOM_MAX);
+    if (room_out_w) {
+      memcpy(room_out_w, keep_good, sizeof(float) * keep_len);
+      room_out.magic = ROOM_MAGIC;
+      room_out.rate = rate;
+      room_out.frames = frames;
+      room_out.len = keep_len;
+      room_out.shift = shift_frames;
+      room_out.couple = couple;
+      room_ask = 2;
+    }
+  }
   if (pp && playing) speex_preprocess_run(pp, out);
   for (int i = 0; i < frames; i++) {
     x[i] = out[i];
@@ -961,6 +1063,30 @@ static void film_frame(float* x, int frames, int rate) {
     taken = (float)(10 * log10((e_out + 1) / (e_in + 1)));
   }
   last_ref = ref[frames - 1];
+}
+
+static void room_use(int rate) {
+  int len = mdf ? mdf->window_size * mdf->M : 0;
+  if (!room_known || room_in.rate != rate || room_in.frames != mdf->frame_size || room_in.len != len) return;
+  float *a = malloc(sizeof(float) * len), *b = malloc(sizeof(float) * len);
+  if (!a || !b) {
+    free(a);
+    free(b);
+    return;
+  }
+  free(keep_good);
+  free(keep_next);
+  keep_good = a;
+  keep_next = b;
+  memcpy(a, room_in_w, sizeof(float) * len);
+  memcpy(b, room_in_w, sizeof(float) * len);
+  keep_len = len;
+  keep_have = 2;
+  keep_age = 0;
+  shift_frames = room_in.shift;
+  st_lag = shift_frames * 1000 * mdf->frame_size / rate;
+  couple = room_in.couple;
+  keep_restore();
 }
 
 int vzor_film_stats(double* out, int n) {
@@ -993,6 +1119,7 @@ int vzor_film_stats(double* out, int n) {
   st_calls = st_used = 0;
   st_clip = 0;
   st_ref = st_mic = 0;
+  room_save();
   int k = n < VZOR_FILM_STATS ? n : VZOR_FILM_STATS;
   for (int i = 0; i < k; i++) out[i] = v[i];
   return k;

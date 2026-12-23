@@ -35,6 +35,10 @@ float vzor_film_taken(void);
 
 /// 1 while the film the microphone is cleaned of is open but paused (or its clock went quiet).
 int vzor_film_paused(void);
+/* 1 while the film plays and its sound to compare the microphone with is missing. */
+int vzor_film_blind(void);
+/* 1 for a moment after the film was turned up: what sounds louder then is the film. */
+int vzor_film_risen(void);
 /// How far (dB) the last capture frame is above what the film alone would leave in it now: the
 /// film's loudness at the microphone is learnt (it is known at once after a pause, while the
 /// canceller learns the room anew), less what the canceller takes out. 100 when no film sounds.

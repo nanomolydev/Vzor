@@ -45,8 +45,11 @@ class FilmTap {
     // one that wrote next to nothing after 12 s: on Android (20.12) the first one at a call's start
     // stood at 1.7 s of sound while the network was slow and nothing was taken out for half a minute.
     final stuck = (tap?.writtenSeconds() ?? 0) < 3;
-    final wait = Duration(seconds: stuck ? 12 : 30);
-    if (tap == null || key != _key || (!tap.covers(moment) && (!behind || DateTime.now().difference(tap.began) > wait))) {
+    // One that stopped writing (a piece that never came: 3.2 s of sound, then nothing for 30 s with the
+    // film whole in the microphone, 23.12): anew after 5 s without a new sound, 10 s after its start.
+    final halted = tap != null && tap.halted;
+    final wait = Duration(seconds: halted ? 10 : stuck ? 12 : 30);
+    if (tap == null || key != _key || ((!tap.covers(moment) || (halted && moment > tap.position)) && (!(behind || halted) || DateTime.now().difference(tap.began) > wait))) {
       if (behind) Diag.log('film-tap', 'behind', {'by': (moment - tap.position).round()});
       _start(src!, key, moment);
       return;
@@ -219,6 +222,19 @@ class _Tap {
       moment >= start - 0.5 &&
       moment <= position + 20 &&
       (moment <= position + 2 || DateTime.now().difference(began) < const Duration(seconds: 15));
+
+  double _seen = -1;
+  DateTime _moved = DateTime.now();
+
+  /// Not paused by [pace], yet its position has stood still for 5 s.
+  bool get halted {
+    final now = DateTime.now();
+    if (_paused || position != _seen) {
+      _seen = position;
+      _moved = now;
+    }
+    return now.difference(_moved) > const Duration(seconds: 5);
+  }
 
   static _Tap open(AlignSource src, double moment) {
     final t = _Tap._(moment < 0 ? 0 : moment);

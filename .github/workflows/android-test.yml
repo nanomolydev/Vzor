@@ -2,6 +2,8 @@
 # (native/torrent/build-android.sh, kept in the cache after the first run). The APKs (arm64 and
 # armv7) go to the "beta" pre-release.
 # Run: gh workflow run android-test.yml [-f ref=branch]
+# With -f voice=true only libvzor_denoise.so (the voice cleaning, C) is built, in under a minute:
+# tools/android-quick.sh asks for it and puts it into the last full build's APK.
 name: Android test build
 
 on:
@@ -11,19 +13,43 @@ on:
         description: 'Branch or commit (empty: the one picked above)'
         required: false
         default: ''
+      voice:
+        description: 'Only the voice library'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-test
+  group: android-test-${{ github.event.inputs.voice }}
   cancel-in-progress: true
 
 env:
   FLUTTER_VERSION: 3.47.9
 
 jobs:
+  voice:
+    if: ${{ github.event.inputs.voice == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ github.event.inputs.ref }}'
+          sparse-checkout: app/packages/flutter_webrtc
+      - run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          cmake -S app/packages/flutter_webrtc/android -B out -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+          cmake --build out -j4
+          "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded out/libvzor_denoise.so
+          ls -la out/libvzor_denoise.so
+      - uses: actions/upload-artifact@v4
+        with: { name: voice, path: out/libvzor_denoise.so, retention-days: 3 }
   build:
+    if: ${{ github.event.inputs.voice != 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:

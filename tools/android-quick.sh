@@ -3,8 +3,9 @@
 # compiled, put into the last full test build's APK in place of its libapp.so, signed again with
 # Vzor's key and installed over adb.
 #
-# Native parts (app/android, app/packages, app/pubspec.lock) must be the same as in that full build;
-# when they changed, build it fully on GitHub (gh workflow run android-test.yml), then
+# When only the voice cleaning in C changed (VOICE below), GitHub builds just that library (under a
+# minute; the commit must be pushed) and it goes into the APK too. Other native parts (app/android,
+# app/packages, app/pubspec.lock) must be the same as in the full build; when they changed, build it fully on GitHub (gh workflow run android-test.yml), then
 # "tools/android-quick.sh --base" takes the new beta APK as the base.
 #
 # Tools in ~/.cache/vzor-android (VZOR_ANDROID_TOOLS): jre/ (a Java runtime for apksigner),
@@ -36,7 +37,14 @@ if [ "${1:-}" = "--base" ]; then
   exit 0
 fi
 [ -f "$BASE" ] && [ -f "$T/base.commit" ] || { echo "no base APK: run tools/android-quick.sh --base" >&2; exit 2; }
-if [ "$(native "$(cat "$T/base.commit")")" != "$(native HEAD)" ]; then
+B0=$(cat "$T/base.commit")
+VOICE='^app/packages/flutter_webrtc/(third_party|android/src/main/cpp|ios|macos|common/darwin)/'
+SO=
+if [ "$(native "$B0")" != "$(native HEAD)" ] &&
+  ! git diff --name-only "$B0" HEAD -- app/android app/packages app/pubspec.lock | grep -qvE "$VOICE"; then
+  P=app/packages/flutter_webrtc
+  SO="$T/voice-$( (git rev-parse HEAD:$P/third_party HEAD:$P/android) | md5 -q).so"
+elif [ "$(native "$B0")" != "$(native HEAD)" ]; then
   echo "Native parts differ from the base APK's: a full build on GitHub is needed (then --base)." >&2
   exit 2
 fi
@@ -49,6 +57,25 @@ T0=$(date +%s)
 step() { echo "  $1: $(( $(date +%s) - T0 ))s"; }
 W=$(mktemp -d /tmp/vzandroid.XXXXXX)
 trap 'rm -rf "$W"' EXIT
+VJ=
+if [ -n "$SO" ] && [ ! -f "$SO" ]; then
+  # Built while the Dart code compiles.
+  (
+    R=nanomolydev/Vzor C=$(git rev-parse HEAD)
+    "${U[@]}" gh workflow run android-test.yml -R $R --ref refs/heads/beta -f ref="$C" -f voice=true >/dev/null
+    sleep 4
+    ID=$("${U[@]}" gh run list -R $R --workflow android-test.yml -L 1 --json databaseId --jq '.[0].databaseId')
+    for _ in $(seq 1 60); do
+      X=$("${U[@]}" gh run view "$ID" -R $R --json status,conclusion --jq '.status+" "+.conclusion' || true)
+      case "$X" in completed*) break ;; esac
+      sleep 3
+    done
+    [ "$X" = "completed success" ] || { echo "the voice library was not built: run $ID, $X" >&2; exit 1; }
+    "${U[@]}" gh run download "$ID" -R $R -n voice -D "$W/voice"
+    mv "$W/voice/libvzor_denoise.so" "$SO"
+  ) &
+  VJ=$!
+fi
 cd app
 "$FLUTTER" pub get --offline >/dev/null 2>&1 || "$FLUTTER" pub get >/dev/null
 # pub get rewrites these the way this Flutter writes them; keep the checkout as it was.
@@ -62,6 +89,7 @@ git checkout -- pubspec.lock macos/Flutter/GeneratedPluginRegistrant.swift linux
 cd ..
 [ -f "$W/out/arm64-v8a/app.so" ] || { echo "Dart build failed" >&2; exit 1; }
 step dart
+if [ -n "$VJ" ]; then wait "$VJ"; step "voice library"; fi
 
 cp "$BASE" "$W/in.apk"
 mkdir -p "$W/lib/arm64-v8a"
@@ -71,6 +99,10 @@ cp "$W/out/arm64-v8a/app.so" "$W/lib/arm64-v8a/libapp.so"
   zip -q -d in.apk "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.MF" >/dev/null 2>&1 || true
   # Stored, not compressed: Android maps it from the APK as it is.
   zip -q -0 in.apk lib/arm64-v8a/libapp.so
+  if [ -n "$SO" ]; then
+    cp "$SO" lib/arm64-v8a/libvzor_denoise.so
+    zip -q -0 in.apk lib/arm64-v8a/libvzor_denoise.so
+  fi
 )
 "$BT/zipalign" -p -f 4 "$W/in.apk" "$W/aligned.apk"
 VZOR_KEYSTORE_PASSWORD="$(cat "$HOME/.config/vzor/android-release.password")" "$BT/apksigner" sign \

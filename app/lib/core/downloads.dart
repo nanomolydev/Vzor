@@ -462,7 +462,11 @@ class DownloadCenter extends ChangeNotifier {
         return;
       }
       i.error = null;
-      final link = await _resolve(i);
+      var link = await _resolve(i);
+      for (var n = 0; link == null && i.provider == Provider.alloha && !acdnPlaying && !job.cancelled && n < _acdnRests.length; n++) {
+        await _acdnRest(i, job, n);
+        if (!job.cancelled && !acdnPlaying) link = await _resolve(i);
+      }
       if (job.cancelled) return;
       if (link == null) {
         if (_yield(i)) return;
@@ -490,6 +494,25 @@ class DownloadCenter extends ChangeNotifier {
         _save(force: true);
         _pump();
       }
+    }
+  }
+
+  /// ACDN refuses an address that reads much faster than a film plays: 300 pieces in a row, then 403
+  /// to everything for some minutes, its player on this address included (25.12). So its pieces are
+  /// read no faster than this each, and a refusal is waited out.
+  static var acdnPace = const Duration(milliseconds: 1000);
+
+  /// Minutes to leave ACDN alone after each refusal in a row: asked every minute it went on
+  /// refusing for a quarter of an hour (25.12).
+  static const _acdnRests = [5, 10, 15, 20, 30];
+
+  Future<void> _acdnRest(DownloadItem i, _Job job, int n) async {
+    job.speed = 0;
+    job.note = 'ACDN просит подождать, продолжу сам через ${_acdnRests[n]} мин';
+    notifyListeners();
+    Diag.log('download', 'acdn-rest', {'bytes': i.written, 'min': _acdnRests[n]});
+    for (var s = 0; s < _acdnRests[n] * 60 && !job.cancelled && !acdnPlaying; s++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
     }
   }
 
@@ -663,6 +686,7 @@ class DownloadCenter extends ChangeNotifier {
       while (done < total && !job.cancelled) {
         job.seconds = secondsDone().round();
         if (_yield(i)) return false;
+        final began = DateTime.now();
         // A few pieces at once; written in order.
         final batch = [for (var k = done; k < min(done + 4, total); k++) _piece(client, list.pieces[k], link)];
         // A later piece failing while an earlier one is awaited is not an unhandled error.
@@ -692,6 +716,10 @@ class DownloadCenter extends ChangeNotifier {
               _save();
             }
           }
+          if (link.viaAcdn) {
+            final rest = acdnPace * batch.length - DateTime.now().difference(began);
+            if (rest > Duration.zero) await Future<void>.delayed(rest);
+          }
         } catch (e) {
           if (job.cancelled) return false;
           raf.flushSync();
@@ -705,9 +733,15 @@ class DownloadCenter extends ChangeNotifier {
             _fail(i, 'Загрузка прервалась: ${_say(e)}');
             return false;
           }
-          await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+          final refused = link.viaAcdn && '$e'.contains('HTTP 403');
+          if (refused) {
+            await _acdnRest(i, job, min(failures, _acdnRests.length) - 1);
+          } else {
+            await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+          }
           if (job.cancelled) return false;
-          if (failures % 3 == 0) {
+          if (_yield(i)) return false;
+          if (refused || failures % 3 == 0) {
             // The links may have expired: new ones, the same stream.
             job.note = 'Получаю ссылку заново…';
             notifyListeners();

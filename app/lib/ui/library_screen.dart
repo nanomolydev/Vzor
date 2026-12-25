@@ -171,7 +171,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onLongPress: () => _statusSheet(context, e),
                         subtitle: [
                           if ((e.stars ?? 0) > 0) '★ ${e.stars}',
-                          series ? '$watched из $total серий' : e.status.title,
+                          if (series) '$watched из $total серий' else if (viewings < 2) e.status.title,
                           if (viewings > 1) times(viewings),
                         ].join(' · '),
                         progress: series ? (watched / total).clamp(0, 1).toDouble() : null,

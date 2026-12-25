@@ -2681,7 +2681,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _save(force: true);
     if (index + 1 < widget.episodes.length && Settings.shared.autoNext) {
       _go(index + 1, announce: !party.active || party.leader);
-    } else if (_rating) {
+    } else if (_rating && !PlayerHost.miniOf(context)) {
       // The film is over, not marked yet: the card stays a while more.
       _heldEnd = true;
       _rateDone?.cancel();

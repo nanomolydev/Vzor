@@ -6,6 +6,11 @@
 #   cloudflared access tcp --hostname ADB_NAME --url 127.0.0.1:15037
 #   cloudflared access tcp --hostname VIDEO_NAME --url 127.0.0.1:27183
 #   ADB_SERVER_SOCKET=tcp:127.0.0.1:15037 scrcpy -s emulator-5554 --force-adb-forward
+# The snapshot's clock stays at the day it was made: servers' certificates were "not yet valid" and
+# signing in failed (25.12).
+adb shell settings put global auto_time 0
+adb shell cmd alarm set-time "$(date +%s)000"
+adb shell date
 adb install -r out/Vzor-tv-x86_64.apk
 adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1
 adb version | head -2

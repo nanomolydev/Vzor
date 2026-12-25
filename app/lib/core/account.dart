@@ -318,7 +318,7 @@ class Account extends ChangeNotifier {
       _signedIn(s);
       return true;
     } catch (e) {
-      final m = '$e';
+      final m = _say(e);
       error = m.contains('expired') || m.contains('invalid') || m.contains('403') ? 'Код неверный или устарел' : m;
       notifyListeners();
       return false;
@@ -332,7 +332,7 @@ class Account extends ChangeNotifier {
       await _call('/auth/v1/resend', 'POST', {'type': 'signup', 'email': email});
       error = 'Письмо отправлено ещё раз';
     } catch (e) {
-      error = '$e';
+      error = _say(e);
     }
     notifyListeners();
   }
@@ -453,7 +453,7 @@ class Account extends ChangeNotifier {
             ? '$e, повторю через $secs с'
             : 'Сервер синхронизации ${Supabase.isCustom ? '' : 'сейчас '}загружен, ты в очереди: повтор через ${(secs / 60).ceil()} мин';
       } else {
-        error = '$e';
+        error = _say(e);
       }
       Diag.log('account', 'sync-failed', {'error': '$e', 'failures': _failures});
     }
@@ -477,6 +477,15 @@ class Account extends ChangeNotifier {
     return rows is List && rows.isNotEmpty && (rows.first as Map)['updated_at'] == stamp;
   }
 
+  /// A device whose clock is off (common on TV boxes) refuses every server's certificate: said in
+  /// words instead of "CERTIFICATE_VERIFY_FAILED" (25.12).
+  static String _say(Object e) {
+    final m = '$e';
+    return m.contains('certificate is not yet valid') || m.contains('certificate has expired')
+        ? 'На устройстве сбиты дата и время, поэтому сервер не открывается. Поправь их в настройках устройства и попробуй ещё раз'
+        : m;
+  }
+
   Future<bool> _authenticate(String path, String email, String password) async {
     error = null;
     notifyListeners();
@@ -492,7 +501,7 @@ class Account extends ChangeNotifier {
       _signedIn(s);
       return true;
     } catch (e) {
-      final m = '$e';
+      final m = _say(e);
       if (m.contains('Почта не подтверждена')) {
         pendingEmail = email;
         _pendingPassword = password;

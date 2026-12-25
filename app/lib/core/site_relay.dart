@@ -442,6 +442,8 @@ r8+L
         }
       } catch (e) {
         Diag.log('relay', 'tunnel-failed', {'host': host, 'error': '$e'.split('\n').first});
+        // The relay itself out of reach: is the straight way open? Not only at the next check, 3 min on.
+        if (routes(host)) recheck();
         client.write('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
         await client.flush().catchError((Object _) {});
         client.destroy();
@@ -467,6 +469,8 @@ class RelayHttpOverrides extends HttpOverrides {
     c.findProxy = (uri) => SiteRelay.shared.findProxy(uri);
     // Kept-alive connections instead of one per image (each a tunnel while the relay is on).
     c.maxConnectionsPerHost = 6;
+    // The system waits 75 s for a connection that hangs; six such held every picture (25.12).
+    c.connectionTimeout = const Duration(seconds: 12);
     return c;
   }
 }

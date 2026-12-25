@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
@@ -21,8 +22,10 @@ class AppColors {
 }
 
 /// A cover from the site: the sharp version once it is known (switched to without a
-/// blank in between), [fallback] when [url] is missing or fails.
-class NetImage extends StatelessWidget {
+/// blank in between), [fallback] when [url] is missing or fails. No link getting through (the VPN
+/// or the internet gone for a moment) is tried again by itself: the box stayed grey until the
+/// screen was opened anew (25.12).
+class NetImage extends StatefulWidget {
   const NetImage(this.url, {super.key, this.fallback = '', this.fit = BoxFit.cover});
   final String url;
   final String fallback;
@@ -31,10 +34,57 @@ class NetImage extends StatelessWidget {
   /// Only real links: players put a 1×1 "data:" placeholder where a picture is lazy-loaded.
   static bool usable(String? u) => u != null && (u.startsWith('https://') || u.startsWith('http://'));
 
+  /// The wait before another try after [tries] failed ones, null for no more: a server's own
+  /// "no such picture" is final, a broken connection is not.
+  static Duration? again(Object error, int tries) {
+    if (error is NetworkImageLoadException && error.statusCode < 500) return null;
+    if (error is! IOException && error is! NetworkImageLoadException && error is! TimeoutException) return null;
+    const waits = [3, 6, 12, 25, 45];
+    return tries < 20 ? Duration(seconds: waits[min(tries, waits.length - 1)]) : null;
+  }
+
+  @override
+  State<NetImage> createState() => _NetImageState();
+}
+
+class _NetImageState extends State<NetImage> {
+  String get url => widget.url;
+  String get fallback => widget.fallback;
+  BoxFit get fit => widget.fit;
+
+  Timer? _timer;
+  int _tries = 0;
+
+  @override
+  void didUpdateWidget(NetImage old) {
+    super.didUpdateWidget(old);
+    if (old.url == url && old.fallback == fallback) return;
+    _timer?.cancel();
+    _timer = null;
+    _tries = 0;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  /// Every link failed, the last with [error].
+  void _failed(Object error) {
+    if (_timer != null) return;
+    final wait = NetImage.again(error, _tries);
+    if (wait == null) return;
+    _timer = Timer(wait, () {
+      _timer = null;
+      if (mounted) setState(() => _tries++);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     const placeholder = ColoredBox(color: AppColors.card);
-    final first = usable(url) ? url : (usable(fallback) ? fallback : '');
+    final first = NetImage.usable(url) ? url : (NetImage.usable(fallback) ? fallback : '');
     if (first.isEmpty) return placeholder;
     // Decoded at the size it is shown (a poster cell, not the whole picture): scrolling the rows
     // stuttered on TV boxes and older phones decoding full pictures.
@@ -51,7 +101,8 @@ class NetImage extends StatelessWidget {
       valueListenable: Posters.changed,
       builder: (context, _, _) {
         final u = Posters.best(first);
-        Widget image(String link, Widget Function() onError) => Image(
+        Widget image(String link, Widget Function(Object) onError) => Image(
+              key: ValueKey(_tries),
               image: provider(link),
               fit: fit,
               width: double.infinity,
@@ -62,19 +113,21 @@ class NetImage extends StatelessWidget {
               // the old picture stays (gapless) instead of a blank.
               frameBuilder: (context, child, frame, sync) =>
                   frame == null && !sync ? Stack(fit: StackFit.expand, children: [placeholder, child]) : child,
-              errorBuilder: (_, _, _) => onError(),
+              errorBuilder: (_, e, _) => onError(e),
             );
         // Then the link as saved, then the fallback (in today's cover folder, then as saved).
         final tries = <String>[first];
-        if (usable(fallback)) tries.addAll([Posters.current(fallback), fallback]);
-        Widget next(int i) {
+        if (NetImage.usable(fallback)) tries.addAll([Posters.current(fallback), fallback]);
+        Widget next(int i, Object error) {
           while (i < tries.length && (tries[i] == u || tries.indexOf(tries[i]) < i)) {
             i++;
           }
-          return i < tries.length ? image(tries[i], () => next(i + 1)) : placeholder;
+          if (i < tries.length) return image(tries[i], (e) => next(i + 1, NetImage.again(error, 0) != null ? error : e));
+          _failed(error);
+          return placeholder;
         }
 
-        return image(u, () => next(0));
+        return image(u, (e) => next(0, e));
       },
     );
     });

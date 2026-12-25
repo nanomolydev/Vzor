@@ -384,9 +384,11 @@ class Torrents extends ChangeNotifier {
 
   /// [magnet] with its UDP trackers, the built-in ones and [_httpTrackers] given by IP too (see [ipOf]).
   static Future<String> withIps(String magnet) async {
+    // The built-in ones first: the first is known to answer, and a VPN may judge the engine's whole
+    // UDP socket by the first address written to (see guard_run in torrent_bridge.cpp).
     final trackers = <String>{
-      for (final m in RegExp(r'[?&]tr=([^&]+)').allMatches(magnet)) Uri.decodeComponent(m.group(1)!),
       ...TrackerManager.builtIn,
+      for (final m in RegExp(r'[?&]tr=([^&]+)').allMatches(magnet)) Uri.decodeComponent(m.group(1)!),
     }.where((t) => t.startsWith('udp://')).followedBy(_httpTrackers).toList();
     final byIp = await Future.wait([
       for (final t in trackers)
@@ -822,6 +824,9 @@ class TorrentAuto {
 
   static final _warmed = <String>{};
 
+  /// How many releases are asked at once.
+  static final _width = Platform.isIOS || Platform.isAndroid ? 4 : 8;
+
   /// While a title's page is looked at: its releases for [season] found and the best few given
   /// their file lists ahead (nothing downloads: no file is wanted yet). Pressing play then skips
   /// the 20-85 s of search and metadata, and the release with the most seeds wins instead of the
@@ -835,16 +840,26 @@ class TorrentAuto {
       for (final r in all) {
         qualityOf[r.hash] = r.quality;
       }
-      final top = ([...all]..sort((a, b) => b.weight.compareTo(a.weight))).take(4).toList();
+      // What a tracker claims says little: its people often can't be reached (25.12: the four with
+      // the most, up to 123, were silent while a tenth one answered in 3 s). So more are asked in
+      // turns, until a few have answered.
+      final top = ([...all]..sort((a, b) => b.weight.compareTo(a.weight))).take(_width * 3).toList();
       Diag.log('torrent', 'warm', {'title': media.title, 'season': season, 'found': all.length, 'top': top.map((r) => r.seeds).toList()});
-      for (final r in top) {
-        unawaited(Torrents.shared.open(r).then((files) {
-          _files[r.hash] = files;
-          // Not played within 10 minutes: let go.
-          Timer(const Duration(minutes: 10), () {
-            if (!Torrents.shared._jobs.containsKey(r.hash) && !_users.containsKey(r.hash)) Torrents.shared.remove(r.hash);
-          });
-        }, onError: (Object _) {}));
+      var answered = 0;
+      for (var at = 0; at < top.length && answered < 3; at += _width) {
+        for (final r in top.skip(at).take(_width)) {
+          unawaited(Torrents.shared.open(r).then((files) {
+            answered++;
+            _files[r.hash] = files;
+            // Not played within 10 minutes: let go.
+            Timer(const Duration(minutes: 10), () {
+              if (!Torrents.shared._jobs.containsKey(r.hash) && !_users.containsKey(r.hash)) Torrents.shared.remove(r.hash);
+            });
+          }, onError: (Object _) {}));
+        }
+        for (var s = 0; s < 12 && answered < 3; s++) {
+          await Future.delayed(const Duration(seconds: 1));
+        }
       }
     } catch (e) {
       _warmed.remove('${media.url}|$season');
@@ -883,7 +898,6 @@ class TorrentAuto {
     if (Platform.isIOS || Platform.isAndroid) await Torrents.shared._bindOut();
     final key = '${media.url}|$season|${quality ?? ''}|${dub ?? ''}';
     final tried = <String>{...not};
-    var noPeers = 0;
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
       tried.add(r.hash);
       try {
@@ -901,7 +915,6 @@ class TorrentAuto {
         Diag.log('torrent', 'picked', {'release': r.title, 'file': f.path, 'seeds': r.seeds});
         return (url: s.url, stream: s.id, hash: r.hash);
       } catch (e) {
-        if (e is NoPeers) noPeers++;
         Diag.log('torrent', 'release-failed', {'release': r.title, 'error': '$e'});
         return null;
       }
@@ -922,85 +935,101 @@ class TorrentAuto {
     final byQuality = quality == null ? all : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
     final ordered = dub == null ? byQuality : [...byQuality.where((r) => r.hasDub(dub)), ...byQuality.where((r) => !r.hasDub(dub))];
     if (dub != null) Diag.log('torrent', 'dub', {'asked': dub, 'with': all.where((r) => r.hasDub(dub)).length});
-    final list = ordered.where((r) => !tried.contains(r.hash)).take(6).toList();
-    // Three at once. The quality picked in the menu is tried on its own first: mixed with others
+    final list = ordered.where((r) => !tried.contains(r.hash)).take(_width * 3).toList();
+    // A few at once. The quality picked in the menu is tried on its own first: mixed with others
     // a 4K release with 2 peers lost to a 1080p one with 38.
     final groups = <List<TorrentRelease>>[];
     void chunk(List<TorrentRelease> l) {
-      for (var i = 0; i < l.length; i += 3) {
-        groups.add(l.skip(i).take(3).toList());
+      for (var i = 0; i < l.length; i += _width) {
+        groups.add(l.skip(i).take(_width).toList());
       }
     }
     if (quality != null || dub != null) {
       // The quality and dub asked for, on their own first.
       final picked = ordered
           .where((r) => !tried.contains(r.hash) && (quality == null || r.quality == quality) && (dub == null || r.hasDub(dub)))
-          .take(3)
+          .take(_width)
           .toList();
       chunk(picked);
       chunk(list.where((r) => !picked.contains(r)).toList());
     } else {
       chunk(list);
     }
-    for (final group in groups) {
-      final ofQuality = quality != null && group.every((r) => r.quality == quality);
-      noPeers = 0;
-      final results = <int, ({String url, int stream, String hash})?>{};
-      final done = Completer<void>();
-      String? decided;
-      for (var k = 0; k < group.length; k++) {
-        tryRelease(group[k]).then((got) {
-          // Answered after the choice: let go, or it downloaded its start beside the one playing
-          // (a release with 550 seeds came 50 s late and took bandwidth, 15.12).
-          if (decided != null) {
-            if (got != null && got.hash != decided) close(got);
-            return;
-          }
-          results[k] = got;
-          if (done.isCompleted) return;
-          // The best answered, or all did.
-          final best = [for (var j = 0; j < group.length; j++) j].firstWhere((j) => results[j] != null || !results.containsKey(j), orElse: () => -1);
-          if ((best >= 0 && results[best] != null) || results.length == group.length) done.complete();
-        });
+    // The groups join one after another while nobody has answered; the earlier ones go on trying.
+    // Waiting out each silent release (45 s) before the next ones made a minute and more of nothing.
+    final running = <TorrentRelease>[];
+    final results = <String, ({String url, int stream, String hash})?>{};
+    String? decided;
+    var next = 0;
+    final joined = Stopwatch()..start();
+    final open = Stopwatch();
+    int peersOf(({String url, int stream, String hash}) g) => Torrents.shared.peersOf(g.hash);
+    List<({String url, int stream, String hash})> answered() => [for (final g in results.values) if (g != null) g];
+    while (true) {
+      final got = answered();
+      if (got.isNotEmpty && !open.isRunning) open.start();
+      // One that has its files but nobody connected is waited for a little: others may be alive.
+      if (got.any((g) => peersOf(g) > 0) || open.elapsed.inSeconds >= 10) break;
+      final silent = results.length == running.length;
+      if (next == groups.length && silent) break;
+      // The quality or dub asked for has longer to itself.
+      final alone = Duration(seconds: next == 1 && (quality != null || dub != null) ? 25 : 12);
+      if (next < groups.length && (next == 0 || silent || joined.elapsed >= alone)) {
+        for (final r in groups[next++]) {
+          running.add(r);
+          unawaited(tryRelease(r).then((got) {
+            // Answered after the choice: let go, or it downloaded its start beside the one playing
+            // (a release with 550 seeds came 50 s late and took bandwidth, 15.12).
+            if (decided != null) {
+              if (got != null && got.hash != decided) close(got);
+              return;
+            }
+            results[r.hash] = got;
+          }));
+        }
+        joined.reset();
       }
-      await done.future;
-      // The first that answered may have few peers while another is a moment behind with many:
-      // a few seconds for the rest, then the one with the most peers.
-      // 8 s: at 5 a release with 550 seeds came 3 s late and one with 6 peers played (14.12).
+      await Future.delayed(const Duration(milliseconds: 300));
+    }
+    // The first that answered may have few peers while another is a moment behind with many: a few
+    // seconds for the rest (at 5 one with 550 seeds came 3 s late and one with 6 peers played, 14.12).
+    if (answered().isNotEmpty) {
       final until = DateTime.now().add(const Duration(seconds: 8));
-      while (results.length < group.length && DateTime.now().isBefore(until)) {
+      while (results.length < running.length && DateTime.now().isBefore(until)) {
         await Future.delayed(const Duration(milliseconds: 300));
       }
-      int peersOf(({String url, int stream, String hash}) g) => Torrents.shared.peersOf(g.hash);
-      // Most peers wins, but a Remux (30+ GB, 30 Mbit/s and more) only when nothing lighter has
-      // a few peers: at 100-300 KB/s it took 80 s to start and stalled after.
-      bool remux(({String url, int stream, String hash}) g) =>
-          group.firstWhere((r) => r.hash == g.hash).title.toLowerCase().contains('remux');
-      int score(({String url, int stream, String hash}) g) {
-        // Seeds the tracker counted too: in the first seconds the engine knows only a few.
-        final r = group.firstWhere((r) => r.hash == g.hash);
-        final n = Torrents.shared.seedsOf(g.hash) * 10 + peersOf(g) + min(r.seeds, 500) * 2;
-        return remux(g) ? n ~/ 5 : n;
-      }
-      final answered = [for (final g in results.values) if (g != null) g]..sort((a, b) => score(b).compareTo(score(a)));
-      final win = answered.firstOrNull;
-      decided = win?.hash ?? '';
-      for (final g in answered.skip(1)) {
+    }
+    TorrentRelease releaseFor(({String url, int stream, String hash}) g) => running.firstWhere((r) => r.hash == g.hash);
+    // What really comes counts: the speed so far and the seeds connected; the tracker's number only
+    // between equals. The quality wanted (the first in order) goes before others while it is alive.
+    // A Remux (30+ GB, 30 Mbit/s and more) only when nothing lighter has a few peers: at
+    // 100-300 KB/s it took 80 s to start and stalled after.
+    final wanted = quality ?? (ordered.isEmpty ? 0 : ordered.first.quality);
+    int score(({String url, int stream, String hash}) g) {
+      final r = releaseFor(g);
+      final kbs = (Torrents.shared.stateOf(g.hash)['kbs'] as int?) ?? 0;
+      var n = kbs ~/ 5 + Torrents.shared.seedsOf(g.hash) * 20 + peersOf(g) * 2;
+      if (r.quality == wanted) n *= 3;
+      if (dub != null && r.hasDub(dub)) n *= 3;
+      if (r.title.toLowerCase().contains('remux')) n ~/= 5;
+      return n * 100 + min(r.seeds, 99);
+    }
+    final alive = answered()..sort((a, b) => score(b).compareTo(score(a)));
+    final win = alive.firstOrNull;
+    decided = win?.hash ?? '';
+    if (win != null) {
+      Diag.log('torrent', 'chosen', {...Torrents.shared.stateOf(win.hash), 'of': alive.length, 'asked': running.length});
+      for (final g in alive.skip(1)) {
         close(g);
       }
-      if (win != null) Diag.log('torrent', 'chosen', {'hash': win.hash, 'peers': peersOf(win), 'seeds': Torrents.shared.seedsOf(win.hash), 'of': answered.length});
-      if (win != null) {
-        // Remembered for this quality only when it is that quality: a 1080p release kept under
-        // "4K" was then given at once for every 4K ask.
-        final r = group.firstWhere((r) => r.hash == win.hash);
-        if (quality == null || r.quality == quality) _picked[key] = r;
-        if (quality != null && r.quality != quality) {
-          Diag.log('torrent', 'quality-fallback', {'asked': quality, 'got': r.quality});
-        }
-        return win;
+      // Remembered for this quality only when it is that quality: a 1080p release kept under
+      // "4K" was then given at once for every 4K ask.
+      final r = releaseFor(win);
+      if (quality == null || r.quality == quality) _picked[key] = r;
+      if (quality != null && r.quality != quality) {
+        Diag.log('torrent', 'quality-fallback', {'asked': quality, 'got': r.quality});
       }
-      // Well seeded releases and not one peer for any: the next ones won't do better.
-      if (noPeers == group.length && !ofQuality) break;
+      return win;
     }
     throw Exception(list.isEmpty ? 'раздачи этого ${season == 0 ? 'фильма' : 'сезона'} не нашлось'
         : 'ни одного пира у раздач: сеть не пускает торрент (часто это VPN режет трекеры, попробуй без него)');

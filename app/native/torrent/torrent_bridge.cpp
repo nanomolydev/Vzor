@@ -99,6 +99,9 @@
 #include <chrono>
 #include <cstring>
 #include <cinttypes>
+#include <libtorrent/io_context.hpp>
+#include <libtorrent/socket.hpp>
+#include <libtorrent/address.hpp>
 #include <functional>
 #include <cstdio>
 #include <stdexcept>
@@ -1089,6 +1092,162 @@ struct SessionWrapper {
         return -1;
     }
 
+    // ── Vzor: the first packet of a UDP socket ──
+    // A VPN may bind a whole UDP socket to the first address it writes to: when that one doesn't
+    // answer, nothing ever comes back on the socket, from anyone. The DHT's start nodes, asked
+    // first and often dead, so left the engine without trackers and peers (25.12: 0 answers of
+    // 88 with a dead node first, 14 to 16 with a tracker first). So the DHT comes on only after
+    // the trackers were asked, and a socket that stays silent is changed for a new one.
+    using guard_clock = std::chrono::steady_clock;
+    std::mutex              guard_mu;      // the fields down to dht_nodes
+    std::string             listen_base = "0.0.0.0:0,[::]:0";
+    std::string             dht_nodes;
+    std::atomic<bool>       guard_wake{false};  // a release was added
+    bool                    udp_ok = false, dht_on = false, guard_on = false;
+    int                     udp_tries = 0;
+    lt::address             udp_out;
+    guard_clock::time_point udp_since{}, udp_seen{}, guard_tick{}, out_checked{};
+
+    // The address the system goes out by (nothing is sent).
+    static lt::address out_address() {
+        try {
+            lt::io_context io;
+            lt::udp::socket s(io, lt::udp::v4());
+            s.connect(lt::udp::endpoint(lt::make_address_v4("93.158.213.92"), 1337));
+            return s.local_endpoint().address();
+        } catch (...) { return {}; }
+    }
+
+    void set_dht(bool on) {
+        dht_on = on;
+        std::string nodes;
+        { std::lock_guard<std::mutex> lk(guard_mu); nodes = dht_nodes; }
+        lt::settings_pack sp;
+        sp.set_bool(lt::settings_pack::enable_dht, on && !bt_config.disable_dht);
+        if (on && !nodes.empty()) sp.set_str(lt::settings_pack::dht_bootstrap_nodes, nodes);
+        session.apply_settings(sp);
+        if (on) add_dht_nodes(nodes);
+    }
+
+    void add_dht_nodes(const std::string& all) {
+        size_t at = 0;
+        while (at < all.size()) {
+            size_t end = all.find(',', at);
+            if (end == std::string::npos) end = all.size();
+            std::string one = all.substr(at, end - at);
+            size_t colon = one.rfind(':');
+            if (colon != std::string::npos) {
+                try {
+                    session.add_dht_node({one.substr(0, colon), std::stoi(one.substr(colon + 1))});
+                } catch (...) {}
+            }
+            at = end + 1;
+        }
+    }
+
+    std::vector<lt::torrent_handle> all_handles() {
+        std::vector<lt::torrent_handle> all;
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& kv : handles) all.push_back(kv.second);
+        return all;
+    }
+
+    // New sockets on other ports, the trackers asked first.
+    void reopen_udp() {
+        std::string base;
+        { std::lock_guard<std::mutex> lk(guard_mu); base = listen_base; }
+        static std::atomic<unsigned> salt{0};
+        const unsigned port = 20000u + (static_cast<unsigned>(
+            guard_clock::now().time_since_epoch().count() / 1000) + 7919u * ++salt) % 28000u;
+        std::string ifaces;
+        std::stringstream in(base);
+        for (std::string one; std::getline(in, one, ',');) {
+            size_t colon = one.rfind(':');
+            if (colon == std::string::npos) continue;
+            if (!ifaces.empty()) ifaces += ',';
+            ifaces += one.substr(0, colon) + ":" + std::to_string(port);
+        }
+        // A tracker known to answer goes first, another one each time: a new socket is written to
+        // in the order of the list.
+        static const char* const kFirst[] = {
+            "udp://93.158.213.92:1337/announce", "udp://138.186.10.167:1337/announce",
+            "udp://151.242.104.187:80/announce", "udp://89.234.156.205:451/announce"};
+        const std::string first = kFirst[(udp_tries > 0 ? udp_tries - 1 : 0) % 4];
+        const auto all = all_handles();
+        for (auto& h : all) {
+            try {
+                std::vector<lt::announce_entry> list;
+                list.emplace_back(first);
+                for (auto& t : h.trackers()) if (t.url != first) list.emplace_back(t.url);
+                for (size_t i = 0; i < list.size(); ++i)
+                    list[i].tier = static_cast<std::uint8_t>(std::min<size_t>(i, 255));
+                h.replace_trackers(list);
+            } catch (...) {}
+        }
+        dht_on = false;
+        lt::settings_pack sp;
+        sp.set_bool(lt::settings_pack::enable_dht, false);
+        sp.set_str(lt::settings_pack::listen_interfaces, ifaces);
+        session.apply_settings(sp);
+        for (auto& h : all)
+            try { h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval); } catch (...) {}
+    }
+
+    void guard_alert(lt::alert* a) {
+        bool answered = false;
+        if (auto* tr = lt::alert_cast<lt::tracker_reply_alert>(a)) {
+            answered = std::strncmp(tr->tracker_url(), "udp", 3) == 0
+                && (udp_out.is_unspecified() || tr->local_endpoint.address() == udp_out);
+        }
+        if (!answered) return;
+        udp_ok = true;
+        udp_seen = guard_clock::now();
+    }
+
+    void guard_run() {
+        const auto now = guard_clock::now();
+        if (now - guard_tick < std::chrono::milliseconds(250)) return;
+        guard_tick = now;
+        if (guard_wake.exchange(false)) {
+            // Silent for a minute: the VPN may have forgotten the socket, it is watched anew.
+            if (!guard_on || now - udp_seen > std::chrono::seconds(60)) {
+                guard_on = true;
+                udp_ok = false;
+                udp_tries = 0;
+                udp_since = now;
+                udp_out = out_address();
+                out_checked = now;
+            }
+        }
+        if (!guard_on) return;
+        if (now - out_checked > std::chrono::seconds(5)) {
+            out_checked = now;
+            const auto out = out_address();
+            if (!out.is_unspecified() && out != udp_out) {  // a VPN on or off
+                udp_out = out;
+                udp_ok = false;
+                udp_tries = 0;
+                udp_since = now;
+            }
+        }
+        if (!dht_on && (udp_ok || now - udp_since > std::chrono::milliseconds(2500))) set_dht(true);
+        if (udp_ok || udp_tries >= 4) return;
+        if (now - udp_since < std::chrono::seconds(5 + 3 * udp_tries)) return;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (handles.empty()) { guard_on = false; return; }
+        }
+        ++udp_tries;
+        udp_since = now;
+        {
+            std::lock_guard<std::mutex> ql(dart_queue_mu);
+            if (dart_queue.size() < 2048)
+                dart_queue.push_back({0, -1, "udp silent on " + udp_out.to_string() +
+                    ", new sockets, try " + std::to_string(udp_tries)});
+        }
+        reopen_udp();
+    }
+
     void start_alert_thread() {
         alert_running = true;
         alert_thread = std::thread([this]() { process_alerts(); });
@@ -1097,6 +1256,7 @@ struct SessionWrapper {
     void process_alerts() {
         while (alert_running.load()) {
             try {
+                guard_run();
                 if (!session.wait_for_alert(lt::milliseconds(100)))
                     continue;
                 std::vector<lt::alert*> alerts;
@@ -1105,6 +1265,7 @@ struct SessionWrapper {
                 for (auto* a : alerts) {
                     if (!a) continue;
                     try {
+                        guard_alert(a);
                         // read_piece_alert → route to stream's cache
                         if (auto* rpa = lt::alert_cast<lt::read_piece_alert>(a)) {
                             int p = static_cast<int>(rpa->piece);
@@ -2067,7 +2228,8 @@ TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
         sp.set_int (lt::settings_pack::suggest_mode,              lt::settings_pack::suggest_read_cache);
 
         // ── DHT + discovery ──
-        sp.set_bool(lt::settings_pack::enable_dht,                true);
+        // Vzor: on once the trackers were asked (see guard_run).
+        sp.set_bool(lt::settings_pack::enable_dht,                false);
         sp.set_bool(lt::settings_pack::enable_lsd,                true);
         sp.set_bool(lt::settings_pack::enable_upnp,               true);
         sp.set_bool(lt::settings_pack::enable_natpmp,             true);
@@ -2084,7 +2246,10 @@ TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
         sp.set_int (lt::settings_pack::active_downloads,          1);
         sp.set_int (lt::settings_pack::active_limit,              10);
         sp.set_int (lt::settings_pack::alert_queue_size,          10000);
-        sp.set_bool(lt::settings_pack::close_redundant_connections, true);
+        // Vzor: false. A release has its file list first and is told what to fetch only then; until
+        // told it wants nothing, and the engine left every seed at once as of no use, so a release
+        // just chosen stood with no peers (25.12: 18 at the choice, 0 eleven seconds later).
+        sp.set_bool(lt::settings_pack::close_redundant_connections, false);
         sp.set_int (lt::settings_pack::peer_turnover,             5);
         sp.set_int (lt::settings_pack::peer_turnover_interval,    30);
         sp.set_bool(lt::settings_pack::no_recheck_incomplete_resume, true);
@@ -2281,6 +2446,7 @@ TORRENT_API lt_torrent_id lt_add_magnet(lt_session_t session,
             sw->handles[id] = h;
             if (stream_only) sw->ephemeral_torrents.insert(id);
         }
+        sw->guard_wake = true;
         set_err(""); return id;
     } catch (const std::exception& e) { set_err(e.what()); return -1; }
 }
@@ -2314,6 +2480,7 @@ TORRENT_API lt_torrent_id lt_add_torrent_file(lt_session_t session,
             sw->handles[id] = h;
             if (stream_only) sw->ephemeral_torrents.insert(id);
         }
+        sw->guard_wake = true;
         set_err(""); return id;
     } catch (const std::exception& e) { set_err(e.what()); return -1; }
 }
@@ -2840,33 +3007,24 @@ TORRENT_API void lt_set_download_limit(lt_session_t session, int bps) {
 // Vzor: the address to listen and go out on, changed when the network changes (a VPN on or off).
 TORRENT_API void lt_set_listen_interfaces(lt_session_t session, const char* ifaces) {
     if (!session || !ifaces) return;
+    auto* sw = to_sw(session);
+    { std::lock_guard<std::mutex> lk(sw->guard_mu); sw->listen_base = ifaces; }
     lt::settings_pack sp;
     sp.set_str(lt::settings_pack::listen_interfaces, ifaces);
-    to_sw(session)->session.apply_settings(sp);
+    sw->session.apply_settings(sp);
 }
 
 // Vzor: DHT start nodes by IP ("1.2.3.4:6881,..."). A VPN that answers names with its own
 // addresses (fake IP) passes TCP but not UDP to them, so nodes given by name never answer.
+// Taken when the DHT comes on (guard_run); on already, at once.
 TORRENT_API void lt_set_dht_nodes(lt_session_t session, const char* nodes) {
     if (!session || !nodes) return;
     auto* sw = to_sw(session);
+    { std::lock_guard<std::mutex> lk(sw->guard_mu); sw->dht_nodes = nodes; }
     lt::settings_pack sp;
     sp.set_str(lt::settings_pack::dht_bootstrap_nodes, nodes);
     sw->session.apply_settings(sp);
-    std::string all(nodes);
-    size_t at = 0;
-    while (at < all.size()) {
-        size_t end = all.find(',', at);
-        if (end == std::string::npos) end = all.size();
-        std::string one = all.substr(at, end - at);
-        size_t colon = one.rfind(':');
-        if (colon != std::string::npos) {
-            try {
-                sw->session.add_dht_node({one.substr(0, colon), std::stoi(one.substr(colon + 1))});
-            } catch (...) {}
-        }
-        at = end + 1;
-    }
+    if (sw->session.is_dht_running()) sw->add_dht_nodes(nodes);
 }
 
 TORRENT_API void lt_set_upload_limit(lt_session_t session, int bps) {

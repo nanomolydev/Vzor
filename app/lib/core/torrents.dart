@@ -875,13 +875,14 @@ class TorrentAuto {
 
   /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
   /// [dub]: the one picked for a download; releases that have it go first.
-  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub}) async {
+  /// [not]: releases found silent before, not to be given again.
+  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub, Set<String> not = const {}}) async {
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
     await Torrents.shared._dhtByIp();
     // The network may have changed since (the VPN on or off).
     if (Platform.isIOS || Platform.isAndroid) await Torrents.shared._bindOut();
     final key = '${media.url}|$season|${quality ?? ''}|${dub ?? ''}';
-    final tried = <String>{};
+    final tried = <String>{...not};
     var noPeers = 0;
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
       tried.add(r.hash);
@@ -907,7 +908,7 @@ class TorrentAuto {
     }
 
     final known = _picked[key];
-    if (known != null && (quality == null || known.quality == quality)) {
+    if (known != null && !not.contains(known.hash) && (quality == null || known.quality == quality)) {
       final got = await tryRelease(known);
       if (got != null) return got;
     }

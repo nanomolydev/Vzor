@@ -93,7 +93,10 @@ class _NetImageState extends State<NetImage> {
       final side = [box.maxWidth, box.maxHeight].where((v) => v.isFinite && v > 0).fold<double>(0, max);
       final px = side > 0 ? (side * dpr).round() : null;
       ImageProvider provider(String link) {
-        final net = NetworkImage(link, headers: SiteClient.shared.imageHeaders);
+        // The site's cookies are for the site alone.
+        final headers = SiteClient.shared.imageHeaders;
+        if (!link.startsWith(SiteClient.base)) headers.remove('Cookie');
+        final net = NetworkImage(link, headers: headers);
         return px == null ? net : ResizeImage(net, width: px, height: px, policy: ResizeImagePolicy.fit, allowUpscaling: false);
       }
 

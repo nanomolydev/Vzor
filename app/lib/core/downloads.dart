@@ -524,13 +524,37 @@ class DownloadCenter extends ChangeNotifier {
 
   /// A torrent download: the release and file the player would take (the quality asked first),
   /// kept by the engine until whole, then moved to its place.
+  /// A release whose people give nothing for a minute is changed for the next one: "Твоё имя"
+  /// stood at 0 of 2.5 GB, not one peer, with 34 more releases found (25.12).
   Future<bool> _runTorrent(DownloadItem i, _Job job) async {
-    final ({String url, int stream, String hash}) t;
-    try {
-      t = await TorrentAuto.open(i.media, i.episode.season, i.episode.number, quality: i.height, dub: i.dubName);
-    } catch (e) {
-      Diag.log('download', 'resolve-failed', {'provider': 'torrent', 'error': '$e'});
-      _fail(i, 'Торрент: $e'.replaceAll('Exception: ', ''));
+    final asked = i.height;
+    final silent = <String>{};
+    var rounds = 0;
+    while (!job.cancelled) {
+      try {
+        final done = await _torrentRelease(i, job, asked, silent);
+        if (done != null) return done;
+      } catch (e) {
+        Diag.log('download', 'resolve-failed', {'provider': 'torrent', 'error': '$e', 'silent': silent.length});
+        // Every release was silent: likely the network, so once more from the first.
+        if (silent.isEmpty || ++rounds >= 3) {
+          _fail(i, silent.isEmpty ? 'Торрент: $e'.replaceAll('Exception: ', '') : 'Торрент: раздачи есть, но никто не отдаёт. Попробуй позже или другой плеер.');
+          return false;
+        }
+        silent.clear();
+      }
+    }
+    return false;
+  }
+
+  /// One release: true when its file is whole, false when cancelled or failed, null when it is
+  /// silent (put into [silent] then). Throws when no release opens.
+  Future<bool?> _torrentRelease(DownloadItem i, _Job job, int? asked, Set<String> silent) async {
+    if (silent.isNotEmpty) job.note = 'Эта раздача молчит, пробую другую…';
+    notifyListeners();
+    final t = await TorrentAuto.open(i.media, i.episode.season, i.episode.number, quality: asked, dub: i.dubName, not: silent);
+    if (job.cancelled) {
+      TorrentAuto.close(t);
       return false;
     }
     final r = TorrentAuto.releaseOf(t.hash);
@@ -541,22 +565,24 @@ class DownloadCenter extends ChangeNotifier {
       return false;
     }
     // The quality asked didn't answer: the download says what it really is.
-    if (i.height != null && r.quality > 0 && r.quality != i.height) {
-      Diag.log('download', 'torrent-quality', {'asked': i.height, 'got': r.quality});
-      i.height = r.quality;
+    if (asked != null && r.quality > 0 && r.quality != asked) {
+      Diag.log('download', 'torrent-quality', {'asked': asked, 'got': r.quality});
     }
+    if (asked != null && r.quality > 0) i.height = r.quality;
     Torrents.shared.download(r, {index});
     TorrentAuto.close(t);
     final size = Torrents.shared.filesOf(t.hash).where((f) => f.index == index).firstOrNull?.size ?? 0;
     i.total = size;
     i.source = r.title;
+    i.written = 0;
     Diag.log('download', 'torrent', {'release': r.title, 'file': index, 'bytes': size});
     final meter = _Meter(0);
+    final still = Stopwatch()..start();
     while (!job.cancelled) {
       final p = Torrents.shared.progressOf(t.hash, index);
+      if (p.done > i.written) still.reset();
       if (p.done >= 0) i.written = p.done;
-      job.speed = p.rate.toDouble();
-      job.note = p.done <= 0 ? 'Пиров: ${p.peers}, жду начала…' : null;
+      job.note = p.done > 0 ? null : p.peers == 0 ? 'Ищу, кто раздаёт…' : 'Подключаюсь к раздаче, людей: ${p.peers}…';
       if (meter.tick(i.written, job)) _save();
       if (DateTime.now().second % 30 == 0) {
         Diag.log('download', 'torrent-progress', {'done': p.done, 'of': size, 'kbs': p.rate ~/ 1024, 'peers': p.peers});
@@ -564,6 +590,14 @@ class DownloadCenter extends ChangeNotifier {
       job.speed = p.rate.toDouble();
       notifyListeners();
       if (size > 0 && p.done >= size) break;
+      // Much of it here already: worth waiting for its people to come back.
+      if (still.elapsed.inSeconds >= 60 && i.written < 50000000) {
+        Diag.log('download', 'torrent-silent', {'release': r.title, 'done': p.done, 'peers': p.peers});
+        silent.add(t.hash);
+        Torrents.shared.letGo(t.hash, index);
+        i.written = 0;
+        return null;
+      }
       await Future.delayed(const Duration(seconds: 1));
     }
     if (job.cancelled) {

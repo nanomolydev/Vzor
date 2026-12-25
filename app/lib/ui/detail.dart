@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
@@ -5,6 +7,7 @@ import '../core/downloads.dart';
 import '../core/torrents.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/pictures.dart';
 import '../core/settings.dart';
 import '../core/site.dart';
 import '../core/detail_cache.dart';
@@ -12,6 +15,7 @@ import '../core/streams.dart';
 import '../core/soundtrack.dart';
 import 'age_gate.dart';
 import 'comments.dart';
+import 'pictures_strip.dart';
 import 'player.dart';
 import 'player_host.dart';
 import 'soundtrack_ui.dart';
@@ -38,6 +42,18 @@ class _DetailScreenState extends State<DetailScreen> {
       if (mounted && o != null) setState(() => ost = o);
     });
   }
+
+  late Pictures? pictures = Pictures.known(url);
+  bool _picturesAsked = false;
+
+  void _loadPictures(MediaDetail d) {
+    if (_picturesAsked || pictures != null) return;
+    _picturesAsked = true;
+    Pictures.find(url, d).then((p) {
+      if (mounted) setState(() => pictures = p);
+    });
+  }
+
   StreamContent? content;
   Object? error;
   Object? streamError;
@@ -97,7 +113,10 @@ class _DetailScreenState extends State<DetailScreen> {
       detail = saved;
     });
     if (saved != null && content == null && !loadingStreams) _loadStreams(saved);
-    if (saved != null) _loadOst(saved);
+    if (saved != null) {
+      _loadOst(saved);
+      _loadPictures(saved);
+    }
     try {
       final d = await SiteClient.shared.detail(url);
       if (!mounted) return;
@@ -105,6 +124,7 @@ class _DetailScreenState extends State<DetailScreen> {
       setState(() => detail = d);
       if (!same || (streamError != null && !loadingStreams)) _loadStreams(d);
       _loadOst(d);
+      _loadPictures(d);
     } catch (e) {
       if (mounted && saved == null) setState(() => error = e);
     }
@@ -185,7 +205,8 @@ class _DetailScreenState extends State<DetailScreen> {
         builder: (context, _) => CustomScrollView(slivers: [
           SliverAppBar(
             pinned: true,
-            expandedHeight: top + 360,
+            // Taller in a big window: a wide picture was cut to a strip there.
+            expandedHeight: top + max(360, min(MediaQuery.sizeOf(context).width * 9 / 16, MediaQuery.sizeOf(context).height * .55)),
             backgroundColor: AppColors.bg,
             leading: Padding(
               padding: const EdgeInsets.all(6),
@@ -201,7 +222,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
             flexibleSpace: FlexibleSpaceBar(
               background: Stack(fit: StackFit.expand, children: [
-                NetImage(media.poster, fallback: media.thumb),
+                NetImage(pictures?.wide ?? media.poster, fallback: media.poster.isEmpty ? media.thumb : media.poster),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -241,6 +262,8 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
           if (d != null && d.related.isNotEmpty)
             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 24), child: _related(d))),
+          if (pictures != null && pictures!.shots.isNotEmpty)
+            SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 24), child: PicturesStrip(pictures!.shots))),
           SliverToBoxAdapter(
             child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 48), child: CommentsSection(url: url)),
           ),
@@ -773,6 +796,11 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     }
     return {for (final k in shown.keys) shown[k]!: count[k]!};
   }
+  /// Where the same title downloads as fast as the network goes, unlike from ACDN.
+  List<String> get _faster => [
+        for (final p in const [Provider.kinoton, Provider.collaps, Provider.torrent]) if (providers.contains(p)) p.title,
+      ];
+
   late Provider? provider = providers.contains(Provider.kinoton) ? Provider.kinoton : providers.firstOrNull;
   /// The voice picked; until then the one this title was last watched in, else the first.
   String? voice;
@@ -964,10 +992,11 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             child: Text(torrentError ?? 'Ищу раздачи…', style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (provider == Provider.alloha && providers.contains(Provider.alloha))
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text('Если у серии нет такого качества, ACDN даст ближайшее ниже. Качает он со скоростью просмотра: фильм на два часа займёт около двух часов. Через VPN ACDN не работает.',
-                style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+                'Если у серии нет такого качества, ACDN даст ближайшее ниже. Качает он со скоростью просмотра: фильм на два часа займёт около двух часов.${_faster.isEmpty ? '' : ' Быстрее: ${_faster.join(', ')}.'}',
+                style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (seasons.isNotEmpty) ...[
           const SizedBox(height: 16),

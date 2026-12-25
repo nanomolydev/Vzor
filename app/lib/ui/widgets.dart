@@ -187,6 +187,26 @@ String times(int n) => '$n ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 
 /// Whole viewings in words: the first one, then how many times it was watched again.
 String viewingsText(int n) => n <= 1 ? 'Просмотрено полностью' : 'Просмотрено полностью ${times(n)}, пересмотрено ${times(n - 1)}';
 
+/// "×2" on the corner of a poster watched whole more than once; the mouse over it says it in words.
+class ViewingsBadge extends StatelessWidget {
+  const ViewingsBadge(this.count, {super.key});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => count < 2
+      ? const SizedBox.shrink()
+      : Tooltip(
+          message: viewingsText(count),
+          // Only the mouse: a long press on the poster stays its own menu.
+          triggerMode: TooltipTriggerMode.manual,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.75), borderRadius: BorderRadius.circular(5)),
+            child: Text('×$count', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+          ),
+        );
+}
+
 /// Ten stars to mark a title; the mark given pressed again takes it back.
 class StarRating extends StatelessWidget {
   const StarRating({super.key, required this.value, required this.onRate, this.color = AppColors.secondary});
@@ -219,8 +239,9 @@ class StarRating extends StatelessWidget {
 }
 
 class PosterCard extends StatelessWidget {
-  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge, this.onLongPress});
+  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge, this.viewings = 0, this.onLongPress});
   final MediaItem item;
+  final int viewings;
   final VoidCallback? onLongPress;
   final String? subtitle;
   final double? progress;
@@ -245,6 +266,7 @@ class PosterCard extends StatelessWidget {
                 NetImage(item.poster, fallback: item.thumb),
                 Positioned(left: 6, top: 6, child: RatingBadge(item.kp)),
                 if (badge != null) Positioned(right: 6, top: 6, child: badge!),
+                Positioned(right: 6, bottom: 8, child: ViewingsBadge(viewings)),
                 if (progress != null)
                   Positioned(
                     left: 0,

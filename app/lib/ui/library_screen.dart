@@ -171,11 +171,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onLongPress: () => _statusSheet(context, e),
                         subtitle: [
                           if ((e.stars ?? 0) > 0) '★ ${e.stars}',
-                          if (series) '$watched из $total серий' else if (viewings < 2) e.status.title,
-                          if (viewings > 1) times(viewings),
+                          if (series) '$watched из $total серий' else e.status.title,
                         ].join(' · '),
                         progress: series ? (watched / total).clamp(0, 1).toDouble() : null,
                         badge: Icon(e.status.icon, color: e.status.color, size: 20, shadows: const [Shadow(blurRadius: 4)]),
+                        viewings: viewings,
                     );
                   }, childCount: list.length),
                 ),

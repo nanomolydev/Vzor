@@ -325,8 +325,15 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
       return KeyEventResult.handled;
     }
     if (left) {
-      _rail.requestFocus();
-      if (_rail.focusedChild == null || FocusManager.instance.primaryFocus is FocusScopeNode) _rail.nextFocus();
+      // On the open tab's own item, wherever the remote left the rail before.
+      final items = _rail.traversalDescendants.where((n) => n is! FocusScopeNode).toList()
+        ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+      if (tab < items.length) {
+        items[tab].requestFocus();
+      } else {
+        _rail.requestFocus();
+        if (_rail.focusedChild == null) _rail.nextFocus();
+      }
     } else {
       final scope = keys[tab].currentState?.focusNode;
       if (scope == null) return KeyEventResult.ignored;

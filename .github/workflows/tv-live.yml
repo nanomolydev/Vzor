@@ -1,5 +1,7 @@
 # Vzor in an Android TV emulator to try by hand from a Mac: the runner's adb server and scrcpy's video
 # port go over Cloudflare quick tunnels, their names in the commit's "tv-live" status (tv-live.sh).
+# A new commit in the branch is built and installed into the running emulator in a minute or two, no
+# new run needed: its name and "installed" are in the "tv-live-app" status of the same commit.
 # (arrows, Enter = OK, Esc/Backspace = Back). The emulator keeps running for the given minutes.
 # Run: gh workflow run tv-live.yml [-f ref=branch] [-f minutes=60]
 name: Android TV live
@@ -41,22 +43,18 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17', cache: gradle }
       - uses: actions/cache@v4
-        if: steps.apk.outputs.cache-hit != 'true'
         with: { path: ~/.cache/vzor-torrent, key: vzor-torrent-android-x86_64-2.0.11-v1 }
       - name: Torrent engine (x86_64)
-        if: steps.apk.outputs.cache-hit != 'true'
         working-directory: app
         run: |
           sudo apt-get install -y -q libboost-dev ninja-build >/dev/null
           mkdir -p "$RUNNER_TEMP/boost" && cp -r /usr/include/boost "$RUNNER_TEMP/boost/"
           ABIS=x86_64 BOOST_INCLUDE="$RUNNER_TEMP/boost" bash native/torrent/build-android.sh
       - uses: subosito/flutter-action@v2
-        if: steps.apk.outputs.cache-hit != 'true'
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       # The last build's own files: Gradle and the Dart compiler then redo only what changed (the
       # whole build took 5 to 9 minutes each time a line of the app changed).
       - uses: actions/cache/restore@v4
-        if: steps.apk.outputs.cache-hit != 'true'
         with:
           path: |
             app/build
@@ -125,6 +123,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           MINUTES: '${{ github.event.inputs.minutes || 60 }}'
+          FOLLOW: '${{ github.event.inputs.ref || github.ref_name }}'
           GH_TOKEN: '${{ github.token }}'
         with:
           api-level: 36

@@ -375,13 +375,16 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _verify() async {
-    if (code.text.trim().length < 6) return;
+    if (busy || code.text.trim().length < 6) return;
     setState(() => busy = true);
     await Account.shared.verifyCode(code.text);
     if (mounted) setState(() => busy = false);
   }
 
+  // The buttons stay enabled while signing in and only do nothing: a disabled one loses the remote's
+  // focus back to the password, whose keyboard opened over the answer.
   Future<void> _go(bool signUp) async {
+    if (busy) return;
     final a = Account.shared;
     final mail = a.pendingEmail ?? email.text.trim();
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(mail)) {
@@ -489,9 +492,9 @@ class _AccountScreenState extends State<AccountScreen> {
                   child: Text(a.error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent)),
                 ),
               const SizedBox(height: 16),
-              FilledButton(onPressed: busy ? null : _verify, child: const Text('Подтвердить')),
+              FilledButton(key: const ValueKey('verify'), onPressed: _verify, child: Text(busy ? 'Секунду…' : 'Подтвердить')),
               const SizedBox(height: 8),
-              OutlinedButton(onPressed: busy ? null : () => _go(false), child: const Text('Я нажал ссылку, войти')),
+              OutlinedButton(onPressed: () => _go(false), child: const Text('Я нажал ссылку, войти')),
               TextButton(onPressed: a.resendCode, child: const Text('Отправить письмо ещё раз')),
               TextButton(onPressed: a.cancelPending, child: const Text('Другая почта')),
             ] else ...[
@@ -501,6 +504,7 @@ class _AccountScreenState extends State<AccountScreen> {
               TextField(
                 controller: email,
                 keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
                 autocorrect: false,
                 decoration: const InputDecoration(labelText: 'Почта', border: OutlineInputBorder()),
               ),
@@ -542,10 +546,15 @@ class _AccountScreenState extends State<AccountScreen> {
                   child: Text(a.error!, style: const TextStyle(color: Colors.redAccent)),
                 ),
               const SizedBox(height: 18),
+              // Keyed: a line of error or the birth year appearing above made these buttons anew, and
+              // the remote's focus jumped off them.
               FilledButton(
-                  onPressed: busy ? null : () => _go(creating), child: Text(creating ? 'Создать аккаунт' : 'Войти')),
+                  key: const ValueKey('go'),
+                  onPressed: () => _go(creating),
+                  child: Text(busy ? 'Секунду…' : creating ? 'Создать аккаунт' : 'Войти')),
               const SizedBox(height: 8),
               TextButton(
+                key: const ValueKey('creating'),
                 onPressed: busy
                     ? null
                     : () => setState(() {

@@ -12,7 +12,7 @@ adb version | head -2
 status() {
   curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
-    -d "{\"state\":\"$1\",\"context\":\"tv-live\",\"description\":\"$2\"}" >/dev/null
+    -d "{\"state\":\"$1\",\"context\":\"${3:-tv-live}\",\"description\":\"$2\"}" >/dev/null
 }
 # One quick tunnel for a local port; prints its name once Cloudflare gives it (the log's first
 # line already names trycloudflare.com, the tunnel's own https:// address comes a few seconds later).
@@ -30,9 +30,30 @@ up() {
 }
 up
 echo "### Vzor TV emulator: adb $a, video $v" >> "$GITHUB_STEP_SUMMARY"
+# A new commit in the followed branch that changes the app: built here (Gradle and Dart redo only
+# what changed) and put over the installed one, the emulator and the tunnels stay as they are.
+have=$(git rev-parse HEAD)
+follow() {
+  git fetch -q --depth 1 origin "refs/heads/$FOLLOW" 2>/dev/null || return
+  local new; new=$(git rev-parse FETCH_HEAD)
+  [ "$new" = "$have" ] && return
+  if git diff --quiet "$have" "$new" -- app; then have=$new; return; fi
+  have=$new
+  status pending "building ${new:0:7}" tv-live-app
+  git checkout -q "$new" -- app
+  if (cd app && flutter build apk --release --target-platform android-x64 \
+      --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m "$new")") &&
+    adb install -r app/build/app/outputs/flutter-apk/app-release.apk; then
+    adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1
+    status success "installed ${new:0:7}" tv-live-app
+  else
+    status failure "failed ${new:0:7}" tv-live-app
+  fi
+}
 end=$(( $(date +%s) + ${MINUTES:-60} * 60 ))
 while [ "$(date +%s)" -lt "$end" ]; do
-  sleep 30
+  sleep 10
+  [ -z "$FOLLOW" ] || follow
   [ "$(pgrep -fc 'cloudflared tunnel')" -ge 2 ] || up
 done
 status success ended

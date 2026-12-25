@@ -58,10 +58,28 @@ class PlayerHostState extends State<PlayerHost> {
   void initState() {
     super.initState();
     Pip.on.addListener(_pipChanged);
+    FocusManager.instance.addListener(_focusChanged);
     // Someone in the room switched the film while no player is open here: follow them.
     WatchParty.shared.onIdleRemote = (s, who) {
       if (who.isNotEmpty && _page == null) _open(PartyLoader(state: s));
     };
+  }
+
+  FocusNode? _focused;
+
+  /// On a TV the keyboard's OK goes on to what is under the field. Flutter takes the focus off the
+  /// field then and leaves it nowhere, so the next Down began from the top of the page: after the
+  /// e-mail the password could never be reached (25.12).
+  void _focusChanged() {
+    final was = _focused, now = FocusManager.instance.primaryFocus;
+    _focused = now;
+    if (!Orientation2.tv || was == null || now is! FocusScopeNode || was.enclosingScope != now) return;
+    final c = was.context;
+    if (c == null || !c.mounted || !was.canRequestFocus || c.findAncestorWidgetOfExactType<EditableText>() == null) return;
+    // Moving starts from the scope's focused child, so the field is that again first. Both happen
+    // before the focus is applied: the field doesn't open its keyboard anew.
+    was.requestFocus();
+    if (!was.focusInDirection(TraversalDirection.down)) was.nextFocus();
   }
 
   void _open(Widget page) {
@@ -150,6 +168,7 @@ class PlayerHostState extends State<PlayerHost> {
   @override
   void dispose() {
     Pip.on.removeListener(_pipChanged);
+    FocusManager.instance.removeListener(_focusChanged);
     super.dispose();
   }
 

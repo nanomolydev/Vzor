@@ -203,13 +203,19 @@ class SyncPayload {
 
     final progress = Map<String, EpisodeProgress>.of(a.progress);
     b.progress.forEach((k, v) {
-      if (ms(progress[k]?.updated) <= ms(v.updated)) progress[k] = v;
+      final mine = progress[k];
+      final (newer, older) = ms(mine?.updated) <= ms(v.updated) ? (v, mine) : (mine!, v);
+      // An app that doesn't count viewings yet leaves them out when it writes: kept from the other side.
+      progress[k] = newer.times == null && older?.times != null ? newer.withViewings(older!) : newer;
     });
     progress.removeWhere((k, v) => tomb['p:$k'] != null && ms(tomb['p:$k']) >= ms(v.updated));
 
     final library = Map<String, LibraryEntry>.of(a.library);
     b.library.forEach((k, v) {
-      if (ms(library[k]?.updated) <= ms(v.updated)) library[k] = v;
+      final mine = library[k];
+      final (newer, older) = ms(mine?.updated) <= ms(v.updated) ? (v, mine) : (mine!, v);
+      // The same for the viewer's own mark.
+      library[k] = newer.stars == null && older?.stars != null ? newer.withStars(older!.stars) : newer;
     });
     library.removeWhere((k, v) => tomb['l:$k'] != null && ms(tomb['l:$k']) >= ms(v.updated));
 

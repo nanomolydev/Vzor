@@ -181,6 +181,43 @@ BoxDecoration focusFrame(double radius) => BoxDecoration(
 );
 
 /// Poster with rating badge, title and a second line, like the iOS app.
+/// "2 раза", "5 раз".
+String times(int n) => '$n ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'раза' : 'раз'}';
+
+/// Whole viewings in words: the first one, then how many times it was watched again.
+String viewingsText(int n) => n <= 1 ? 'Просмотрено полностью' : 'Просмотрено полностью ${times(n)}, пересмотрено ${times(n - 1)}';
+
+/// Ten stars to mark a title; the mark given pressed again takes it back.
+class StarRating extends StatelessWidget {
+  const StarRating({super.key, required this.value, required this.onRate, this.color = AppColors.secondary});
+  final int value;
+  final void Function(int) onRate;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        FittedBox(
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 1; i <= 10; i++)
+              Semantics(
+                label: 'Оценка $i из 10',
+                button: true,
+                child: InkResponse(
+                  radius: 20,
+                  onTap: () => onRate(i == value ? 0 : i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
+                    child: Icon(i <= value ? CupertinoIcons.star_fill : CupertinoIcons.star,
+                        size: 25, color: i <= value ? Colors.amber : Colors.white38),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+        Text(value > 0 ? 'Моя оценка: $value из 10' : 'Поставь свою оценку', style: TextStyle(color: color, fontSize: 13)),
+      ]);
+}
+
 class PosterCard extends StatelessWidget {
   const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge, this.onLongPress});
   final MediaItem item;

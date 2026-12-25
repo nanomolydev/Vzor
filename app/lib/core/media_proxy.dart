@@ -120,12 +120,14 @@ class MediaProxy {
   /// [Loopback]), on the same port, so the player's open addresses work again.
   Future<void> _revive() => _reviving ??= () async {
         final s = _server;
-        if (s == null || await Loopback.alive(s.port)) return;
-        Diag.log('proxy', 'server-lost', {'port': s.port});
+        if (s == null) return;
         try {
-          await s.close(force: true);
-        } catch (_) {}
-        _server = await _start(s.port);
+          _server = await Loopback.revived(s, 'proxy', _start) ?? s;
+        } catch (e) {
+          // None now: the next [ensure] starts one.
+          _server = null;
+          Diag.log('proxy', 'server-failed', {'error': '$e'});
+        }
       }()
           .whenComplete(() => _reviving = null);
 

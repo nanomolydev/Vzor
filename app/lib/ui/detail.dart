@@ -222,6 +222,8 @@ class _DetailScreenState extends State<DetailScreen> {
               _actions(d),
               const SizedBox(height: 10),
               _statusMenu(),
+              const SizedBox(height: 12),
+              _mine(),
               if (d != null && d.summary.isNotEmpty) ...[
                 const SizedBox(height: 18),
                 Text(d.summary, style: const TextStyle(height: 1.45, color: Color(0xDDFFFFFF))),
@@ -369,6 +371,27 @@ class _DetailScreenState extends State<DetailScreen> {
         ]),
       ),
     );
+  }
+
+  /// The viewer's own side of the title: their mark and how many times they watched it whole.
+  Widget _mine() {
+    final total = content == null
+        ? Library.shared.entries[url]?.totalEpisodes ?? (media.isSeries ? 0 : 1)
+        : content!.movie != null
+            ? 1
+            : content!.episodes.length;
+    final n = WatchHistory.shared.viewings(url, total);
+    return Column(children: [
+      StarRating(value: Library.shared.stars(url), onRate: (v) => Library.shared.rate(media, v)),
+      if (n > 0) ...[
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          const Icon(CupertinoIcons.repeat, size: 14, color: AppColors.secondary),
+          const SizedBox(width: 6),
+          Text(viewingsText(n), style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+        ]),
+      ],
+    ]);
   }
 
   Widget _actions(MediaDetail? d) {
@@ -638,7 +661,7 @@ class _DetailScreenState extends State<DetailScreen> {
           started
               ? 'остановился на ${formatTime(p.position)}'
               : watched
-                  ? 'просмотрено'
+                  ? (p!.viewings > 1 ? 'просмотрено ${times(p.viewings)}' : 'просмотрено')
                   : e.duration > 0
                       ? formatMinutes(e.duration)
                       : ' ',
@@ -731,7 +754,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   }
 
   static String _voice(String name) => name.split(' · ').first;
-  static List<String> _voicesOf(EpisodeSource s) => s.dubs.isEmpty ? s.audioNames : [for (final d in s.dubs) d.name];
+  static List<String> _voicesOf(EpisodeSource s) => s.dubs.isEmpty ? [for (final n in s.audioNames) if (n.trim().toLowerCase() != 'delete') n] : [for (final d in s.dubs) d.name];
 
   /// The voices of the chosen episodes and how many of them have each. They were taken from the
   /// title's first episode: another one's own voice wasn't offered, or a missing one failed later.

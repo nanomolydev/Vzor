@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -965,6 +966,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   KeyEventResult _onRemote(FocusNode node, KeyEvent e) {
     if (!Platform.isAndroid || e is KeyUpEvent) return KeyEventResult.ignored;
     final k = e.logicalKey, again = e is KeyRepeatEvent;
+    if (_rating && _rateKey(k, again)) return KeyEventResult.handled;
     if (k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.enter ||
         k == LogicalKeyboardKey.numpadEnter ||
@@ -1782,6 +1784,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (step.abs() < const Duration(seconds: 2) && DateTime.now().difference(_brokeAt) > const Duration(seconds: 3)) _steadyPos = p;
       _watchSeek(p);
       _skipInsert(p);
+      _offerRating(p);
       if (!started && p > Duration.zero) {
         started = true;
         _hush(2000);
@@ -1850,9 +1853,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
     _save(force: true);
-    // The player closes: queued ACDN downloads may start (a microtask: no notifying while the
-    // tree is being torn down).
-    if (DownloadCenter.acdnPlaying) scheduleMicrotask(DownloadCenter.shared.acdnFree);
     _volumeLog?.cancel();
     _shown.dispose();
     startTimer?.cancel();
@@ -1870,6 +1870,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _startTimer?.cancel();
     _resyncTimer?.cancel();
     _endTimer?.cancel();
+    _rateDone?.cancel();
     Voice.shared.removeListener(_onVoice);
     _duckHold?.cancel();
     StreamResolver.late.removeListener(_lateSources);
@@ -1885,9 +1886,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in subs) {
       s.cancel();
     }
-    MediaProxy.shared.acdnPlaylistFetch = null;
-    MediaProxy.shared.acdnFetch = null;
-    unawaited(AllohaClient.closeWebView());
+    _leaveAcdn();
     if (Platform.isMacOS) Recognizer.shared.stop();
     player.dispose();
     super.dispose();
@@ -1999,6 +1998,95 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The marked piece (opening titles, recap) playing now, for the "skip" button; null when none.
   (int, int)? _intro;
+
+  /// The film's end credits: a card to mark it, once, for a film not marked yet. Not over a
+  /// "to be continued" of a series, only films. [_ratePick]: the stars chosen with the remote.
+  bool _rating = false, _rateClosed = false;
+  int _ratePick = 0;
+  Timer? _rateDone;
+
+  void _offerRating(Duration p) {
+    if (!started || !episode.isMovie || _rateClosed || widget.media.url.startsWith('file:')) return;
+    final d = player.state.duration;
+    if (d < const Duration(minutes: 5)) return;
+    // Where the stream marks its end credits, else about where they begin.
+    final marked = current?.provider == Provider.alloha ? _skips.where((s) => s.$2 >= d.inSeconds - 2 && s.$1 > d.inSeconds * .8).firstOrNull : null;
+    final from = marked?.$1 ?? (d.inSeconds * .96).round();
+    final now = p.inSeconds >= from && (_rating || Library.shared.stars(widget.media.url) == 0);
+    if (now == _rating) return;
+    if (!now) {
+      // Gone back from the credits: the film goes on, nothing waits for the mark.
+      _heldEnd = false;
+      _rateDone?.cancel();
+    }
+    setState(() => _rating = now);
+  }
+
+  void _rate(int stars) {
+    Library.shared.rate(widget.media, stars);
+    Diag.log('player', 'rated', {'stars': stars});
+    setState(() {});
+    _rateDone?.cancel();
+    if (stars > 0) _rateDone = Timer(const Duration(milliseconds: 1500), _closeRating);
+  }
+
+  void _closeRating() {
+    if (!mounted) return;
+    setState(() {
+      _rating = false;
+      _rateClosed = true;
+    });
+    if (_heldEnd) PlayerHost.close();
+  }
+
+  /// The film is over and the card still waits for a mark: the player stays for it a little.
+  bool _heldEnd = false;
+
+  /// The remote on the card: left and right choose the stars, OK gives them, down puts it away.
+  bool _rateKey(LogicalKeyboardKey k, bool again) {
+    if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.arrowLeft) {
+      final d = k == LogicalKeyboardKey.arrowRight ? 1 : -1;
+      setState(() => _ratePick = _ratePick == 0 ? (d > 0 ? 1 : 10) : (_ratePick + d).clamp(1, 10));
+    } else if (k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.gameButtonA) {
+      if (_ratePick == 0) return false;
+      if (!again) _rate(_ratePick);
+    } else if (k == LogicalKeyboardKey.arrowDown) {
+      _closeRating();
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  Widget _rateCard() {
+    final given = Library.shared.stars(widget.media.url);
+    return Material(
+      color: Colors.black.withValues(alpha: .85),
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 6, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            const Expanded(child: Text('Как тебе фильм?', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700))),
+            IconButton(
+              tooltip: 'Закрыть',
+              icon: const Icon(CupertinoIcons.xmark, size: 16, color: Colors.white70),
+              onPressed: _closeRating,
+            ),
+          ]),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: StarRating(value: given > 0 ? given : _ratePick, onRate: _rate, color: Colors.white70),
+          ),
+          if (Orientation2.tv)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('Влево и вправо: выбрать, ОК: поставить, вниз: закрыть', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            ),
+        ]),
+      ),
+    );
+  }
 
   /// Opening titles the stream marks: a "Пропустить заставку" button while they play, or a jump
   /// over them when the setting asks for it (not in a room: friends on other players would drift).
@@ -2246,6 +2334,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return out;
   }
 
+  /// ACDN no longer plays here: its player is closed and waiting downloads may use ACDN. Not
+  /// closed when it wasn't this player's: a download holds it then.
+  void _leaveAcdn() {
+    MediaProxy.shared.acdnPlaylistFetch = null;
+    MediaProxy.shared.acdnFetch = null;
+    if (!DownloadCenter.acdnPlaying) return;
+    unawaited(AllohaClient.closeWebView());
+    // A microtask: no notifying while the tree is being built or torn down.
+    scheduleMicrotask(DownloadCenter.shared.acdnFree);
+  }
+
   void _openEpisode({Duration? at}) {
     options = _optionsFor(episode);
     optionIndex = 0;
@@ -2391,7 +2490,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             _notice('${_torrentQ! >= 2160 ? '4K' : '${_torrentQ}p'} не отвечает (нет раздающих), включил ${got >= 2160 ? '4K' : '${got}p'}');
           }
         } else {
-        // ACDN: the link for this dub and quality, from its player.
+        // ACDN: the link for this dub and quality, from its player. A download on it gives way now.
+        DownloadCenter.acdnPlaying = true;
         final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: !quiet);
         if (!mounted || ep != episode || current != o) return;
         final cap = preferredHeight ?? 1080;
@@ -2435,6 +2535,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final torrent = o.provider == Provider.torrent ? _torrent : null;
     startTimer = Timer(Duration(seconds: torrent != null ? 90 : 20), () => _fallback('Источник слишком долго не отвечает'));
     if (torrent != null) _torrentProgress(torrent, o);
+    // Not ACDN: its session is let go, for the downloads (KINOGO and files kept it).
+    if (o.provider != Provider.alloha || o.offline || o.progressive) _leaveAcdn();
     var headers = acdnHeaders ?? Net.headers(o.provider);
     // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
     // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
@@ -2455,11 +2557,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // Its pieces one by one (MediaProxy.edl): jumps then stay in the same file.
         url = await MediaProxy.shared.edl(url, Directory.systemTemp.path) ?? url;
       } else {
-        // Switching away from ACDN: release the WebView.
-        if (DownloadCenter.acdnPlaying) DownloadCenter.shared.acdnFree();
-        MediaProxy.shared.acdnPlaylistFetch = null;
-        MediaProxy.shared.acdnFetch = null;
-        unawaited(AllohaClient.closeWebView());
         url = await MediaProxy.shared.wrap(url, headers);
       }
       // The first requests of this start go to the log with their timings (where the start's time goes).
@@ -2584,6 +2681,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _save(force: true);
     if (index + 1 < widget.episodes.length && Settings.shared.autoNext) {
       _go(index + 1, announce: !party.active || party.leader);
+    } else if (_rating) {
+      // The film is over, not marked yet: the card stays a while more.
+      _heldEnd = true;
+      _rateDone?.cancel();
+      _rateDone = Timer(Duration(seconds: Library.shared.stars(widget.media.url) > 0 ? 2 : 20), _closeRating);
     } else {
       PlayerHost.close();
     }
@@ -2888,6 +2990,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final sel = player.state.track.audio;
             children.add(title('ОЗВУЧКА'));
             for (var i = 0; i < audio.length; i++) {
+              // A dub CCDN took away but left in the file under this name.
+              if (_audioName(audio[i], i, audio).trim().toLowerCase() == 'delete' && audio[i].id != sel.id) continue;
               children.add(item(_audioName(audio[i], i, audio), audio[i].id == sel.id, () {
                 player.setAudioTrack(audio[i]).then((_) => _tellWatching());
                 _remember(current?.provider ?? Provider.collaps, _audioName(audio[i], i, audio));
@@ -3343,6 +3447,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   icon: const Icon(CupertinoIcons.forward_fill, size: 18),
                   label: const Text('Пропустить заставку'),
                 ),
+              ),
+            if (_rating)
+              Positioned(
+                right: 16 + safe.right,
+                bottom: 96 + safe.bottom,
+                width: min(360, MediaQuery.sizeOf(context).width - 32),
+                child: _rateCard(),
               ),
             if (party.active && party.waitingFor.isNotEmpty && started)
               Positioned(

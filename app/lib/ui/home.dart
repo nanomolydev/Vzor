@@ -74,14 +74,17 @@ class _HomeScreenState extends State<HomeScreen> {
       error = null;
     });
     final maxAge = force ? Duration.zero : const Duration(minutes: 15);
+    var empty = false;
     await Future.wait([
       () async {
         try {
           final p = await SiteClient.shared.page('${SiteClient.base}/', maxAge: maxAge, quiet: quiet);
           if (!mounted) return;
           setState(() {
-            carousel = p.carousel;
-            latest = p.cards;
+            // Came empty: what is shown stays, and it is loaded again soon.
+            if (p.carousel.isNotEmpty) carousel = p.carousel;
+            if (p.cards.isNotEmpty) latest = p.cards;
+            empty |= p.cards.isEmpty;
           });
         } catch (e) {
           if (latest.isEmpty && mounted) setState(() => error = e);
@@ -91,13 +94,14 @@ class _HomeScreenState extends State<HomeScreen> {
         () async {
           try {
             final p = await SiteClient.shared.page('${SiteClient.base}${r.path}', maxAge: maxAge, quiet: quiet);
-            if (mounted) setState(() => r.items = p.cards);
+            empty |= p.cards.isEmpty;
+            if (mounted && p.cards.isNotEmpty) setState(() => r.items = p.cards);
           } catch (_) {}
         }(),
     ]);
     if (!mounted) return;
     setState(() => loading = false);
-    if (latest.isEmpty || rows.any((r) => r.items.isEmpty)) {
+    if (empty || latest.isEmpty || rows.any((r) => r.items.isEmpty)) {
       // 5, 10, 20, 40 s, then every minute; quiet, so no "not a robot" window pops up each time.
       final wait = Duration(seconds: _tries < 4 ? 5 << _tries : 60);
       _tries++;

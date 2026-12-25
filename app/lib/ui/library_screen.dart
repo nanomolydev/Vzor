@@ -17,7 +17,8 @@ enum LibrarySort {
   added('По добавлению'),
   alpha('По названию'),
   year('По году'),
-  rating('По рейтингу');
+  mine('По моей оценке'),
+  rating('По рейтингу КП');
 
   const LibrarySort(this.title);
   final String title;
@@ -78,6 +79,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 LibrarySort.added => b.added.compareTo(a.added),
                 LibrarySort.alpha => a.media.title.toLowerCase().compareTo(b.media.title.toLowerCase()),
                 LibrarySort.year => _year(b).compareTo(_year(a)),
+                LibrarySort.mine => (b.stars ?? 0) != (a.stars ?? 0) ? (b.stars ?? 0).compareTo(a.stars ?? 0) : b.updated.compareTo(a.updated),
                 LibrarySort.rating => (double.tryParse(b.media.kp) ?? 0).compareTo(double.tryParse(a.media.kp) ?? 0),
               });
         return Scaffold(
@@ -162,11 +164,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     final e = list[i];
                     final total = e.totalEpisodes ?? 0;
                     final watched = WatchHistory.shared.watchedCount(e.media.url);
+                    final series = e.media.isSeries && total > 0;
+                    final viewings = WatchHistory.shared.viewings(e.media.url, e.media.isSeries ? total : 1);
                     return PosterCard(
                         e.media,
                         onLongPress: () => _statusSheet(context, e),
-                        subtitle: e.media.isSeries && total > 0 ? '$watched из $total серий' : e.status.title,
-                        progress: e.media.isSeries && total > 0 ? (watched / total).clamp(0, 1).toDouble() : null,
+                        subtitle: [
+                          if ((e.stars ?? 0) > 0) '★ ${e.stars}',
+                          series ? '$watched из $total серий' : e.status.title,
+                          if (viewings > 1) times(viewings),
+                        ].join(' · '),
+                        progress: series ? (watched / total).clamp(0, 1).toDouble() : null,
                         badge: Icon(e.status.icon, color: e.status.color, size: 20, shadows: const [Shadow(blurRadius: 4)]),
                     );
                   }, childCount: list.length),
@@ -185,6 +193,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       builder: (c) => SafeArea(
         child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(title: Text(e.media.title, style: const TextStyle(fontWeight: FontWeight.bold))),
+          StarRating(
+            value: e.stars ?? 0,
+            onRate: (v) {
+              Library.shared.rate(e.media, v);
+              Navigator.pop(c);
+            },
+          ),
+          const SizedBox(height: 8),
           for (final s in WatchStatus.values)
             ListTile(
               leading: Icon(s.icon, color: s.color),

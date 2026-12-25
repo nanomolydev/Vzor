@@ -18,6 +18,7 @@ class ProgressiveServer {
 
   /// Started with the first download, so the player can get an address without waiting.
   Future<void> ensure() async {
+    if (_reviving != null) await _reviving;
     _server ??= await _start();
   }
 
@@ -47,12 +48,14 @@ class ProgressiveServer {
   /// [Loopback]), on the same port, so the player's open address works again.
   Future<void> _revive() => _reviving ??= () async {
         final s = _server;
-        if (s == null || await Loopback.alive(s.port)) return;
-        Diag.log('progressive', 'server-lost', {'port': s.port});
+        if (s == null) return;
         try {
-          await s.close(force: true);
-        } catch (_) {}
-        _server = await _start(s.port);
+          _server = await Loopback.revived(s, 'progressive', _start) ?? s;
+        } catch (e) {
+          // None now: the next [ensure] starts one.
+          _server = null;
+          Diag.log('progressive', 'server-failed', {'error': '$e'});
+        }
       }()
           .whenComplete(() => _reviving = null);
 

@@ -262,7 +262,8 @@ class SiteClient {
       final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _viaLinux(url, quiet: quiet);
       final data = SiteParser.parse(text, url);
       Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, 'ms': Diag.ms(started)});
-      _cache[key] = (DateTime.now(), data);
+      // An empty page (the site under load, a page cut short) is not kept: it stood for 15 min.
+      if (data.cards.isNotEmpty || data.detail != null) _cache[key] = (DateTime.now(), data);
       return data;
     } catch (e) {
       Diag.log('site', 'page-failed', {'path': Uri.parse(url).path, 'error': '$e', 'ms': Diag.ms(started)});

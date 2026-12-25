@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -97,6 +98,7 @@ class LibraryEntry {
     required this.added,
     required this.updated,
     this.totalEpisodes,
+    this.stars,
   });
 
   MediaItem media;
@@ -106,6 +108,13 @@ class LibraryEntry {
   double updated;
   int? totalEpisodes;
 
+  /// The viewer's own mark, 1 to 10; 0 when taken back, null when never given (or saved by an
+  /// older version, which leaves it out: see SyncPayload.merge).
+  int? stars;
+
+  LibraryEntry withStars(int? s) => LibraryEntry(
+      media: media, status: status, kind: kind, added: added, updated: updated, totalEpisodes: totalEpisodes, stars: s);
+
   Map<String, dynamic> toJson() => {
         'media': media.toJson(),
         'status': status.name,
@@ -113,6 +122,7 @@ class LibraryEntry {
         'added': added,
         'updated': updated,
         if (totalEpisodes != null) 'totalEpisodes': totalEpisodes,
+        if (stars != null) 'stars': stars,
       };
 
   static LibraryEntry? fromJson(Object? j) {
@@ -126,6 +136,7 @@ class LibraryEntry {
       added: (j['added'] as num?)?.toDouble() ?? 0,
       updated: (j['updated'] as num?)?.toDouble() ?? 0,
       totalEpisodes: (j['totalEpisodes'] as num?)?.toInt(),
+      stars: (j['stars'] as num?)?.toInt(),
     );
   }
 }
@@ -183,6 +194,24 @@ class Library extends ChangeNotifier {
     e.updated = now;
     _merge(e, media);
     entries[media.url] = e;
+    _save();
+  }
+
+  /// The viewer's own mark of a title, 1 to 10; 0: none.
+  int stars(String url) => entries[url]?.stars ?? 0;
+
+  /// Marks a title (0 takes the mark back). One not in the list yet goes there as watched.
+  void rate(MediaItem media, int stars) {
+    final e = entries[media.url];
+    if (e == null && stars == 0) return;
+    if (e == null) {
+      final now = nowRef();
+      entries[media.url] = LibraryEntry(
+          media: media, status: WatchStatus.completed, kind: MediaKind.of(media), added: now, updated: now, stars: stars);
+    } else {
+      e.stars = stars;
+      e.updated = nowRef();
+    }
     _save();
   }
 
@@ -304,7 +333,7 @@ class WatchEntry {
 }
 
 class EpisodeProgress {
-  EpisodeProgress({required this.position, required this.duration, this.updated, this.resume});
+  EpisodeProgress({required this.position, required this.duration, this.updated, this.resume, this.times, this.parts});
   final double position;
   final double duration;
   final double? updated;
@@ -312,11 +341,62 @@ class EpisodeProgress {
   /// Where the viewer really was before marking the episode watched by hand, so unmarking restores it.
   final double? resume;
 
-  double get fraction => duration > 0 ? (position / duration).clamp(0, 1).toDouble() : 0;
-  bool get watched => duration > 0 && position / duration > 0.92;
+  /// How many times it was watched whole, and which parts of it ([_split]ths, a bit each) were
+  /// played since the last of them. Null when saved by a version that didn't count.
+  final int? times, parts;
 
-  Map<String, dynamic> toJson() =>
-      {'position': position, 'duration': duration, if (updated != null) 'updated': updated, if (resume != null) 'resume': resume};
+  static const _split = 40;
+  static const _end = 0.92;
+
+  /// Watched whole this many times. An old "watched" counts as once.
+  int get viewings => times ?? (watched ? 1 : 0);
+
+  /// The parts played so far; those of an old version are taken as played up to where it stopped.
+  int get _played => parts ?? (watched ? 0 : _bits(0, fraction));
+
+  static int _bits(double from, double to) {
+    var m = 0;
+    for (var i = (from * _split).floor(); i <= (to * _split).floor() && i < _split; i++) {
+      m |= 1 << i;
+    }
+    return m;
+  }
+
+  /// This place, then [position]: what was played between them is kept (a jump plays nothing). At
+  /// the end credits a viewing is counted when nearly all before them was played: another look at
+  /// the last scenes, or the film clicked through, is not one.
+  static EpisodeProgress next(EpisodeProgress? was, double position, double duration, double now) {
+    final at = (position / duration).clamp(0, 1).toDouble();
+    var played = was?._played ?? 0, times = was?.viewings ?? 0;
+    if (at <= _end) {
+      final from = (was?.position ?? 0).clamp(0, position).toDouble();
+      played |= _bits(was != null && was.position <= position && position - from <= 30 ? from / duration : at, at);
+    } else {
+      const before = 36; // the parts before the end credits
+      var n = 0;
+      for (var i = 0; i < before; i++) {
+        n += played >> i & 1;
+      }
+      if (n >= before * 0.8) times++;
+      played = 0;
+    }
+    return EpisodeProgress(position: position, duration: duration, updated: now, times: times, parts: played);
+  }
+
+  EpisodeProgress withViewings(EpisodeProgress older) => EpisodeProgress(
+      position: position, duration: duration, updated: updated, resume: resume, times: older.times, parts: older.parts);
+
+  double get fraction => duration > 0 ? (position / duration).clamp(0, 1).toDouble() : 0;
+  bool get watched => duration > 0 && position / duration > _end;
+
+  Map<String, dynamic> toJson() => {
+        'position': position,
+        'duration': duration,
+        if (updated != null) 'updated': updated,
+        if (resume != null) 'resume': resume,
+        if (times != null) 'times': times,
+        if (parts != null) 'parts': parts,
+      };
 
   static EpisodeProgress? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -325,6 +405,8 @@ class EpisodeProgress {
       duration: (j['duration'] as num?)?.toDouble() ?? 0,
       updated: (j['updated'] as num?)?.toDouble(),
       resume: (j['resume'] as num?)?.toDouble(),
+      times: (j['times'] as num?)?.toInt(),
+      parts: (j['parts'] as num?)?.toInt(),
     );
   }
 }
@@ -355,7 +437,8 @@ class WatchHistory extends ChangeNotifier {
   void record(MediaItem media, Episode episode, double position, double duration, {bool force = false}) {
     if (duration <= 30 || !position.isFinite || position <= 3) return;
     final now = nowRef();
-    progress[key(media.url, episode.id)] = EpisodeProgress(position: position, duration: duration, updated: now);
+    final k = key(media.url, episode.id);
+    progress[k] = EpisodeProgress.next(progress[k], position, duration, now);
     entries.removeWhere((e) => e.media.url == media.url);
     entries.insert(0, WatchEntry(media: media, episode: EpisodeRef.of(episode), position: position, duration: duration, updated: now));
     if (entries.length > 300) entries = entries.sublist(0, 300);
@@ -377,6 +460,15 @@ class WatchHistory extends ChangeNotifier {
 
   bool watched(String mediaUrl, String episodeId) => of(mediaUrl, episodeId)?.watched ?? false;
 
+  /// How many times the title was watched whole: the film, or every one of its [total] episodes.
+  int viewings(String mediaUrl, int total) {
+    final n = [
+      for (final e in progress.entries)
+        if (e.key.startsWith('$mediaUrl#') && e.value.viewings > 0) e.value.viewings
+    ]..sort((a, b) => b.compareTo(a));
+    return total > 0 && n.length >= total ? n[total - 1] : 0;
+  }
+
   WatchEntry? entry(String mediaUrl) => entries.where((e) => e.media.url == mediaUrl).firstOrNull;
 
   void setWatched(MediaItem media, List<Episode> episodes, bool watched) {
@@ -387,10 +479,17 @@ class WatchHistory extends ChangeNotifier {
         if (old?.watched ?? false) continue;
         final d = (old?.duration ?? 0) > 1 ? old!.duration : (ep.duration > 0 ? ep.duration : 1.0);
         final at = old != null && old.position > 10 ? old.position : null;
-        progress[k] = EpisodeProgress(position: d, duration: d, updated: nowRef(), resume: at);
+        // The first time counts as watched once; a mark over a viewing begun again adds none.
+        progress[k] =
+            EpisodeProgress(position: d, duration: d, updated: nowRef(), resume: at, times: max(old?.viewings ?? 0, 1), parts: 0);
       } else if (old?.resume != null && old!.duration > 1) {
         // Unmarked by hand: back to where playback really stopped.
-        progress[k] = EpisodeProgress(position: old.resume!, duration: old.duration, updated: nowRef());
+        progress[k] =
+            EpisodeProgress(position: old.resume!, duration: old.duration, updated: nowRef(), times: max(old.viewings - 1, 0));
+      } else if (old != null && old.viewings - (old.watched ? 1 : 0) > 0) {
+        // Watched before too: only this time is taken back (or begun again), not the count.
+        progress[k] = EpisodeProgress(
+            position: 0, duration: old.duration, updated: nowRef(), times: old.viewings - (old.watched ? 1 : 0), parts: 0);
       } else {
         progress.remove(k);
         Tombstones.mark('p:$k');
@@ -404,7 +503,12 @@ class WatchHistory extends ChangeNotifier {
 
   double watchedSeconds([String? mediaUrl]) => progress.entries
       .where((e) => mediaUrl == null || e.key.startsWith('$mediaUrl#'))
-      .fold(0.0, (a, e) => a + (e.value.duration > 1 ? e.value.position.clamp(0, e.value.duration) : 0));
+      .fold(0.0, (a, e) {
+        final v = e.value;
+        if (v.duration <= 1) return a;
+        // Every whole viewing, and the one under way.
+        return a + v.viewings * v.duration + (v.watched && v.viewings > 0 ? 0 : v.position.clamp(0, v.duration));
+      });
 
   void remove(WatchEntry entry) {
     entries.removeWhere((e) => e.id == entry.id);

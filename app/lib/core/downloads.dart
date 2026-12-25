@@ -300,13 +300,16 @@ class DownloadCenter extends ChangeNotifier {
     _pump();
   }
 
+  /// One ACDN download at a time: its player holds one session.
+  bool get _acdnRunning => items.any((i) => i.provider == Provider.alloha && _running.containsKey(i.id));
+
   void _pump() {
     // Two self-check copies (AutoTest) share these downloads: neither starts any.
     if (Platform.environment['VZOR_AUTOTEST'] != null) return;
     for (final i in items) {
       if (_running.length >= maxParallel) break;
       if (i.state != DownloadState.queued || _running.containsKey(i.id)) continue;
-      if (acdnPlaying && i.provider == Provider.alloha) continue;
+      if (i.provider == Provider.alloha && (acdnPlaying || _acdnRunning)) continue;
       i.state = DownloadState.downloading;
       final job = _Job();
       _running[i.id] = job;
@@ -398,7 +401,14 @@ class DownloadCenter extends ChangeNotifier {
         // What it really is: the quality asked may not exist here.
         i.height = h;
         Diag.log('download', 'acdn-link', {'height': h, 'dub': dub.name});
-        return _Link(url, h2, pieces: true);
+        // ACDN gives pieces only to its own player, while that says it is watching and where: got
+        // by the app itself they were refused from the third one on (403, 24.12).
+        final job = _running[i.id];
+        AllohaClient.height = '$h';
+        AllohaClient.position = () => Duration(seconds: job?.seconds ?? 0);
+        AllohaClient.startReports();
+        job?.acdn = AllohaClient.session;
+        return _Link(url, h2, pieces: true, viaAcdn: true);
       }
       final vs = dub.variants.where((v) => v.mp4 != null).toList();
       if (vs.isEmpty) return null;
@@ -454,7 +464,10 @@ class DownloadCenter extends ChangeNotifier {
       i.error = null;
       final link = await _resolve(i);
       if (job.cancelled) return;
-      if (link == null) return _fail(i, i.error ?? 'Не удалось получить ссылку на файл');
+      if (link == null) {
+        if (_yield(i)) return;
+        return _fail(i, i.error ?? 'Не удалось получить ссылку на файл');
+      }
       job.note = null;
       final ok = link.pieces ? await _runPieces(i, job, client, link) : await _runFile(i, job, client, link);
       if (job.cancelled || !ok) return;
@@ -466,9 +479,10 @@ class DownloadCenter extends ChangeNotifier {
       i.written = i.total;
       Diag.log('download', 'done', {'provider': i.provider.name, 'bytes': i.total});
     } catch (e) {
-      if (!job.cancelled) _fail(i, 'Не скачалось: ${_say(e)}');
+      if (!job.cancelled && !_yield(i)) _fail(i, 'Не скачалось: ${_say(e)}');
     } finally {
       client.close(force: true);
+      unawaited(AllohaClient.closeSession(job.acdn));
       final t = _torrents.remove(i.id);
       if (t != null) TorrentAuto.close(t);
       if (_running[i.id] == job) _running.remove(i.id);
@@ -477,6 +491,15 @@ class DownloadCenter extends ChangeNotifier {
         _pump();
       }
     }
+  }
+
+  /// The player took ACDN's session: the download goes back to the queue and on from where it
+  /// stopped once ACDN is free.
+  bool _yield(DownloadItem i) {
+    if (!acdnPlaying || i.provider != Provider.alloha) return false;
+    i.state = DownloadState.queued;
+    Diag.log('download', 'waits-for-player', {'bytes': i.written});
+    return true;
   }
 
   /// A torrent download: the release and file the player would take (the quality asked first),
@@ -627,7 +650,7 @@ class DownloadCenter extends ChangeNotifier {
       raf.truncateSync(bytes);
       raf.setPositionSync(bytes);
       if (done == 0 && list.init != null) {
-        raf.writeFromSync(await _piece(client, list.init!, link.headers));
+        raf.writeFromSync(await _piece(client, list.init!, link));
         bytes = raf.positionSync();
       }
       final total = list.pieces.length;
@@ -638,8 +661,10 @@ class DownloadCenter extends ChangeNotifier {
       var failures = 0;
       Diag.log('download', 'pieces', {'count': total, 'from': done, 'init': list.init != null, 'seconds': seconds.round()});
       while (done < total && !job.cancelled) {
+        job.seconds = secondsDone().round();
+        if (_yield(i)) return false;
         // A few pieces at once; written in order.
-        final batch = [for (var k = done; k < min(done + 4, total); k++) _piece(client, list.pieces[k], link.headers)];
+        final batch = [for (var k = done; k < min(done + 4, total); k++) _piece(client, list.pieces[k], link)];
         // A later piece failing while an earlier one is awaited is not an unhandled error.
         for (final f in batch) {
           unawaited(f.then((_) {}, onError: (_) {}));
@@ -710,9 +735,10 @@ class DownloadCenter extends ChangeNotifier {
   }
 
   /// One piece of a stream, whole; a piece that stops coming counts as failed.
-  static Future<List<int>> _piece(HttpClient client, _Piece p, Map<String, String> headers) async {
+  static Future<List<int>> _piece(HttpClient client, _Piece p, _Link link) async {
     final sounds = p.sounds;
-    if (sounds == null) return _fetch(client, p, headers);
+    final headers = link.headers;
+    if (sounds == null) return link.viaAcdn && p.length == null ? _viaAcdn(p.url) : _fetch(client, p, headers);
     Future<List<int>> sound(_Piece s) {
       final had = s.bytes;
       if (had != null) return had;
@@ -722,6 +748,13 @@ class DownloadCenter extends ChangeNotifier {
     }
     final got = await Future.wait([_fetch(client, p, headers), for (final s in sounds) sound(s)]);
     return TsJoin.merge(got.first, got.sublist(1), p.from, p.to);
+  }
+
+  static Future<List<int>> _viaAcdn(Uri url) async {
+    final r = await AllohaClient.fetchPiece('$url');
+    if (r == null) throw const HttpException('плеер ACDN не ответил');
+    if (r.status != 200 || r.bytes.isEmpty) throw HttpException('HTTP ${r.status}');
+    return r.bytes;
   }
 
   static Future<List<int>> _fetch(HttpClient client, _Piece p, Map<String, String> headers) async {
@@ -779,6 +812,10 @@ class _Job {
   double speed = 0;
   String? note;
 
+  /// How far into the film the download is, for the reports to ACDN; and ACDN's session it opened.
+  int seconds = 0;
+  Object? acdn;
+
   void cancel() {
     cancelled = true;
     client?.close(force: true);
@@ -787,7 +824,10 @@ class _Job {
 
 /// Where a download comes from: a file, or a stream in pieces ([pieces], HLS).
 class _Link {
-  _Link(this.url, this.headers, {this.pieces = false, this.audio});
+  _Link(this.url, this.headers, {this.pieces = false, this.audio, this.viaAcdn = false});
+
+  /// The lists and pieces come through ACDN's own player ([AllohaClient.fetchPiece]).
+  final bool viaAcdn;
   final String url;
   final Map<String, String> headers;
   final bool pieces;
@@ -867,7 +907,16 @@ class _Hls {
   }
 
   static Future<_Hls> _load(_Link link) async {
-    var r = await Net.get(link.url, headers: link.headers);
+    Future<({int status, String body, Uri url})> get(String u) async {
+      if (link.viaAcdn) {
+        final r = await AllohaClient.fetchPiece(u);
+        return (status: r?.status ?? 0, body: utf8.decode(r?.bytes ?? const [], allowMalformed: true), url: Uri.parse(u));
+      }
+      final r = await Net.get(u, headers: link.headers);
+      return (status: r.status, body: r.body, url: r.url);
+    }
+
+    var r = await get(link.url);
     if (r.status != 200 || !r.body.contains('#EXTM3U')) throw HttpException('список частей: HTTP ${r.status}');
     var base = r.url;
     // A master list: the best of its versions (ACDN gives one per quality).
@@ -891,7 +940,7 @@ class _Hls {
       }
       if (best == null) throw const HttpException('пустой список частей');
       final u = base.resolve(best).toString();
-      r = await Net.get(u, headers: link.headers);
+      r = await get(u);
       if (r.status != 200 || !r.body.contains('#EXTM3U')) throw HttpException('список частей: HTTP ${r.status}');
       base = r.url;
     }

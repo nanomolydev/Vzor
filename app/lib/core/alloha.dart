@@ -445,6 +445,14 @@ class AllohaClient {
     Diag.log('alloha', 'report', {'type': type, 'sec': t, 'key': live.containsKey('Accepts-Controls')});
   }
 
+  /// ACDN's player open now (null: none), to tell whose it is.
+  static Object? get session => _liveController;
+
+  /// Closes the session [s] unless another one was opened since.
+  static Future<void> closeSession(Object? s) async {
+    if (s != null && identical(s, _liveController)) await closeWebView();
+  }
+
   /// Disposes the live WebView (called when ACDN is no longer playing or the player closes).
   static Future<void> closeWebView() async {
     _beat?.cancel();
@@ -464,13 +472,13 @@ class AllohaClient {
   /// returns the body of its links request and keeps the WebView alive for MediaProxy to use.
   static Future<String> _fromPlayer(String url) async {
     if (!SiteClient.hasWebView) throw SiteError.noStream;
-    // Close any previously-open live view before creating a new one.
-    await closeWebView();
     while (_busy != null) {
       await _busy;
     }
     final done = Completer<void>();
     _busy = done.future;
+    // Any live view of before is closed (after the wait: the load waited for leaves one too).
+    await closeWebView();
     final gotJson = Completer<String>();
     InAppWebViewController? capturedController;
     HeadlessInAppWebView? view;

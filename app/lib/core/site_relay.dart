@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'account.dart' show Supabase;
 import 'diag.dart';
 import 'library.dart' show DiskStore;
+import 'loopback.dart';
 
 /// The film site through a server of ours outside Russia, when the site can't be reached straight.
 ///
@@ -368,11 +369,41 @@ r8+L
 
   Future<void> _listen() async {
     if (_server != null) return;
-    final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    ServerSocket s;
+    try {
+      // The port it had before, if any: the web views and open clients know that one.
+      s = await ServerSocket.bind(InternetAddress.loopbackIPv4, _port ?? 0);
+    } on SocketException {
+      s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    }
     _server = s;
     _port = s.port;
-    s.listen(_serve);
+    s.listen(_serve, onError: (Object e) => Diag.log('relay', 'server-error', {'error': '$e'}));
     Diag.log('relay', 'listening', {'port': _port});
+    if (!_watching) {
+      _watching = true;
+      Loopback.onResume(revive);
+    }
+  }
+
+  bool _watching = false;
+
+  /// Back from the background on an iPhone: listening again when iOS took the socket (see
+  /// [Loopback]); on another port the web views are told the new one.
+  Future<void> revive() async {
+    final s = _server, was = _port;
+    if (s == null || was == null || await Loopback.alive(was) || !identical(s, _server)) return;
+    Diag.log('relay', 'server-lost', {'port': was});
+    _server = null;
+    try {
+      await s.close();
+    } catch (_) {}
+    try {
+      await _listen();
+      if (_port != was && _proxied == true) await _webViews(true);
+    } catch (e) {
+      Diag.log('relay', 'server-failed', {'error': '$e'});
+    }
   }
 
   /// One client of the local proxy: its CONNECT line, then a tunnel (the site) or a straight

@@ -38,6 +38,7 @@ import 'ui/library_screen.dart';
 import 'ui/settings_screen.dart';
 import 'ui/splash.dart';
 import 'ui/web_player.dart';
+import 'ui/tv_focus.dart';
 import 'ui/widgets.dart';
 
 Future<void> main(List<String> args) async {
@@ -312,39 +313,15 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         ),
       );
 
-  /// Where Right from the rail lands in a tab: the control last used on its top screen, else the
-  /// one nearest the top left corner. Worked out from the tree: a focus request takes effect only
-  /// after the key is handled, so looking at where the focus went saw the rail still focused, and
-  /// "Моё" was left with no frame and arrows that did nothing (19.12 and again 20.12).
-  static FocusNode? _landing(FocusNode nav) {
-    var s = nav;
-    while (true) {
-      final f = s is FocusScopeNode ? (s.focusedChild ?? s.children.whereType<FocusScopeNode>().lastOrNull) : null;
-      if (f is! FocusScopeNode) break;
-      s = f;
-    }
-    final last = s is FocusScopeNode ? s.focusedChild : null;
-    if (last != null && last is! FocusScopeNode && last.canRequestFocus && last.context?.mounted == true) return last;
-    final all = [
-      for (final n in s.traversalDescendants)
-        if (n is! FocusScopeNode && n.canRequestFocus && n.context?.mounted == true && n.rect.width > 4) n
-    ];
-    if (all.isEmpty) return null;
-    // From the screen's own corner (the rail is left of it).
-    final box = s.context?.findRenderObject();
-    final o = box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
-    double d(FocusNode n) => (n.rect.left - o.dx) + (n.rect.top - o.dy);
-    all.sort((a, b) => d(a).compareTo(d(b)));
-    return all.first;
-  }
-
   /// Left at the left edge of a screen goes to the rail; Right in the rail goes back to the tab.
   KeyEventResult _edgeKey(KeyEvent e, {required bool left}) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
     final want = left ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight;
     if (e.logicalKey != want) return KeyEventResult.ignored;
     final f = FocusManager.instance.primaryFocus;
-    if (f != null && f.focusInDirection(left ? TraversalDirection.left : TraversalDirection.right)) {
+    // With nothing chosen yet (the home page just opened) a direction means "the furthest control
+    // that way": Left jumped to the right edge instead of the rail (25.12).
+    if (left && f != null && f is! FocusScopeNode && f.focusInDirection(TraversalDirection.left)) {
       return KeyEventResult.handled;
     }
     if (left) {
@@ -353,7 +330,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     } else {
       final scope = keys[tab].currentState?.focusNode;
       if (scope == null) return KeyEventResult.ignored;
-      (_landing(scope) ?? scope).requestFocus();
+      (tvLanding(scope) ?? scope).requestFocus();
     }
     return KeyEventResult.handled;
   }

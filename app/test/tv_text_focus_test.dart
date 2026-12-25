@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vzor/core/account.dart';
 import 'package:vzor/ui/library_screen.dart';
 import 'package:vzor/ui/player_host.dart';
+import 'package:vzor/ui/tv_focus.dart';
 import 'package:vzor/ui/widgets.dart';
 
 void main() {
@@ -32,20 +33,26 @@ void main() {
         await t.pump();
       }
       expect(node(t, fields.at(0)).hasFocus, isTrue);
+      expect(t.testTextInput.isVisible, isFalse); // the arrows only pass over it
+      await t.sendKeyEvent(LogicalKeyboardKey.select);
+      await t.pump();
+      expect(t.testTextInput.isVisible, isTrue);
       await t.testTextInput.receiveAction(action);
       await t.pumpAndSettle();
       expect(node(t, fields.at(1)).hasFocus, isTrue);
+      expect(t.testTextInput.isVisible, isTrue);
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
       expect(find.textContaining('Проверь почту'), findsOneWidget);
       expect(on(t, 'Войти'), isTrue);
-      // And back by the arrows.
+      // And back by the arrows, the keyboard staying closed.
       await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await t.pumpAndSettle();
       expect(node(t, fields.at(1)).hasFocus, isTrue);
       await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await t.pumpAndSettle();
       expect(node(t, fields.at(0)).hasFocus, isTrue);
+      expect(t.testTextInput.isVisible, isFalse);
     });
   }
 
@@ -57,6 +64,41 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(TextField), findsNWidgets(3));
     expect(on(t, 'У меня уже есть аккаунт'), isTrue);
+  });
+
+  testWidgets('from the rail into a tab with a page open: that page, not the one under it', (t) async {
+    final nav = GlobalKey<NavigatorState>();
+    final rail = FocusNode();
+    Widget button(String s) => TextButton(onPressed: () {}, child: Text(s));
+    FocusNode of(String s) => Focus.of(t.element(find.text(s)));
+    await t.pumpWidget(app(Row(children: [
+      Focus(focusNode: rail, child: const SizedBox(width: 50, height: 50)),
+      Expanded(
+        child: Navigator(
+          key: nav,
+          onGenerateRoute: (_) => MaterialPageRoute(
+              builder: (_) => Material(child: Align(alignment: Alignment.topLeft, child: button('Под')))),
+        ),
+      ),
+    ])));
+    of('Под').requestFocus();
+    await t.pump();
+    nav.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => Material(
+              child: Column(children: [const SizedBox(height: 100), button('Верхняя'), button('Нижняя')]),
+            )));
+    await t.pumpAndSettle();
+    rail.requestFocus();
+    await t.pump();
+    expect(tvLanding(nav.currentState!.focusNode), of('Верхняя'));
+    of('Нижняя').requestFocus();
+    await t.pump();
+    rail.requestFocus();
+    await t.pump();
+    expect(tvLanding(nav.currentState!.focusNode), of('Нижняя'));
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(tvLanding(nav.currentState!.focusNode), of('Под'));
   });
 
   testWidgets('a field at the bottom goes on to the button beside it', (t) async {

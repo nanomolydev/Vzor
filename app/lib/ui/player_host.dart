@@ -8,6 +8,7 @@ import '../core/party.dart';
 import '../core/pip.dart';
 import '../main.dart' show navKey;
 import 'party_ui.dart' show PartyLoader;
+import 'tv_focus.dart';
 import 'widgets.dart' show Orientation2;
 
 /// The player lives above the whole app: full screen, or a small window in the corner that keeps
@@ -67,12 +68,24 @@ class PlayerHostState extends State<PlayerHost> {
 
   FocusNode? _focused;
 
+  static const _arrows = [
+    LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+  ];
+
   /// On a TV the keyboard's OK goes on to what is under the field. Flutter takes the focus off the
   /// field then and leaves it nowhere, so the next Down began from the top of the page: after the
   /// e-mail the password could never be reached (25.12).
   void _focusChanged() {
     final was = _focused, now = FocusManager.instance.primaryFocus;
     _focused = now;
+    // A field the arrows came to waits for OK: its keyboard opened at once and took the next arrow
+    // for itself, so from the bottom of a form the first field couldn't be reached (25.12).
+    if (Orientation2.tv && focusedField() != null && _arrows.any(HardwareKeyboard.instance.isLogicalKeyPressed)) {
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    }
     if (!Orientation2.tv || was == null || now is! FocusScopeNode || was.enclosingScope != now) return;
     final c = was.context;
     if (c == null || !c.mounted || !was.canRequestFocus || c.findAncestorWidgetOfExactType<EditableText>() == null) return;
@@ -244,12 +257,19 @@ class PlayerHostState extends State<PlayerHost> {
     // so the password under the e-mail and the 18+ checkbox couldn't be reached (20.12). Nearer the
     // fields than the app's own text shortcuts, so it is asked first; ignoreTextFields: false, or the
     // field's own focus action does nothing.
-    return Orientation2.tv ? Shortcuts(shortcuts: _tvTextKeys, child: stack) : stack;
+    if (!Orientation2.tv) return stack;
+    return Actions(
+      actions: {TvKeyboardIntent: TvKeyboardAction()},
+      child: Shortcuts(shortcuts: _tvTextKeys, child: stack),
+    );
   }
 
   static const _tvTextKeys = <ShortcutActivator, Intent>{
     SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down, ignoreTextFields: false),
     SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up, ignoreTextFields: false),
+    SingleActivator(LogicalKeyboardKey.select): TvKeyboardIntent(),
+    SingleActivator(LogicalKeyboardKey.enter): TvKeyboardIntent(),
+    SingleActivator(LogicalKeyboardKey.numpadEnter): TvKeyboardIntent(),
   };
 }
 

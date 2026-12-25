@@ -704,7 +704,7 @@ class DownloadCenter extends ChangeNotifier {
             bytes += data.length;
             i.written = bytes;
             failures = 0;
-            if (!link.viaAcdn) job.note = null;
+            job.note = null;
             // The size of the whole from the part done so far.
             final sd = secondsDone();
             i.total = sd > 0 && seconds > 0 ? max(bytes, (bytes * seconds / sd).round()) : 0;
@@ -715,7 +715,7 @@ class DownloadCenter extends ChangeNotifier {
             }
           }
           if (link.viaAcdn) {
-            job.note = 'ACDN отдаёт со скоростью просмотра, ещё ${max(1, ((seconds - secondsDone()) / 60).round())} мин';
+            job.left = Duration(seconds: (seconds - secondsDone()).round());
             final until = began.add(Duration(milliseconds: (list.pieces[done - 1].seconds * 1000).round()));
             while (!job.cancelled && !acdnPlaying && DateTime.now().isBefore(until)) {
               await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -825,6 +825,20 @@ class DownloadCenter extends ChangeNotifier {
 
   double speed(String id) => _running[id]?.speed ?? 0;
 
+  /// About how long [i] still takes, null while not known.
+  Duration? left(DownloadItem i) {
+    final job = _running[i.id];
+    if (job == null || i.total <= i.written) return null;
+    return job.left ?? (job.speed > 0 ? Duration(seconds: ((i.total - i.written) / job.speed).round()) : null);
+  }
+
+  /// "осталось 1 ч 46 мин".
+  static String leftText(Duration d) {
+    if (d.inSeconds < 60) return 'осталось меньше минуты';
+    final m = (d.inSeconds / 60).round();
+    return 'осталось ${[if (m >= 60) '${m ~/ 60} ч', if (m % 60 > 0) '${m % 60} мин'].join(' ')}';
+  }
+
   /// What a running download is doing besides downloading (getting the link, trying again).
   String? note(String id) => _running[id]?.note;
 
@@ -846,6 +860,9 @@ class _Job {
   HttpClient? client;
   double speed = 0;
   String? note;
+
+  /// The time still to go where the speed is set by the film's length (ACDN), not by the network.
+  Duration? left;
 
   /// How far into the film the download is, for the reports to ACDN; and ACDN's session it opened.
   int seconds = 0;

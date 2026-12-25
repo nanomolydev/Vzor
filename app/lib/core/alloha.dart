@@ -209,10 +209,12 @@ class AllohaClient {
       // links were asked for without the key and every copy answered 403, while the site played.
       final asked = DateTime.now();
       final c = _liveController;
-      while (!_edge && identical(c, _liveController) && Diag.ms(asked) < 12000) {
+      // No session offered with the links (a film ACDN closed for a while after it was read too
+      // fast, 25.12): no key will come, the 12 s were waited for nothing.
+      while (!_edge && _offered && identical(c, _liveController) && Diag.ms(asked) < 12000) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      Diag.log('alloha', 'key-wait', {'ms': Diag.ms(asked), 'key': _edge});
+      Diag.log('alloha', 'key-wait', {'ms': Diag.ms(asked), 'key': _edge, 'offered': _offered});
       final tried = <String>[];
       for (final m in mirrors) {
         final r = await fetchViaPlayer(m);
@@ -255,8 +257,10 @@ class AllohaClient {
       // The link refused (short-lived): tried by hand from elsewhere it tells an address ban from a bad link.
       'url': mirrors.firstOrNull,
     });
-    // 403 from every mirror and browser name: the server refuses this address (a VPN, as a rule).
-    throw tried.every((t) => t == '403') ? SiteError.refused : SiteError.noStream;
+    // 403 from every mirror and browser name: the server refuses this address (a VPN, as a rule);
+    // with no session offered it is this film alone, the others play.
+    if (!tried.every((t) => t == '403')) throw SiteError.noStream;
+    throw _offered ? SiteError.refused : SiteError.filmClosed;
   }
 
   /// The browser name ACDN sees, the same for the hidden player that asks for the links and for
@@ -290,6 +294,9 @@ class AllohaClient {
   /// through it (same network path/cookies as the player iframe, avoids Dart-vs-WKWebView
   /// routing differences that cause 403 on some setups).
   static HeadlessInAppWebView? _liveView;
+
+  /// Whether the links came with the address of a session (pnr).
+  static var _offered = true;
   static InAppWebViewController? _liveController;
 
   /// Fetches an HLS playlist URL through the live WebView (if one is open), so the request
@@ -634,7 +641,7 @@ class AllohaClient {
           c.addJavaScriptHandler(
             handlerName: 'vzorAcdnWs',
             callback: (args) {
-              Diag.log('alloha', 'ws', {'what': args.firstOrNull, 'data': args.length > 1 ? args[1] : null});
+              Diag.log('alloha', 'ws', {'what': args.isEmpty ? null : args[0], 'data': args.length > 1 ? args[1] : null});
               return null;
             },
           );
@@ -685,6 +692,7 @@ class AllohaClient {
       // working() makes a single request through it, same network path as the ACDN iframe.
       _liveView = view;
       _liveController = capturedController;
+      _offered = json.contains('"pnr"');
       view = null; // don't dispose in finally
       return json;
     } finally {

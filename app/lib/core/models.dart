@@ -302,6 +302,7 @@ class SiteError implements Exception {
   static const noStream = SiteError('Ни один плеер сейчас не отдаёт видео');
   static const blocked = SiteError('Сайт не пропускает запрос');
   static const refused = SiteError('Плеер не пускает запрос. Если включён VPN, выключи его или пусти через него сайты плееров напрямую');
+  static const filmClosed = SiteError('ACDN на время закрыл этот фильм. Попробуй позже или выбери другой плеер');
   static const challenge = SiteError('Сайт просит проверку, что ты не робот');
   static const needWebKit = SiteError(
       'Сайт просит проверку, что ты не робот, а для неё на Linux нужен WebKitGTK. Поставь его (Ubuntu, Mint, Debian: sudo apt install libwebkit2gtk-4.1-0) и перезапусти Vzor.');

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import 'line_meter.dart';
 import 'diag.dart';
 import 'models.dart';
 import 'net.dart';
@@ -325,9 +326,11 @@ class AllohaClient {
   /// [url] fetched by ACDN's own player in the hidden WebView: ACDN answers a program (the app's
   /// HTTP, curl) for some 20 s and then refuses it, a browser it serves. Null when the WebView is
   /// gone or did not answer.
-  static Future<({int status, String type, Uint8List bytes})?> fetchViaPlayer(String url) async {
-    // Now and then one request hangs for some 12 s while the next ones take 1-2 s: when the first
-    // has not answered in 4 s the same piece is asked for again, the first answer is taken.
+  static Future<({int status, String type, Uint8List bytes})?> fetchViaPlayer(String url, [_Pull? pull]) async {
+    // Now and then one request hangs for some 12 s while the next ones take 1-2 s: when nothing of
+    // the first has come in 4 s the same piece is asked for again. The one that begins to come is
+    // kept and the other let go: on a slow line both came at half the speed, and neither in time.
+    final p = pull ?? _Pull(url);
     final done = Completer<({int status, String type, Uint8List bytes})?>();
     var asked = 1, failed = 0;
     void got(({int status, String type, Uint8List bytes})? r) {
@@ -335,13 +338,21 @@ class AllohaClient {
       if (r != null) return done.complete(r);
       if (++failed == asked) done.complete(null);
     }
+    var moving = false;
+    void moved(int id) {
+      if (moving) return;
+      moving = true;
+      for (final other in p.ids.toList()) {
+        if (other != id) _stopFetch(other, 0);
+      }
+    }
     final timer = Timer(const Duration(seconds: 4), () {
-      if (done.isCompleted) return;
+      if (done.isCompleted || moving || p.dropped) return;
       Diag.log('alloha', 'slow', {'file': Uri.parse(url).pathSegments.lastOrNull});
       asked++;
-      _fetchOnce(url).then(got);
+      _fetchOnce(url, p, moved).then(got);
     });
-    _fetchOnce(url).then(got);
+    _fetchOnce(url, p, moved).then(got);
     return done.future.whenComplete(timer.cancel);
   }
 
@@ -350,8 +361,45 @@ class AllohaClient {
   /// had the film opened anew ("связь пропала", a flicker) with 20 s of it still in hand.
   static Future<({int status, String type, Uint8List bytes})?> fetchPiece(String url) {
     final c = _liveController;
-    return retried(() => fetchViaPlayer(url), _renewKey,
-        live: () => c != null && identical(c, _liveController), name: Uri.parse(url).pathSegments.lastOrNull);
+    final p = _Pull(url);
+    _pulls.add(p);
+    return retried(() => fetchViaPlayer(url, p), _renewKey,
+            live: () => !p.dropped && c != null && identical(c, _liveController),
+            name: Uri.parse(url).pathSegments.lastOrNull)
+        .whenComplete(() => _pulls.remove(p));
+  }
+
+  static final _pulls = <_Pull>{};
+
+  /// How fast the pieces come (see [LineMeter]).
+  static final meter = LineMeter();
+
+  /// The line keeps up with the quality playing, with room to spare. A piece is 4 s of film.
+  static bool get roomy {
+    final r = meter.rate(), s = meter.piece;
+    return r == null || s == null || r > s / 4 * 1.5;
+  }
+
+  /// Lets go of pieces no one waits for any more ([url], or all): on a slow line they took the
+  /// speed from the ones that are waited for. Answered with 499.
+  static void drop([String? url]) {
+    for (final p in _pulls.toList()) {
+      if (url != null && p.url != url) continue;
+      p.dropped = true;
+      for (final id in p.ids.toList()) {
+        _stopFetch(id, 499);
+      }
+    }
+  }
+
+  static void _stopFetch(int id, int status) {
+    _fetches.remove(id)?.complete((status: status, type: '', bytes: Uint8List(0)));
+    _liveController
+        ?.evaluateJavascript(
+          source: "(function(){var f=document.querySelector('iframe');"
+              "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorStop:$id},'*');})()",
+        )
+        .catchError((_) => null);
   }
 
   /// [fetch] again after a refusal or a lost answer, each time after [renew]: three times at most,
@@ -396,25 +444,55 @@ class AllohaClient {
       }()
           .whenComplete(() => _renewing = null);
 
-  static Future<({int status, String type, Uint8List bytes})?> _fetchOnce(String url) async {
+  static Future<({int status, String type, Uint8List bytes})?> _fetchOnce(
+      String url, _Pull pull, void Function(int id) moved) async {
     final c = _liveController;
     if (c == null) return null;
     final id = ++_fetchId;
     final w = Completer<({int status, String type, Uint8List bytes})>();
     _fetches[id] = w;
+    pull.ids.add(id);
+    // Given up when nothing comes for a while, not after a set time: a 2.5 MB piece on a slow line
+    // was thrown away at 30 s nearly whole and begun again, for ever (25.12, a VPN of 100 KB/s).
+    Timer? idle;
+    void wait(int seconds) {
+      idle?.cancel();
+      idle = Timer(Duration(seconds: seconds), () => _stopFetch(id, 0));
+    }
+    wait(30);
+    var had = 0;
+    final piece = url.contains('/seg-');
+    _progress[id] = (got, total) {
+      if (got > had) {
+        if (piece) {
+          if (had == 0 && total > 0) meter.size(total);
+          meter.add(got - had);
+        }
+        had = got;
+        wait(15);
+        moved(id);
+      }
+    };
+    if (piece) meter.begin();
     try {
       await c.evaluateJavascript(
         source: "(function(){var f=document.querySelector('iframe');"
             "if(f&&f.contentWindow)f.contentWindow.postMessage({vzorFetch:{id:$id,url:${jsonEncode(url)}}},'*');})()",
       );
-      final r = await w.future.timeout(const Duration(seconds: 30));
+      final r = await w.future;
       return r.status == 0 ? null : r;
     } catch (_) {
       return null;
     } finally {
+      idle?.cancel();
       _fetches.remove(id);
+      _progress.remove(id);
+      pull.ids.remove(id);
+      if (piece) meter.end();
     }
   }
+
+  static final _progress = <int, void Function(int got, int total)>{};
 
   /// The headers ACDN's own player puts into its stream requests (see the hook in [_fromPlayer]).
   static final live = <String, String>{};
@@ -465,6 +543,7 @@ class AllohaClient {
     _beat?.cancel();
     _beat = null;
     position = null;
+    drop();
     live.clear();
     _edge = false;
     final v = _liveView;
@@ -567,19 +646,44 @@ class AllohaClient {
   }
   // ACDN gives a stream piece only to a browser: the app's player gets them through this one
   // (see AllohaClient.fetchViaPlayer), with the headers ACDN's own player uses.
+  var pulls = {};
   window.addEventListener('message', function (e) {
+    var stop = e.data && e.data.vzorStop;
+    if (stop) { if (pulls[stop]) { pulls[stop].abort(); delete pulls[stop]; } return; }
     var q = e.data && e.data.vzorFetch;
     if (!q) return;
+    var ab = pulls[q.id] = new AbortController();
     var h = {};
     if (window.__vzorH.ac) h['Accepts-Controls'] = window.__vzorH.ac;
     if (window.__vzorH.au) h['Authorizations'] = window.__vzorH.au;
     function back(status, type, b64) {
+      delete pulls[q.id];
       try { window.flutter_inappwebview.callHandler('vzorAcdnBody', q.id, status, type, b64); } catch (er) {}
     }
-    fetch(q.url, {headers: h, credentials: 'omit'}).then(function (r) {
+    // The body as it comes, telling how much is here.
+    function body(r) {
+      if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+      var rd = r.body.getReader(), got = [], n = 0, told = 0, total = +(r.headers.get('content-length') || 0);
+      function step() {
+        return rd.read().then(function (x) {
+          if (!x.done) { got.push(x.value); n += x.value.length; }
+          var t = Date.now();
+          if (x.done || t - told > 300) {
+            told = t;
+            try { window.flutter_inappwebview.callHandler('vzorAcdnGot', q.id, n, total); } catch (er) {}
+          }
+          if (!x.done) return step();
+          var u = new Uint8Array(n), at = 0;
+          got.forEach(function (c) { u.set(c, at); at += c.length; });
+          return u;
+        });
+      }
+      return step();
+    }
+    fetch(q.url, {headers: h, credentials: 'omit', signal: ab.signal}).then(function (r) {
       var type = r.headers.get('content-type') || '';
-      return r.arrayBuffer().then(function (buf) {
-        var u = new Uint8Array(buf), parts = [];
+      return body(r).then(function (u) {
+        var parts = [];
         for (var i = 0; i < u.length; i += 0x8000) parts.push(String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)));
         back(r.status, type, btoa(parts.join('')));
       });
@@ -646,6 +750,15 @@ class AllohaClient {
             },
           );
           c.addJavaScriptHandler(
+            handlerName: 'vzorAcdnGot',
+            callback: (args) {
+              if (args.length >= 3 && args.every((a) => a is num)) {
+                _progress[(args[0] as num).toInt()]?.call((args[1] as num).toInt(), (args[2] as num).toInt());
+              }
+              return null;
+            },
+          );
+          c.addJavaScriptHandler(
             handlerName: 'vzorAcdnBody',
             callback: (args) {
               if (args.length >= 4 && args[0] is num) {
@@ -702,4 +815,12 @@ class AllohaClient {
       done.complete();
     }
   }
+}
+
+/// One piece asked for: its requests under way, and whether it's still wanted.
+class _Pull {
+  _Pull(this.url);
+  final String url;
+  final ids = <int>{};
+  var dropped = false;
 }

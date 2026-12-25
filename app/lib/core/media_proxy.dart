@@ -93,12 +93,32 @@ class MediaProxy {
   /// never waiting for one.
   static const _viaAheadCount = 5;
 
+  /// Whether the line has speed to spare (null: taken so). Without it only one piece is asked for
+  /// ahead, and those of a place the player left are let go through [acdnDrop].
+  bool Function()? acdnRoomy;
+  void Function(String url)? acdnDrop;
+
+  static int? _pieceNo(String url) => int.tryParse(RegExp(r'/seg-(\d+)-').firstMatch(url)?.group(1) ?? '');
+
+  /// The player asks for [url]: on a slow line the pieces of elsewhere are let go.
+  void _dropElsewhere(String url) {
+    final n = _pieceNo(url);
+    if (n == null || (acdnRoomy?.call() ?? true)) return;
+    for (final u in _viaAhead.keys.toList()) {
+      final k = _pieceNo(u);
+      if (k != null && k >= n && k <= n + _viaAheadCount) continue;
+      _viaAhead.remove(u);
+      acdnDrop?.call(u);
+    }
+  }
+
   void _readAhead(String url, Future<({int status, String type, Uint8List bytes})?> Function(String) fetch) {
     final m = RegExp(r'/seg-(\d+)-([^/?]*)').firstMatch(url);
     if (m == null) return;
     final n = int.parse(m.group(1)!);
     if (_viaAhead.length > 12) _viaAhead.clear();
-    for (var i = 1; i <= _viaAheadCount; i++) {
+    final count = acdnRoomy?.call() ?? true ? _viaAheadCount : 1;
+    for (var i = 1; i <= count; i++) {
       final next = url.replaceRange(m.start, m.end, '/seg-${n + i}-${m.group(2)}');
       if (_viaAhead.containsKey(next) || _kept.containsKey(next)) continue;
       _viaAhead[next] = fetch(next);
@@ -282,6 +302,7 @@ class MediaProxy {
       if (gentle && whole && viaFetch != null) {
         var pending = _fetching[url];
         if (pending == null) {
+          _dropElsewhere(url);
           final f = pending = _viaAhead.remove(url) ?? viaFetch(url);
           _fetching[url] = f;
           f.whenComplete(() {

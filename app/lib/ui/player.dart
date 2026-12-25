@@ -14,6 +14,7 @@ import '../core/autotest.dart';
 import '../core/diag.dart';
 import '../core/models.dart';
 import '../core/kinoton_line.dart';
+import '../core/line_meter.dart';
 import '../core/net.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
@@ -211,6 +212,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// ACDN: the qualities its link for the playing episode and dub came in, highest first.
   List<int> _acdnHeights = const [];
   int? _acdnHeight;
+
+  /// ACDN: the quality the line keeps up with, found while it stood still, and when. Shared by the
+  /// players of this run for a while; a quality picked by hand ([_acdnPicked]) is kept as it is.
+  static (int, DateTime)? _acdnFits;
+  bool _acdnPicked = false;
+  int _acdnWaits = 0;
 
   /// Opening titles the playing stream marks (seconds, ACDN's skip marks), and the ones jumped over.
   List<(int, int)> _skips = const [];
@@ -1677,7 +1684,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _acdnTicks = 0;
 
   Future<void> _acdnWatch() async {
-    if (!mounted || !started || current?.provider != Provider.alloha) return;
+    if (!mounted || current?.provider != Provider.alloha || (current?.offline ?? true)) return;
+    // Still starting: the quality is lowered as soon as the line is known to be too slow for it.
+    if (!started) return _acdnLower();
     if (++_acdnTicks % 6 == 0) await _acdnState();
   }
 
@@ -1689,7 +1698,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final k in keys) {
       m[k] = await _prop(k);
     }
-    Diag.log('player', 'acdn-state', m);
+    final rate = AllohaClient.meter.rate(), piece = AllohaClient.meter.piece;
+    Diag.log('player', 'acdn-state', {...m, 'rate': rate?.round(), 'piece': piece?.round()});
+    // Stands still for want of film though it comes: the quality is more than the line gives.
+    final waits = player.state.playing && (m['paused-for-cache'] == 'yes' || m['seeking'] == 'yes');
+    _acdnWaits = waits ? _acdnWaits + 1 : 0;
+    if (_acdnWaits >= 2) _acdnLower();
+  }
+
+  /// ACDN: another, lower quality when the line does not keep up with the playing one.
+  void _acdnLower() {
+    final rate = AllohaClient.meter.rate(), piece = AllohaClient.meter.piece, now = _acdnHeight;
+    if (_acdnPicked || now == null || rate == null || piece == null || rate > piece / 4 * 1.2) return;
+    final h = LineMeter.fitting(_acdnHeights, now, piece / 4, rate);
+    if (h == null || !mounted) return;
+    _acdnWaits = 0;
+    _acdnFits = (h, DateTime.now());
+    Diag.log('player', 'acdn-lower', {'from': now, 'to': h, 'rate': rate.round(), 'piece': piece.round()});
+    _notice('Интернет сейчас ${(rate * 8 / 1e6).toStringAsFixed(1).replaceFirst('.', ',')} Мбит/с, ${now}p не успевает: включаю ${h}p');
+    final at = _placeNow > player.state.position ? _placeNow : player.state.position;
+    // The old stream is let go of first: its refused pieces read as "the player doesn't answer".
+    _inPlayer = null;
+    unawaited(_openOption(at: at > Duration.zero ? at : null, quiet: true));
+    unawaited(player.stop());
+    AllohaClient.drop();
+    setState(() => status = 'Включаю ${h}p…');
   }
 
   /// Seeks show up as a jump in position much bigger than the time that passed.
@@ -2502,7 +2535,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         DownloadCenter.acdnPlaying = true;
         final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: !quiet);
         if (!mounted || ep != episode || current != o) return;
-        final cap = preferredHeight ?? 1080;
+        final fits = _acdnFits;
+        var cap = preferredHeight ?? 1080;
+        if (!_acdnPicked && fits != null && DateTime.now().difference(fits.$2) < const Duration(minutes: 15)) {
+          cap = min(cap, fits.$1);
+        }
+        AllohaClient.meter.reset();
         final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
         final h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
         AllohaClient.height = '$h';
@@ -2589,8 +2627,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         MediaProxy.shared.acdnPlaylistFetch = AllohaClient.fetchPlaylistViaWebView;
         MediaProxy.shared.gentleExtra = () => AllohaClient.live;
         MediaProxy.shared.acdnFetch = AllohaClient.fetchPiece;
+        MediaProxy.shared.acdnRoomy = () => AllohaClient.roomy;
+        MediaProxy.shared.acdnDrop = AllohaClient.drop;
         AllohaClient.position = () => player.state.position;
         AllohaClient.startReports();
+        AllohaClient.meter.reset(); // the last stream's late pieces are not this quality's
         DownloadCenter.acdnPlaying = true;
         // Its pieces one by one (MediaProxy.edl): jumps then stay in the same file.
         url = await MediaProxy.shared.edl(url, Directory.systemTemp.path) ?? url;
@@ -2997,6 +3038,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             for (final h in _acdnHeights) {
               children.add(item('${h}p', h == _acdnHeight, () {
                 preferredHeight = h;
+                _acdnPicked = true;
+                AllohaClient.drop();
                 _acdn(o.dub);
               }));
             }

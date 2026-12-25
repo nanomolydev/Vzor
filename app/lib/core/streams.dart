@@ -521,7 +521,7 @@ class KinotonClient {
         variants.add(StreamVariant(height: h, hls: hls, mp4: urls.where((u) => !u.contains('.m3u8')).firstOrNull));
       }
       variants.sort((a, b) => b.height.compareTo(a.height));
-      if (variants.isNotEmpty) out.add(Dub(name: name, variants: variants));
+      if (variants.isNotEmpty) out.add(Dub(name: name, variants: variants, key: item['download'] is String ? item['download'] as String : null));
     }
     return out;
   }

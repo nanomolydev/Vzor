@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../core/aninet.dart';
@@ -201,7 +200,7 @@ class AninetButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
         tooltip: 'Перенести из AniNet',
-        icon: const Icon(CupertinoIcons.tray_arrow_down),
+        icon: Image.asset('assets/aninet.png', width: 26, height: 26, filterQuality: FilterQuality.medium),
         onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AninetScreen())),
       );
 }

@@ -13,6 +13,7 @@ import '../core/build_info.dart';
 import '../core/autotest.dart';
 import '../core/diag.dart';
 import '../core/models.dart';
+import '../core/kinoton_line.dart';
 import '../core/net.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
@@ -663,7 +664,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
       }
       final low = _kinotonLow(key: key);
-      if (low != null) return low;
+      if (low != null) {
+        return low.url.contains('.m3u8') ? low : AlignSource(await KinotonLine.shared.wrap(low.url), const {});
+      }
     }
     // The torrent: straight from its stream server, marked as a reader beside the player, so the
     // player's own reading and jumps go on (it dropped them, and the film was read from the start).
@@ -738,7 +741,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Straight, it heard nothing (0 seconds of sound) and the room never lined up; on the phone
   /// KINOGO's file gave "no sound file" the same way.
   Future<AlignSource> _proxied(Provider p, String url, Map<String, String> h, {String? audio}) async {
-    if (p == Provider.kinoton) return AlignSource(url, h, audio: audio); // see _openOption: 404 through the app
+    if (p == Provider.kinoton) {
+      return url.contains('.m3u8')
+          ? AlignSource(url, h, audio: audio)
+          : AlignSource(await KinotonLine.shared.wrap(url), const {}, audio: audio);
+    }
     return AlignSource(await MediaProxy.shared.wrap(url, h, gentle: p == Provider.alloha), const {}, audio: audio);
   }
 
@@ -2312,12 +2319,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
           final di = (heard >= 0 ? heard : preferredDub).clamp(0, s.dubs.length - 1);
           final vs = s.dubs[di].variants;
           final cap = preferredHeight ?? 1080;
-          // The chosen quality first, then lower ones as fallbacks. Each comes as a plain MP4 file
-          // (same link downloads use, starts fast) and as HLS, which sometimes stalls on their side.
+          // The chosen quality first, then lower ones as fallbacks: the plain MP4 file (the one
+          // downloads use, read by KinotonLine), HLS only where there is none.
           final first = vs.indexWhere((v) => v.height <= cap);
           for (final v in vs.skip(first < 0 ? vs.length - 1 : first)) {
             if (v.mp4 != null) {
               out.add(_Option(source: s, label: 'KINOGO ${v.height}p', url: v.mp4!, dub: di, height: v.height));
+              continue;
             }
             out.add(_Option(source: s, label: 'KINOGO ${v.height}p HLS', url: v.hls, dub: di, height: v.height));
           }
@@ -2527,22 +2535,51 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
     }
+    // KINOGO's file over connections that are held on to: opened once it has begun to come.
+    final line = o.provider == Provider.kinoton && !o.offline && !o.progressive && !url.contains('.m3u8');
+    if (line) {
+      final ep = episode;
+      final dubs = o.source.dubs;
+      final slow = Timer(const Duration(seconds: 4), () {
+        if (mounted && current == o && ep == episode && !started) {
+          setState(() => status = 'KINOGO отвечает не сразу, пробую достучаться…');
+        }
+      });
+      try {
+        url = await KinotonLine.shared.open(url,
+            token: dubs.isEmpty ? null : dubs[o.dub.clamp(0, dubs.length - 1)].key,
+            height: o.height,
+            gone: () => !mounted || ep != episode || current != o);
+      } catch (e) {
+        if (!mounted || ep != episode || current != o) return;
+        Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
+        if (e is TimeoutException || e is IOException) {
+          _passKinoton(o);
+        } else {
+          _fallback('KINOGO не отдаёт видео');
+        }
+        return;
+      } finally {
+        slow.cancel();
+      }
+      if (!mounted || ep != episode || current != o) return;
+    }
     _mpvLogLeft = 25;
     if (o.provider != Provider.alloha) _skips = const [];
     // Long enough for a slow start: on mobile internet one in ten working starts takes 15-20 s.
     // A source that is plainly dead fails sooner through the player's error.
     // A torrent fetches its first pieces from peers first: more time, and what it's doing is shown.
+    // KINOGO's file has begun to come by now; its index alone is some 30 MB in 1080p.
     final torrent = o.provider == Provider.torrent ? _torrent : null;
-    startTimer = Timer(Duration(seconds: torrent != null ? 90 : 20), () => _fallback('Источник слишком долго не отвечает'));
+    startTimer = Timer(Duration(seconds: torrent != null ? 90 : line ? 50 : 20), () => _fallback('Источник слишком долго не отвечает'));
     if (torrent != null) _torrentProgress(torrent, o);
-    if (o.provider == Provider.kinoton && !o.offline && !o.progressive) unawaited(_kinotonAlive(o, url));
     // Not ACDN: its session is let go, for the downloads (KINOGO and files kept it).
     if (o.provider != Provider.alloha || o.offline || o.progressive) _leaveAcdn();
-    var headers = acdnHeaders ?? Net.headers(o.provider);
+    var headers = line ? const <String, String>{} : acdnHeaders ?? Net.headers(o.provider);
     // CCDN, VEON and ACDN through the app: the player's own HTTPS hangs on CCDN's and ACDN's
     // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
     // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
-    // Not KINOGO: through the app its storage answered 404 to every file the player opened fine.
+    // Not KINOGO: it has a server of its own (KinotonLine).
     if (!o.offline && !o.progressive && o.provider != Provider.kinoton) {
       // ACDN begins where the playlist says, not by the player's jump (see MediaProxy.wrap).
       if (o.provider == Provider.alloha) {
@@ -2608,33 +2645,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool get _kinotonFailedLately =>
       _kinotonFailedAt != null && DateTime.now().difference(_kinotonFailedAt!) < const Duration(seconds: 30);
 
-  /// KINOGO's video server silent for 12 s (some VPN nodes don't reach it): all its options are
+  /// KINOGO's video server out of reach (some VPN nodes hardly get to it): all its options are
   /// passed over at once. Each waited its own 20 s before, up to eight of them (25.12).
-  Future<void> _kinotonAlive(_Option o, String url) async {
-    final c = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    try {
-      final req = await c.getUrl(Uri.parse(url));
-      Net.headers(Provider.kinoton).forEach(req.headers.set);
-      req.headers.set('Range', 'bytes=0-1');
-      await req.close().timeout(const Duration(seconds: 12));
-    } on TimeoutException catch (_) {
-      _passKinoton(o);
-    } on SocketException catch (_) {
-      _passKinoton(o);
-    } catch (_) {
-      // It answered something: the player judges for itself.
-    } finally {
-      c.close(force: true);
-    }
-  }
-
   void _passKinoton(_Option o) {
     if (!mounted || started || current != o) return;
     var last = optionIndex;
     while (last + 1 < options.length && options[last + 1].provider == Provider.kinoton) {
       last++;
     }
-    if (last + 1 >= options.length) return; // nothing after it: the usual wait goes on
     Diag.log('player', 'kinoton-silent', {'passed': last - optionIndex + 1});
     _notice('Видеосервер KINOGO не отвечает; возможно, до него не достаёт VPN');
     optionIndex = last;

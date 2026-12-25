@@ -95,6 +95,8 @@ flutter:
     - assets/setup.sql
     # Mozilla's CA list (curl.se/ca/cacert.pem) for the torrent engine's HTTPS trackers.
     - assets/cacert.pem
+    # AniNet's own icon, for the import from it.
+    - assets/aninet.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

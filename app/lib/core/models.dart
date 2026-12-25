@@ -212,6 +212,7 @@ class Dub {
   final List<StreamVariant> variants;
 
   /// ACDN: the player's translation id, to ask for this dub's links when it plays.
+  /// KINOGO: its ticket to the player's download list (see KinotonLine).
   final String? key;
 
   /// ACDN: the player's list marks this dub 4K.

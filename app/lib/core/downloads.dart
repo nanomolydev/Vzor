@@ -12,6 +12,7 @@ import 'diag.dart';
 import 'ts_join.dart';
 import 'library.dart';
 import 'models.dart';
+import 'kinoton_line.dart';
 import 'net.dart';
 import 'progressive.dart';
 import 'streams.dart';
@@ -415,7 +416,9 @@ class DownloadCenter extends ChangeNotifier {
       final target = i.height ?? vs.first.height;
       final v = vs.where((v) => v.height <= target).firstOrNull ?? vs.last;
       i.height = v.height;
-      return _Link(v.mp4!, headers);
+      // Over the held connections; its own server on the device needs no headers.
+      final url = await KinotonLine.shared.open(v.mp4!, token: dub.key, height: v.height, gone: () => _running[i.id]?.cancelled ?? false);
+      return _Link(url, const {});
     } catch (e) {
       Diag.log('download', 'resolve-failed', {'provider': i.provider.name, 'error': '$e'});
       return null;
@@ -642,7 +645,16 @@ class DownloadCenter extends ChangeNotifier {
         }
         final fromStart = resp.statusCode == 200;
         final len = resp.contentLength;
-        i.total = fromStart ? len : (offset + max(len, 0));
+        final int whole = fromStart ? len : offset + max(len, 0);
+        if (!fromStart && i.provider == Provider.kinoton && i.total > 0 && whole != i.total) {
+          // Another file than the part on disk (KINOGO's "1080p" was its 720 one before 25.12).
+          Diag.log('download', 'another-file', {'was': i.total, 'now': whole});
+          await resp.listen((_) {}, onError: (Object _) {}).cancel();
+          part.deleteSync();
+          i.total = 0;
+          continue;
+        }
+        i.total = whole;
         final sink = part.openWrite(mode: fromStart ? FileMode.write : FileMode.append);
         i.written = fromStart ? 0 : offset;
         job.note = null;

@@ -377,8 +377,12 @@ class _Loader {
   Future<String> load(String url) async {
     _before = _asked;
     _asked = url;
+    // Marked: two searches differ only in the query, and the one before was taken for this one.
+    try {
+      await _web!.evaluateJavascript(source: 'window.__vzorOld = 1');
+    } catch (_) {}
     _loaded = Completer();
-    final loaded = _loaded!;
+    var loaded = _loaded!;
     await _web!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
     // The page's text is all that is read: once it is in (the document is no longer "loading"),
     // it is taken without waiting for the rest. A slow picture or player inside the page held
@@ -388,15 +392,29 @@ class _Loader {
     while (!loaded.isCompleted && !ready) {
       if (DateTime.now().isAfter(until)) throw SiteError.timeout;
       await Future.any([loaded.future.catchError((_) {}), Future.delayed(const Duration(milliseconds: 500))]);
-      if (loaded.isCompleted) break;
+      if (loaded.isCompleted) {
+        await loaded.future; // a failed load throws here
+        if (!await _old()) break;
+        loaded = _loaded = Completer();
+        continue;
+      }
       try {
-        final state = await _web!.evaluateJavascript(source: 'document.readyState + "|" + location.href');
+        final state = await _web!.evaluateJavascript(source: '(window.__vzorOld ? "loading" : document.readyState) + "|" + location.href');
         final parts = '$state'.split('|');
         ready = parts.first != 'loading' && parts.length > 1 && parts[1] != 'about:blank' && _sameUrl(parts[1], url);
       } catch (_) {}
     }
     await loaded.future.timeout(Duration.zero, onTimeout: () {});
     return html();
+  }
+
+  /// The view still holds the page before the one asked for.
+  Future<bool> _old() async {
+    try {
+      return await _web!.evaluateJavascript(source: 'window.__vzorOld ? "old" : "new"') == 'old';
+    } catch (_) {
+      return false;
+    }
   }
 
   /// The address the view shows is the one asked for (not still the page before).

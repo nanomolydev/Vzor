@@ -7,6 +7,7 @@ import '../core/settings.dart';
 import '../core/library.dart';
 import 'diagnostics.dart';
 import 'age_gate.dart';
+import 'aninet_screen.dart';
 import 'avatar.dart';
 import 'share_library.dart';
 import '../core/updater.dart';
@@ -99,6 +100,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   if (!searching) query = '';
                 }),
               ),
+              const AninetButton(),
               IconButton(
                 tooltip: 'Поделиться',
                 icon: const Icon(CupertinoIcons.share),

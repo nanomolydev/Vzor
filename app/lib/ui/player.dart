@@ -2535,6 +2535,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final torrent = o.provider == Provider.torrent ? _torrent : null;
     startTimer = Timer(Duration(seconds: torrent != null ? 90 : 20), () => _fallback('Источник слишком долго не отвечает'));
     if (torrent != null) _torrentProgress(torrent, o);
+    if (o.provider == Provider.kinoton && !o.offline && !o.progressive) unawaited(_kinotonAlive(o, url));
     // Not ACDN: its session is let go, for the downloads (KINOGO and files kept it).
     if (o.provider != Provider.alloha || o.offline || o.progressive) _leaveAcdn();
     var headers = acdnHeaders ?? Net.headers(o.provider);
@@ -2606,6 +2607,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
   DateTime? _kinotonFailedAt;
   bool get _kinotonFailedLately =>
       _kinotonFailedAt != null && DateTime.now().difference(_kinotonFailedAt!) < const Duration(seconds: 30);
+
+  /// KINOGO's video server silent for 12 s (some VPN nodes don't reach it): all its options are
+  /// passed over at once. Each waited its own 20 s before, up to eight of them (25.12).
+  Future<void> _kinotonAlive(_Option o, String url) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final req = await c.getUrl(Uri.parse(url));
+      Net.headers(Provider.kinoton).forEach(req.headers.set);
+      req.headers.set('Range', 'bytes=0-1');
+      await req.close().timeout(const Duration(seconds: 12));
+    } on TimeoutException catch (_) {
+      _passKinoton(o);
+    } on SocketException catch (_) {
+      _passKinoton(o);
+    } catch (_) {
+      // It answered something: the player judges for itself.
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  void _passKinoton(_Option o) {
+    if (!mounted || started || current != o) return;
+    var last = optionIndex;
+    while (last + 1 < options.length && options[last + 1].provider == Provider.kinoton) {
+      last++;
+    }
+    if (last + 1 >= options.length) return; // nothing after it: the usual wait goes on
+    Diag.log('player', 'kinoton-silent', {'passed': last - optionIndex + 1});
+    _notice('Видеосервер KINOGO не отвечает; возможно, до него не достаёт VPN');
+    optionIndex = last;
+    _kinotonAt = DateTime.now(); // the links are fine: not taken again
+    _fallback('Видеосервер KINOGO не отвечает');
+  }
 
   void _fallback(String why) {
     if (started || !mounted) return;

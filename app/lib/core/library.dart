@@ -215,6 +215,35 @@ class Library extends ChangeNotifier {
     _save();
   }
 
+  /// Titles brought from another app, saved at once. What is here already keeps its status and mark
+  /// (only "planned" gives way to a newer one). New ones go after what the viewer touched here, not
+  /// above it. Returns how many were new.
+  int takeIn(List<({MediaItem media, WatchStatus status, int stars})> list) {
+    var added = 0;
+    final now = nowRef();
+    var at = entries.values.fold(now, (double a, e) => e.updated < a ? e.updated : a);
+    for (final x in list) {
+      final e = entries[x.media.url];
+      if (e == null) {
+        added++;
+        at -= 1;
+        // Removed here once: older than that removal, it would be taken away again by the sync.
+        final when = Tombstones.all.containsKey('l:${x.media.url}') ? now : at;
+        entries[x.media.url] = LibraryEntry(
+            media: x.media, status: x.status, kind: MediaKind.of(x.media), added: when, updated: when, stars: x.stars > 0 ? x.stars : null);
+        continue;
+      }
+      final status = e.status == WatchStatus.planned ? x.status : e.status;
+      final stars = e.stars ?? (x.stars > 0 ? x.stars : null);
+      if (status == e.status && stars == e.stars) continue;
+      e.status = status;
+      e.stars = stars;
+      e.updated = now;
+    }
+    _save();
+    return added;
+  }
+
   void startedWatching(MediaItem media) {
     final s = entries[media.url]?.status;
     if (s == WatchStatus.completed || s == WatchStatus.watching) {

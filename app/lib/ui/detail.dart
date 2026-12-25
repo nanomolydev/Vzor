@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
+import '../core/aninet.dart';
 import '../core/downloads.dart';
 import '../core/torrents.dart';
 import '../core/library.dart';
@@ -152,6 +153,7 @@ class _DetailScreenState extends State<DetailScreen> {
         }
       });
       Library.shared.refresh(media, totalEpisodes: c.movie != null ? null : c.episodes.length);
+      AninetImport.settle(media, c);
       // TORRENT: the releases of the season to be watched found and their file lists taken now,
       // so pressing play skips that wait (see TorrentAuto.warm).
       final resume = _resumeEpisode;

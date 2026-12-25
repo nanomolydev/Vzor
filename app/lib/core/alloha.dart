@@ -209,8 +209,8 @@ class AllohaClient {
       // links were asked for without the key and every copy answered 403, while the site played.
       final asked = DateTime.now();
       final c = _liveController;
-      // No session offered with the links (a film ACDN closed for a while after it was read too
-      // fast, 25.12): no key will come, the 12 s were waited for nothing.
+      // No session offered with the links (ACDN closed the film for a while after something was
+      // read too fast, 25.12): no key will come, the 12 s were waited for nothing.
       while (!_edge && _offered && identical(c, _liveController) && Diag.ms(asked) < 12000) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
@@ -258,7 +258,7 @@ class AllohaClient {
       'url': mirrors.firstOrNull,
     });
     // 403 from every mirror and browser name: the server refuses this address (a VPN, as a rule);
-    // with no session offered it is this film alone, the others play.
+    // with no session offered ACDN has closed the film for a while, no VPN needed for that.
     if (!tried.every((t) => t == '403')) throw SiteError.noStream;
     throw _offered ? SiteError.refused : SiteError.filmClosed;
   }

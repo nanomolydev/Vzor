@@ -966,7 +966,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         if (provider == Provider.alloha && providers.contains(Provider.alloha))
           const Padding(
             padding: EdgeInsets.only(top: 10),
-            child: Text('Если у серии нет такого качества, ACDN даст ближайшее ниже. Через VPN ACDN не работает.',
+            child: Text('Если у серии нет такого качества, ACDN даст ближайшее ниже. Качает он со скоростью просмотра: фильм на два часа займёт около двух часов. Через VPN ACDN не работает.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (seasons.isNotEmpty) ...[

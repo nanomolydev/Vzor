@@ -204,7 +204,7 @@ class _CommentsSectionState extends State<CommentsSection> {
   Widget build(BuildContext context) {
     if (media == null) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: Account.shared,
+      listenable: Listenable.merge([Account.shared, Library.shared]),
       builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(total > 0 ? 'Комментарии $total' : 'Комментарии', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
@@ -306,6 +306,8 @@ class _CommentsSectionState extends State<CommentsSection> {
     final hide = c.folded && !open;
     final blur = c.blurred && !open;
     final name = c.nick.isEmpty ? 'Зритель' : c.nick;
+    // One's own mark as it is on this device: the server learns of it with the next sync.
+    final stars = c.mine ? Library.shared.stars(widget.url) : c.stars;
     Widget body = Text(c.body, style: const TextStyle(height: 1.4));
     if (hide) {
       body = const Text('Скрыт по жалобам. Нажми, чтобы показать',
@@ -338,6 +340,15 @@ class _CommentsSectionState extends State<CommentsSection> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 8, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (stars > 0)
+                Tooltip(
+                  message: 'Оценка автора: $stars из 10',
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(CupertinoIcons.star_fill, size: 13, color: Colors.amber),
+                    const SizedBox(width: 3),
+                    Text('$stars из 10', style: const TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
               Text(_ago(c.created), style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
               if (c.season != null && c.season! > 0)
                 _tag('${c.season} сезон, ${c.episode ?? 0} серия'),

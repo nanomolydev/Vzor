@@ -18,6 +18,7 @@ class Comment {
         nick = '${j['nick'] ?? ''}',
         avatar = '${j['avatar'] ?? ''}',
         mine = j['mine'] == true,
+        stars = (j['stars'] as num?)?.toInt() ?? 0,
         parent = (j['parent'] as num?)?.toInt(),
         replies = (j['replies'] as num?)?.toInt() ?? 0,
         reactions = {
@@ -33,6 +34,9 @@ class Comment {
   /// Emoji → how many put it; changed in place when the viewer reacts.
   final Map<String, int> reactions;
   String? myReaction;
+
+  /// The author's own mark of the title, 1-10 (0: none).
+  final int stars;
 
   final int id;
   final String user, body, nick, avatar;

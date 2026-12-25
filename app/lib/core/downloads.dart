@@ -497,14 +497,11 @@ class DownloadCenter extends ChangeNotifier {
     }
   }
 
-  /// ACDN refuses an address that reads much faster than a film plays: 300 pieces in a row, then 403
-  /// to everything for some minutes, its player on this address included (25.12). So its pieces are
-  /// read no faster than this each, and a refusal is waited out.
-  static var acdnPace = const Duration(milliseconds: 1000);
-
-  /// Minutes to leave ACDN alone after each refusal in a row: asked every minute it went on
-  /// refusing for a quarter of an hour (25.12).
-  static const _acdnRests = [5, 10, 15, 20, 30];
+  /// ACDN closes a session that reads faster than the film plays, and its other films with it for a
+  /// while, the player's own watching included (25.12): 18 times faster it lasted a minute, 4 times
+  /// faster two and a half. So a download from it goes at the speed of watching, piece by piece; a
+  /// refusal is waited out for these minutes (half an hour after one it still refused).
+  static const _acdnRests = [30, 45, 60];
 
   Future<void> _acdnRest(DownloadItem i, _Job job, int n) async {
     job.speed = 0;
@@ -688,7 +685,8 @@ class DownloadCenter extends ChangeNotifier {
         if (_yield(i)) return false;
         final began = DateTime.now();
         // A few pieces at once; written in order.
-        final batch = [for (var k = done; k < min(done + 4, total); k++) _piece(client, list.pieces[k], link)];
+        final many = link.viaAcdn ? 1 : 4;
+        final batch = [for (var k = done; k < min(done + many, total); k++) _piece(client, list.pieces[k], link)];
         // A later piece failing while an earlier one is awaited is not an unhandled error.
         for (final f in batch) {
           unawaited(f.then((_) {}, onError: (_) {}));
@@ -706,7 +704,7 @@ class DownloadCenter extends ChangeNotifier {
             bytes += data.length;
             i.written = bytes;
             failures = 0;
-            job.note = null;
+            if (!link.viaAcdn) job.note = null;
             // The size of the whole from the part done so far.
             final sd = secondsDone();
             i.total = sd > 0 && seconds > 0 ? max(bytes, (bytes * seconds / sd).round()) : 0;
@@ -717,8 +715,11 @@ class DownloadCenter extends ChangeNotifier {
             }
           }
           if (link.viaAcdn) {
-            final rest = acdnPace * batch.length - DateTime.now().difference(began);
-            if (rest > Duration.zero) await Future<void>.delayed(rest);
+            job.note = 'ACDN отдаёт со скоростью просмотра, ещё ${max(1, ((seconds - secondsDone()) / 60).round())} мин';
+            final until = began.add(Duration(milliseconds: (list.pieces[done - 1].seconds * 1000).round()));
+            while (!job.cancelled && !acdnPlaying && DateTime.now().isBefore(until)) {
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+            }
           }
         } catch (e) {
           if (job.cancelled) return false;

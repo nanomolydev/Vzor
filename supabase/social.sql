@@ -280,6 +280,23 @@ end $$;
 revoke execute on function public.comment_react(bigint, text) from public, anon;
 grant execute on function public.comment_react(bigint, text) to authenticated;
 
+-- The stars (1-10) a comment's author gave the title, out of their synced library; null: none.
+-- Runs with the owner's rights, for user_data is closed to others: asked by the comment's id, it
+-- tells only the mark of someone who wrote under that very title.
+create or replace function public.comment_stars(p_comment bigint) returns int
+language sql stable security definer set search_path = public as $$
+  select (e.value->>'stars')::int
+  from public.comments c
+  join public.user_data d on d.user_id = c.user_id
+  cross join lateral jsonb_each(case when jsonb_typeof(d.data->'library') = 'object' then d.data->'library' else '{}'::jsonb end) e
+  where c.id = p_comment and c.media ~ '^kinogo:[0-9]+$'
+    and e.key like '%/' || split_part(c.media, ':', 2) || '-%'
+    and jsonb_typeof(e.value->'stars') = 'number' and (e.value->>'stars') ~ '^([1-9]|10)$'
+  limit 1
+$$;
+revoke execute on function public.comment_stars(bigint) from public;
+grant execute on function public.comment_stars(bigint) to anon, authenticated;
+
 -- One comment as the app shows it: the author's nick and picture, what this viewer marked and
 -- reacted. A photo of an author whose comments were folded by complaints isn't shown.
 create or replace function public.comment_json(c public.comments) returns jsonb
@@ -294,6 +311,7 @@ language sql stable set search_path = public as $$
     'avatar', case when p.avatar like 'photo:%' and exists
                      (select 1 from public.comments x where x.user_id = c.user_id and x.abuse_votes >= 3)
                    then '' else coalesce(p.avatar, '') end,
+    'stars', public.comment_stars(c.id),
     'mine', c.user_id = auth.uid(),
     'my_reaction', (select r.emoji from public.comment_reactions r where r.comment_id = c.id and r.user_id = auth.uid()),
     'flags', coalesce((select jsonb_agg(f.kind) from public.comment_flags f

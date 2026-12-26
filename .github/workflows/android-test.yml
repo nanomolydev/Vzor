@@ -84,7 +84,7 @@ jobs:
           bash ../.github/retry.sh flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m)"
           bash ../.github/android-split.sh build/app/outputs/flutter-apk/app-release.apk ../split
           mkdir -p ../out
-          for f in universal arm64 armv7; do cp ../split/Vzor-android-$f.apk ../out/Vzor-beta-android-$f.apk; done
+          for f in universal arm64 armv7 tv; do cp ../split/Vzor-android-$f.apk ../out/Vzor-beta-android-$f.apk; done
           unzip -l ../out/Vzor-beta-android-arm64.apk | grep libvzortorrent
           ls -la ../out
       - name: Publish

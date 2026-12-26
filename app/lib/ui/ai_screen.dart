@@ -90,7 +90,7 @@ class _AiScreenState extends State<AiScreen> {
       _wait = 0;
     });
     try {
-      final found = await s.next(s.similar ? 8 : 3);
+      final found = await s.next(s.similar ? 8 : 5);
       if (!mounted || turn != _turn) return;
       setState(() {
         busy = false;

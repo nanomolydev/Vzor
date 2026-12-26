@@ -55,8 +55,10 @@ class AiSearch {
 
   static const _system = 'You are a film expert who identifies films, series, cartoons and anime from vague descriptions '
       'written in Russian, and recommends titles. Only real titles with their exact original names. '
+      'IMPORTANT: include only films where the described element is a CENTRAL theme, main character or key plot point, '
+      'not films where it appears briefly, as background or as a minor detail. '
       'Answer ONLY with JSON: {"films":[{"orig":"original title","ru":"official Russian release title","year":1998,'
-      '"why":"по-русски, до 12 слов"}]}. Always give 12 different titles, the most likely first.';
+      '"why":"по-русски, до 12 слов, почему именно этот"}]}. Always give 12 different titles, the most likely first.';
 
   @visibleForTesting
   String question() => [
@@ -81,7 +83,7 @@ class AiSearch {
     for (var asked = 0; out.length < count;) {
       if (_queue.isEmpty) {
         // Asked twice at most for one press: then what there is.
-        if (asked == 2 || (asked > 0 && out.isNotEmpty)) break;
+        if (asked == 2 || (asked > 0 && out.length >= 2)) break;
         asked++;
         try {
           _queue.addAll(await _ask());

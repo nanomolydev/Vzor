@@ -2822,9 +2822,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       last++;
     }
     Diag.log('player', 'kinoton-silent', {'passed': last - optionIndex + 1});
+    _kinotonAt = DateTime.now(); // the links are fine: not taken again
+    // If a download is in progress, play from it straight away.
+    final prog = options.indexWhere((x) => x.progressive);
+    if (prog >= 0) {
+      _notice('KINOGO не отвечает: играю из скачивания');
+      optionIndex = prog;
+      _openOption();
+      return;
+    }
     _notice('Видеосервер KINOGO не отвечает; возможно, до него не достаёт VPN');
     optionIndex = last;
-    _kinotonAt = DateTime.now(); // the links are fine: not taken again
     _fallback('Видеосервер KINOGO не отвечает');
   }
 

@@ -46,7 +46,7 @@ git commit -q -m "$ver [skip ci]
 
 Released from beta.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 git push -q origin refs/heads/beta:refs/heads/beta 2>&1 | grep -v -e moved -e Vzor.git || true
 git push -q origin HEAD:main 2>&1 | grep -v -e moved -e Vzor.git || true
 fi

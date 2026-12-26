@@ -78,6 +78,15 @@ class _AiScreenState extends State<AiScreen> {
   }
 
   void _other() {
+    final s = search;
+    if (s != null && films.isNotEmpty) {
+      AiMemory.reject(
+        s.question(),
+        films.map((f) => f.ru).toList(),
+        films.map((f) => f.orig).toList(),
+        films.map((f) => f.year).toList(),
+      );
+    }
     _next();
   }
 

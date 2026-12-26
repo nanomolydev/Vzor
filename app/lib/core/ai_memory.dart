@@ -46,30 +46,48 @@ class AiMemory {
     }
   }
 
-  /// Find up to [limit] most-clicked films from semantically similar past queries.
-  static Future<List<AiHint>> similar(String query, {int limit = 6}) async {
+  /// Find semantically similar past results, split into good (score>0) and bad (score<=0).
+  static Future<({List<AiHint> good, List<AiHint> bad})> similar(String query, {int limit = 8}) async {
     final vec = await _embed(query);
-    if (vec == null) return [];
+    if (vec == null) return (good: <AiHint>[], bad: <AiHint>[]);
     try {
       final r = await Net.post('$_rest/rpc/ai_similar',
           headers: _h,
           body: jsonEncode({'qvec': vec, 'lim': limit}),
           timeout: const Duration(seconds: 8));
-      if (r.status != 200) return [];
+      if (r.status != 200) return (good: <AiHint>[], bad: <AiHint>[]);
       final rows = jsonDecode(r.body) as List;
-      return [
-        for (final row in rows)
-          AiHint(
-            filmRu: row['film_ru'] as String,
-            filmOrig: (row['film_orig'] as String?) ?? '',
-            filmYear: row['film_year'] as int?,
-            clicks: (row['total_clicks'] as num).toInt(),
-          )
-      ];
+      final good = <AiHint>[], bad = <AiHint>[];
+      for (final row in rows) {
+        final hint = AiHint(
+          filmRu: row['film_ru'] as String,
+          filmOrig: (row['film_orig'] as String?) ?? '',
+          filmYear: row['film_year'] as int?,
+          clicks: (row['score'] as num).toInt(),
+        );
+        if (hint.clicks > 0) good.add(hint); else bad.add(hint);
+      }
+      return (good: good, bad: bad);
     } catch (e) {
       Diag.log('ai_mem', 'similar_err', {'e': '$e'});
-      return [];
+      return (good: <AiHint>[], bad: <AiHint>[]);
     }
+  }
+
+  /// Record that the shown films were NOT what the user wanted for this query.
+  static Future<void> reject(String query, List<String> filmRus, List<String> filmOrigs, List<int?> filmYears) async {
+    if (filmRus.isEmpty) return;
+    try {
+      await Net.post('$_rest/rpc/ai_reject',
+          headers: _h,
+          body: jsonEncode({
+            'q': query,
+            'film_rus': filmRus,
+            'film_origs': filmOrigs,
+            'film_years': filmYears,
+          }),
+          timeout: const Duration(seconds: 6));
+    } catch (_) {}
   }
 
   /// Store the query embedding and seed each film with 0 clicks (upsert-safe).

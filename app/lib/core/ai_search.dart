@@ -141,11 +141,15 @@ class AiSearch {
     if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
 
     // Fetch community hints from vector DB (fire in parallel, ignore failures).
-    final hints = await AiMemory.similar(question()).catchError((_) => <AiHint>[]);
-    final hintLine = hints.isEmpty ? '' :
-        '\nCommunity data: users searching for similar requests often chose: '
-        '${hints.map((h) => '${h.filmRu}${h.filmYear != null ? " (${h.filmYear})" : ""} [${h.clicks}x]').join(', ')}.'
-        ' Prioritise these if they fit the request.';
+    final (:good, :bad) = await AiMemory.similar(question())
+        .catchError((_) => (good: <AiHint>[], bad: <AiHint>[]));
+    final goodLine = good.isEmpty ? '' :
+        '\nCommunity data: users with similar requests chose these films - prioritise if they fit: '
+        '${good.map((h) => '${h.filmRu}${h.filmYear != null ? " (${h.filmYear})" : ""}').join(', ')}.';
+    final badLine = bad.isEmpty ? '' :
+        '\nCommunity data: users found these WRONG for similar requests - avoid suggesting: '
+        '${bad.map((h) => h.filmRu).join(', ')}.';
+    final hintLine = goodLine + badLine;
 
     final body = <String, Object?>{
       'model': model,

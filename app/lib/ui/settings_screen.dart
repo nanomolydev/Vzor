@@ -189,17 +189,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
                 if (models.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  const Text('Модель:', style: TextStyle(fontSize: 13)),
-                  const SizedBox(height: 4),
-                  for (final m in models)
-                    RadioListTile<String>(
-                      title: Text(m, style: const TextStyle(fontSize: 13)),
-                      value: m,
-                      groupValue: mdl.isEmpty ? models.first : mdl,
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      onChanged: (v) => setS(() => mdl = v!),
+                  Row(children: [
+                    const Text('Модель:', style: TextStyle(fontSize: 13)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DropdownButton<String>(
+                        value: mdl.isEmpty ? models.first : mdl,
+                        isExpanded: true,
+                        isDense: true,
+                        items: [for (final m in models) DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 13)))],
+                        onChanged: (v) => setS(() => mdl = v!),
+                      ),
                     ),
+                  ]),
                 ],
               ]),
             ),

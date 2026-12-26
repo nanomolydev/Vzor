@@ -139,7 +139,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   static const _providerModels = {
     'pollinations': <String>[],
     'groq': ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768', 'gemma2-9b-it'],
-    'gemini': ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash-lite', 'gemini-exp-1206'],
+    'gemini': ['models/gemini-3.5-flash-lite', 'models/gemini-flash-latest', 'models/gemini-pro-latest', 'models/gemini-3.1-flash-lite'],
     'openai': ['gpt-4o-mini', 'gpt-4o', 'gpt-4o-mini-2024-07-18', 'gpt-3.5-turbo'],
   };
 

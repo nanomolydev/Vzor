@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
+import '../core/ai_memory.dart';
 import '../core/ai_search.dart';
 import '../core/library.dart';
 import '../core/settings.dart';
@@ -100,6 +101,14 @@ class _AiScreenState extends State<AiScreen> {
           said = s.absent.isEmpty ? 'Ничего не придумал. Опиши иначе или добавь деталей.' : 'В каталоге таких нет. Добавь деталей и поищу другое.';
         }
       });
+      if (found.isNotEmpty) {
+        AiMemory.record(
+          s.question(),
+          found.map((f) => f.ru).toList(),
+          found.map((f) => f.orig).toList(),
+          found.map((f) => f.year).toList(),
+        );
+      }
     } on AiBusy catch (e) {
       if (!mounted || turn != _turn) return;
       // Asked again by itself when its time comes.
@@ -237,7 +246,9 @@ class _AiScreenState extends State<AiScreen> {
                     'openai' => 'OpenAI',
                     _ => 'Pollinations',
                   };
-                  return Text('Описание и названия понравившихся фильмов уходят нейросети $name.',
+                  return Text(
+                      'Описание и названия понравившихся фильмов уходят нейросети $name. '
+                      'Запросы и выборы анонимно сохраняются для улучшения поиска.',
                       style: const TextStyle(color: AppColors.secondary, fontSize: 12));
                 },
               ),
@@ -253,7 +264,13 @@ class _AiScreenState extends State<AiScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: TapCard(
-        onTap: () => openMedia(context, m),
+        onTap: () {
+          openMedia(context, m);
+          final s = search;
+          if (s != null) {
+            AiMemory.click(s.question(), f.ru, f.orig, f.year);
+          }
+        },
         builder: (context, focused) => Container(
           foregroundDecoration: focused ? focusFrame(12) : null,
           decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),

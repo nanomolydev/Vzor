@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'ai_memory.dart';
 import 'diag.dart';
 import 'library.dart';
 import 'models.dart';
@@ -138,10 +139,18 @@ class AiSearch {
     if (!isPollinations && key.isEmpty) throw AiNoKey(prov);
     final headers = <String, String>{'Content-Type': 'application/json; charset=utf-8'};
     if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
+
+    // Fetch community hints from vector DB (fire in parallel, ignore failures).
+    final hints = await AiMemory.similar(question()).catchError((_) => <AiHint>[]);
+    final hintLine = hints.isEmpty ? '' :
+        '\nCommunity data: users searching for similar requests often chose: '
+        '${hints.map((h) => '${h.filmRu}${h.filmYear != null ? " (${h.filmYear})" : ""} [${h.clicks}x]').join(', ')}.'
+        ' Prioritise these if they fit the request.';
+
     final body = <String, Object?>{
       'model': model,
       'messages': [
-        {'role': 'system', 'content': _system},
+        {'role': 'system', 'content': _system + hintLine},
         {'role': 'user', 'content': question()},
       ],
       'response_format': {'type': 'json_object'},

@@ -43,16 +43,30 @@ class AiNoKey implements Exception {
 /// out wrong is told with the next question. A dozen titles come with one answer, so "not it" shows
 /// the next ones at once (the free network answers once in 45 s).
 class AiSearch {
-  AiSearch.describe(this.wish) : liked = const [], _skip = const {};
-  AiSearch.like(this.liked, this._skip) : wish = '';
+  /// The network decides by the words whether to find a title or to go by [library]'s marks.
+  AiSearch.describe(this.wish, [this.library = const []]) : _byTaste = false;
+  AiSearch.like(this.library)
+      : wish = '',
+        _byTaste = true;
 
   final String wish;
+  final Iterable<LibraryEntry> library;
+  final bool _byTaste;
 
-  /// Titles the viewer liked ("Начало (2010)"), for "something alike".
-  final List<String> liked;
+  /// The answer went by what the viewer liked.
+  late bool similar = _byTaste;
 
-  /// Pages not to offer (seen already).
-  final Set<String> _skip;
+  /// Told what the network went by, the most fitting first, while the titles are being looked up.
+  void Function(List<LibraryEntry> from)? onTaste;
+
+  /// The liked titles of the kind asked for ("аниме"), or all of them when there are none of it.
+  @visibleForTesting
+  List<LibraryEntry> get liked {
+    final anime = _anime.hasMatch(_said), drawn = _drawn.hasMatch(_said);
+    final fit = favourites(library.where((e) => anime ? e.kind == MediaKind.anime : !drawn || e.kind == MediaKind.anime || e.kind == MediaKind.cartoon));
+    return fit.isEmpty ? favourites(library) : fit;
+  }
+
   final _notes = <String>[];
   final _named = <String>[];
   final _seen = <String>{};
@@ -66,8 +80,6 @@ class AiSearch {
   List<double>? _vec;
   final _learned = <AiFilm>{};
 
-  bool get similar => liked.isNotEmpty;
-
   static const _providers = {
     'pollinations': ('https://text.pollinations.ai/openai', 'openai'),
     'groq': ('https://api.groq.com/openai/v1/chat/completions', 'llama-3.3-70b-versatile'),
@@ -80,29 +92,48 @@ class AiSearch {
       'The described element must be a CENTRAL theme, main character or key plot point, not a minor detail. '
       'Little-known, old and non-Japanese or non-Hollywood titles count as much as famous ones. '
       'Use only Latin or Cyrillic characters in titles. '
-      'Answer ONLY with JSON: {"en":"the whole request as one short plain English phrase, 3 to 12 words, no titles of yours",'
+      'Answer ONLY with JSON: {"mode":"taste or find",'
+      '"from":[numbers from the list of liked titles],'
+      '"en":"the whole request as one short plain English phrase, 3 to 12 words, no titles of yours",'
       '"words":["2-5 short Russian phrases of 1-2 words, nominative, that may stand in the Russian title itself"],'
       '"films":[{"orig":"original title in English or transliterated","ru":"official Russian release title","year":1998,'
       '"why":"по-русски, до 12 слов, почему именно этот"}]}. '
+      'mode is "taste" when the person asks for advice and not for one certain title: "посоветуй что-нибудь", "что посмотреть вечером", '
+      '"под мой вкус", "похожее на то, что мне понравилось". mode is "find" when they describe a title they try to recall: '
+      '"мужик живёт в доме, а вокруг все актёры", "аниме про девочку лисицу". '
+      'In taste mode "from" holds the 2 to 8 liked titles that fit the request, the most fitting first (asked for anime: only anime); in find mode it is []. '
       'Example of words for "про девочку лисицу": ["девочка-лисичка","девочка-лиса","лисичка","лисица"]; '
-      '[] when the title can not be guessed from the description. Always give 12 different titles, the most likely first.';
+      '[] when the title can not be guessed from the description, never general words (шоу, мир, история, путешествие). In taste mode recommend well rated titles alike in mood and plot to those in "from", none of the liked ones. '
+      'Always give 12 different titles, the most likely first.';
 
-  static final _drawn = RegExp('аниме|манга|манхва|мульт|anime|manga|cartoon', caseSensitive: false);
+  static final _anime = RegExp('(?<!не )(?<!кроме )(?:аниме|anime)', caseSensitive: false);
+  static final _drawn = RegExp('(?<!не )(?<!кроме )(?:аниме|манга|манхва|мульт|anime|manga|cartoon)', caseSensitive: false);
 
   /// Everything the person said, in order.
   String get _said => [wish, ..._notes].join(' ');
 
   @visibleForTesting
   String question() => [
-        if (similar)
-          'The person liked, best marks first: ${liked.join('; ')}. Recommend 12 titles alike in mood, plot and genre, well rated, none of the listed.'
+        if (_byTaste)
+          'Mode taste: recommend titles by what the person liked.'
         else
-          'What film/series is it? The person describes it in Russian: $wish',
-        if (_drawn.hasMatch(_said)) 'The person wants animation (anime or a cartoon of any country).',
+          'The person asks in Russian: $wish',
+        if (liked.isNotEmpty)
+          'What the person liked, best marks first: ${[for (final (i, e) in liked.indexed) '${i + 1}. ${_titled(e)}'].join('; ')}.',
+        if (_anime.hasMatch(_said))
+          'The person wants anime.'
+        else if (_drawn.hasMatch(_said))
+          'The person wants animation (anime or a cartoon of any country).',
         if (_named.isNotEmpty) 'Already named and WRONG, never repeat: ${_named.join('; ')}.',
         for (final n in _notes) 'The person adds: $n',
         if (_notes.isNotEmpty) 'When the last addition is plainly a new request, answer it alone.',
       ].join('\n');
+
+  static String _titled(LibraryEntry e) => [
+        e.media.title,
+        '(${[if (e.media.year.isNotEmpty) e.media.year, e.kind.title.toLowerCase()].join(', ')})',
+        if ((e.stars ?? 0) > 0) '${e.stars}/10',
+      ].join(' ');
 
   /// What the person adds ("старее", "там был пёс"): the titles in hand no longer fit it.
   void note(String text) {
@@ -114,6 +145,7 @@ class AiSearch {
   /// The next titles found on the site, up to [count]; empty when the network has no more.
   Future<List<AiFilm>> next(int count) async {
     final out = <AiFilm>[];
+    final mine = {for (final e in library) e.media.url};
     for (var asked = 0; out.length < count;) {
       if (_queue.isEmpty) {
         // Asked twice at most for one press: then what there is.
@@ -138,7 +170,7 @@ class AiSearch {
           final label = f.year == null ? f.name : '${f.name} (${f.year})';
           // Skip garbled titles mixing writing systems (e.g. Latin+CJK).
           if (!RegExp(r'[\u3000-\u9fff\uff00-\uffef]').hasMatch(label)) absent.add(label);
-        } else if (!_skip.contains(m.url) && _seen.add(m.url)) {
+        } else if (!(similar && (mine.contains(m.url) || _otherKind(m))) && _seen.add(m.url)) {
           out.add(f);
         }
       }
@@ -146,7 +178,12 @@ class AiSearch {
     return out;
   }
 
+  /// A recommendation not of the kind asked for.
+  bool _otherKind(MediaItem m) =>
+      m.genre.isNotEmpty && _anime.hasMatch(_said) && !SearchKind.anime.matches(m);
+
   Future<List<AiFilm>> _ask() async {
+    final liked = this.liked;
     final prov = Settings.shared.aiProvider;
     final (url, defaultModel) = _providers[prov] ?? _providers['pollinations']!;
     final model = Settings.shared.aiModel.isNotEmpty ? Settings.shared.aiModel : defaultModel;
@@ -193,7 +230,11 @@ class AiSearch {
       ..clear()
       ..addAll(known);
     final (en, words) = brief(r.body);
-    Diag.log('ai', 'named', {'similar': similar, 'en': en, 'words': words, 'films': [for (final f in films) '${f.orig}|${f.ru}|${f.year}']});
+    final (taste, numbers) = basis(r.body);
+    similar = liked.isNotEmpty && (taste || _byTaste && _notes.length < 2);
+    final from = [for (final n in numbers) if (n >= 1 && n <= liked.length) liked[n - 1]];
+    if (similar) onTaste?.call(from.isEmpty ? liked.take(8).toList() : from);
+    Diag.log('ai', 'named', {'similar': similar, 'from': [for (final e in from) e.media.title], 'en': en, 'words': words, 'films': [for (final f in films) '${f.orig}|${f.ru}|${f.year}']});
     _english = en.isEmpty ? '' : similar ? 'something similar to: $en' : en;
     _vec = null;
     final (hints, (sure, maybe)) = await (_remembered(), _byWords(similar ? const [] : words)).wait;
@@ -232,7 +273,7 @@ class AiSearch {
   Future<(List<AiFilm>, List<AiFilm>)> _byWords(List<String> words) async {
     if (words.isEmpty) return (const <AiFilm>[], const <AiFilm>[]);
     final single = [for (final w in words) if (!w.contains(RegExp(r'[\s-]'))) w];
-    final asked = {if (single.length > 1) '${single[0]}-${single[1]}', ...words}.take(6);
+    final asked = {if (single.length > 1) '${single[0]}-${single[1]}', ...words}.take(6).toList();
     final lists = await Future.wait([
       for (final w in asked)
         SiteClient.shared.search(w, 1).then((p) => p.cards).catchError((Object e) {
@@ -245,7 +286,7 @@ class AiSearch {
     final sure = <AiFilm>[], maybe = <AiFilm>[];
     for (final m in cards) {
       if (drawn && !SearchKind.anime.matches(m) && !SearchKind.cartoon.matches(m)) continue;
-      final n = overlap(m.title, words);
+      final n = overlap(m.title, asked);
       if (n == 0) continue;
       final f = AiFilm(ru: m.title, orig: '', year: int.tryParse(RegExp(r'(19|20)\d\d').firstMatch(m.year)?.group(0) ?? ''),
           why: 'Нашёл в каталоге по словам из описания')
@@ -256,13 +297,20 @@ class AiSearch {
     return (sure.take(3).toList(), maybe.take(4).toList());
   }
 
-  /// 2: [title] is made of [phrases]' words only, two at least; 1: has one of them; 0: none.
+  /// 2: [title] says the same as one of [phrases] of two words or more; 1: has a word of them; 0: none.
+  /// Words of different phrases don't add up: "реалити-шоу" and "вымысел" are not "Реальный вымысел".
   @visibleForTesting
   static int overlap(String title, Iterable<String> phrases) {
-    final have = {for (final p in phrases) ..._bare(p).split(' ')}..removeWhere((w) => w.length < 3);
-    final own = _bare(title).split(' ').where((w) => w.length >= 3).toList();
-    final hit = own.where((w) => have.any((h) => _akin(w, h))).length;
-    return hit >= 2 && hit == own.length ? 2 : hit > 0 ? 1 : 0;
+    List<String> words(String s) => _bare(s).split(' ').where((w) => w.length >= 3).toList();
+    final own = words(title);
+    var best = 0;
+    for (final p in phrases) {
+      final want = words(p);
+      final hit = own.where((w) => want.any((h) => _akin(w, h))).length;
+      if (hit >= 2 && hit == own.length && want.every((h) => own.any((w) => _akin(w, h)))) return 2;
+      if (hit > 0) best = 1;
+    }
+    return best;
   }
 
   /// Forms of one word: "лисица", "лисичка", "лисы".
@@ -273,7 +321,7 @@ class AiSearch {
     while (same < short && a[same] == b[same]) {
       same++;
     }
-    return same >= 4 || same == 3 && short <= 4 && (a.length - b.length).abs() <= 1;
+    return same >= 4 || same == 3 && short <= 4;
   }
 
   /// The viewer opened [f] among the answers.
@@ -282,11 +330,15 @@ class AiSearch {
   /// The viewer turned [shown] down; those opened are not counted.
   void refused(List<AiFilm> shown) => _teach(shown, false);
 
-  void _teach(List<AiFilm> films, bool liked) {
-    final vec = _vec;
+  Future<void> _teach(List<AiFilm> films, bool liked) async {
+    final english = _english;
+    if (english.isEmpty) return;
     final fresh = [for (final f in films) if (_learned.add(f)) f];
-    if (vec == null || fresh.isEmpty) return;
-    AiMemory.learn(_english, vec, liked: liked, films: [
+    if (fresh.isEmpty) return;
+    // The numbers may not have come with the answer (the network was gone): asked again.
+    final vec = _vec ?? await AiMemory.embed(english);
+    if (vec == null) return;
+    await AiMemory.learn(english, vec, liked: liked, films: [
       for (final f in fresh) AiHint(ru: f.item?.title ?? f.name, orig: f.orig, year: f.year, score: 0),
     ]);
   }
@@ -297,6 +349,17 @@ class AiSearch {
     } catch (_) {
       return '';
     }
+  }
+
+  /// Whether the answer goes by the viewer's taste, and the numbers of the liked titles it went by.
+  @visibleForTesting
+  static (bool, List<int>) basis(String body) {
+    final text = _content(body);
+    final list = RegExp(r'"from"\s*:\s*\[([^\]]*)\]').firstMatch(text)?.group(1) ?? '';
+    return (
+      RegExp(r'"mode"\s*:\s*"taste"').hasMatch(text),
+      {for (final m in RegExp(r'\d+').allMatches(list)) int.parse(m.group(0)!)}.take(8).toList(),
+    );
   }
 
   /// The request in English and the words to look for in the catalogue.

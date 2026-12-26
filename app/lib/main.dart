@@ -57,7 +57,16 @@ Future<void> main(List<String> args) async {
     await TorrentSelfCheck.run(torrentTest);
     exit(0);
   }
-  if (Platform.environment['VZOR_AITEST'] == null) await FloatWindow.init();
+  final aiTest = Platform.environment['VZOR_AITEST'];
+  if (aiTest != null) {
+    await Diag.start();
+    await DiskStore.init();
+    HttpOverrides.global = RelayHttpOverrides();
+    await Settings.shared.load();
+    await AiSelfCheck.run(aiTest);
+    exit(0);
+  }
+  await FloatWindow.init();
   await Diag.start();
   Pip.init();
   KeyNav.init();
@@ -84,11 +93,6 @@ Future<void> main(List<String> args) async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
-  final aiTest = Platform.environment['VZOR_AITEST'];
-  if (aiTest != null) {
-    await AiSelfCheck.run(aiTest);
-    exit(0);
-  }
   await Profile.shared.load(); // after Settings (the nick) and Account (the session)
   await Posters.load();
   DetailCache.load(); // titles seen before open at once; not waited for

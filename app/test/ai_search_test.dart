@@ -56,6 +56,7 @@ void main() {
     const words = ['девочка-лиса', 'лисица'];
     expect(AiSearch.overlap('Девочка-лисичка', words), 2);
     expect(AiSearch.overlap('Лисица и пёс', words), 1);
+    expect(AiSearch.overlap('Реальный вымысел', ['реалити-шоу', 'вымысел']), 1);
     expect(AiSearch.overlap('Девочки не плачут', ['лисица']), 0);
     expect(AiSearch.overlap('Кошка', ['кофе']), 0);
   });
@@ -72,5 +73,23 @@ void main() {
 
   test('a like name of the same year is not the film', () {
     expect(AiSearch.pick([card('Последний большой побег', '2009')], ['Большой побег из школы последний'], 2009), null);
+  });
+
+  test('asked for anime, only the liked anime counts; all of them when there is none', () {
+    LibraryEntry e(String t, MediaKind k, int stars) =>
+        LibraryEntry(media: card(t, '2000'), status: WatchStatus.completed, kind: k, added: 0, updated: 0, stars: stars);
+    final all = [e('Коралина', MediaKind.cartoon, 9), e('Твоё имя', MediaKind.anime, 10), e('Дюна', MediaKind.movie, 8)];
+    final s = AiSearch.like(all);
+    expect(s.liked.map((x) => x.media.title), ['Твоё имя', 'Коралина', 'Дюна']);
+    s.note('если аниме');
+    expect(s.liked.map((x) => x.media.title), ['Твоё имя']);
+    expect(s.question(), allOf(contains('1. Твоё имя (2000, аниме) 10/10'), isNot(contains('Коралина'))));
+    expect((AiSearch.like([all.first])..note('аниме')).liked.length, 1);
+  });
+
+  test('what the network went by', () {
+    final (taste, from) = AiSearch.basis(answer('{"mode":"taste","from":[3, 1, 3],"en":"x"}'));
+    expect((taste, from.join(',')), (true, '3,1'));
+    expect(AiSearch.basis(answer('{"mode":"find","from":[]}')).$1, false);
   });
 }

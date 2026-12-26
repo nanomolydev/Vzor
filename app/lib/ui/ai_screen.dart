@@ -29,9 +29,10 @@ class _Reply extends _Line {
   final bool settings;
 }
 
-/// The liked titles being taken in.
+/// The liked titles the network went by, being taken in.
 class _Taste extends _Line {
-  _Taste(this.liked);
+  _Taste(this.liked, this.search);
+  final AiSearch search;
   final List<LibraryEntry> liked;
   bool done = false;
 }
@@ -95,7 +96,7 @@ class _AiScreenState extends State<AiScreen> {
     _add(_Mine(text));
     final s = search;
     if (s == null) {
-      search = AiSearch.describe(text);
+      search = AiSearch.describe(text, Library.shared.entries.values.toList());
     } else {
       s.note(text);
     }
@@ -103,27 +104,17 @@ class _AiScreenState extends State<AiScreen> {
   }
 
   void _alike() {
-    final all = Library.shared.entries;
-    final liked = AiSearch.favourites(all.values);
+    final all = Library.shared.entries.values.toList();
     final extra = field.text.trim();
     field.clear();
     _add(_Mine(extra.isEmpty ? 'Похожее на то, что мне понравилось' : 'Похожее на то, что мне понравилось: $extra'));
-    if (liked.isEmpty) {
+    if (AiSearch.favourites(all).isEmpty) {
       setState(() => _add(_Reply('Пока не знаю твой вкус. Поставь фильмам звёзды или отметь просмотренное в «Моё».')));
       return;
     }
-    final s = search = AiSearch.like([
-      for (final e in liked)
-        [
-          e.media.title,
-          if (e.media.year.isNotEmpty) '(${e.media.year})',
-          if ((e.stars ?? 0) > 0) '${e.stars}/10',
-        ].join(' '),
-    ], all.keys.toSet());
+    final s = search = AiSearch.like(all);
     if (extra.isNotEmpty) s.note(extra);
-    final taste = _Taste(liked);
-    _add(taste);
-    _ask(taste: taste);
+    _ask();
   }
 
   void _other() {
@@ -145,12 +136,12 @@ class _AiScreenState extends State<AiScreen> {
     });
   }
 
-  void _ask({_Taste? taste}) {
+  void _ask() {
     _retries = 0;
-    _next(taste);
+    _next();
   }
 
-  Future<void> _next(_Taste? taste) async {
+  Future<void> _next() async {
     final s = search!;
     final turn = ++_turn;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -159,7 +150,17 @@ class _AiScreenState extends State<AiScreen> {
       busy = true;
       _wait = 0;
     });
-    if (taste == null) _show(_waitKey);
+    _show(_waitKey);
+    _Taste? taste;
+    var seen = DateTime.now();
+    s.onTaste = (from) {
+      if (!mounted || turn != _turn) return;
+      seen = DateTime.now().add(MediaQuery.disableAnimationsOf(context) ? Duration.zero : _TasteView.length(from.length));
+      // "Show others" by the same titles: not played again.
+      final last = lines.whereType<_Taste>().lastOrNull;
+      if (last != null && last.search == s && last.liked.every(from.contains)) return;
+      setState(() => _add(taste = _Taste(from, s)));
+    };
 
     void answer(_Reply r) {
       if (!mounted || turn != _turn) return;
@@ -173,19 +174,17 @@ class _AiScreenState extends State<AiScreen> {
 
     final absentBefore = s.absent.length;
     try {
-      // The liked are seen going in even when the answer is quick.
-      final still = taste == null || taste.done || MediaQuery.maybeDisableAnimationsOf(context) == true
-          ? Duration.zero
-          : _TasteView.length(taste.liked.length);
-      final (found, _) = await (s.next(s.similar ? 8 : 5), Future<void>.delayed(still)).wait;
+      final found = await s.next(s.similar ? 8 : 5);
+      // The liked are seen going in even when the titles are found quickly.
+      final left = taste == null ? Duration.zero : seen.difference(DateTime.now());
+      if (left > Duration.zero) await Future<void>.delayed(left);
       final absent = s.absent.skip(absentBefore).take(6).toList();
       answer(found.isEmpty
           ? _Reply(s.absent.isEmpty ? 'Ничего не придумал. Опиши иначе или добавь деталей.' : 'В каталоге таких нет. Добавь деталей, поищу другое.',
               absent: absent)
           : _Reply(s.similar ? 'Вот что тебе может зайти:' : found.length == 1 ? 'Думаю, это он:' : 'Думаю, это один из этих:',
               films: found, absent: absent));
-    } on ParallelWaitError catch (e) {
-      final error = (e.errors as (AsyncError?, AsyncError?)).$1?.error;
+    } catch (error) {
       if (!mounted || turn != _turn) return;
       if (error is AiBusy && _retries++ < 4) {
         // Asked again by itself when its time comes.
@@ -194,7 +193,7 @@ class _AiScreenState extends State<AiScreen> {
           if (--_wait <= 0) {
             t.cancel();
             taste?.done = true;
-            _next(taste);
+            _next();
           } else {
             setState(() {});
           }
@@ -392,7 +391,7 @@ class _AiScreenState extends State<AiScreen> {
   }
 }
 
-/// The liked titles, best marks first: each comes up with its mark and is drawn into the spark
+/// The liked titles gone by, the most fitting first: each comes up with its mark and is drawn into the spark
 /// below. Once answered, a still row of them.
 class _TasteView extends StatefulWidget {
   const _TasteView({required this.liked, required this.done});
@@ -453,7 +452,7 @@ class _TasteViewState extends State<_TasteView> with SingleTickerProviderStateMi
   Widget build(BuildContext context) {
     if (widget.done || MediaQuery.disableAnimationsOf(context)) {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(widget.liked.any((e) => (e.stars ?? 0) > 0) ? 'Учёл твои оценки, сначала самые высокие' : 'Учёл то, что ты досмотрел до конца'),
+        Text(films.length == 1 ? 'Опирался на это' : 'Опирался на это, сначала самое подходящее'),
         const SizedBox(height: 14),
         Wrap(spacing: 12, runSpacing: 12, children: [for (final e in films) _poster(e, 36)]),
       ]);
@@ -510,7 +509,7 @@ class _TasteViewState extends State<_TasteView> with SingleTickerProviderStateMi
             ),
             Text(
               e == null
-                  ? 'Ищу общее и подбираю похожее'
+                  ? 'Ищу похожее в каталоге'
                   : (e.stars ?? 0) > 0
                       ? '«${e.media.title}», твоя оценка ${e.stars}'
                       : '«${e.media.title}», досмотрено',

@@ -17,6 +17,7 @@ import '../core/kinoton_line.dart';
 import '../core/line_meter.dart';
 import '../core/net.dart';
 import '../core/downloads.dart';
+import '../core/cast.dart';
 import '../core/library.dart';
 import '../core/media_proxy.dart';
 import '../core/party.dart';
@@ -37,6 +38,7 @@ import '../core/recognizer.dart';
 import '../core/film_tap.dart';
 import '../core/progressive.dart';
 import 'avatar.dart';
+import 'cast_ui.dart';
 import 'widgets.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
@@ -2289,7 +2291,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  /// What a TV is given to play: the stream's address before it is made into mpv's own list.
+  String? _castUrl;
+  bool _casting = false;
+
+  Future<void> _toTv() async {
+    final o = current;
+    final url = _castUrl;
+    if (o == null || url == null || !started) return _notice('Сначала дождись, пока видео начнётся здесь');
+    final d = await pickTv(context);
+    if (d == null || !mounted || current != o || _castUrl != url) return;
+    _casting = true;
+    final at = player.state.position, reports = AllohaClient.position;
+    unawaited(player.pause());
+    _notice('Включаю на «${d.name}»');
+    try {
+      final cast = await Cast.start(
+        d,
+        CastFilm(
+          url: url,
+          // KINOGO's plain file: sets that know no lists jump about in it freely.
+          file: o.provider == Provider.kinoton && !o.offline && !o.progressive && Uri.parse(o.url).path.endsWith('.mp4')
+              ? await KinotonLine.shared.wrap(o.url)
+              : null,
+          title: episode.isMovie ? widget.media.title : '${widget.media.title}, ${episode.longLabel}',
+          poster: widget.media.poster,
+          duration: player.state.duration,
+        ),
+        at,
+      );
+      if (!mounted) return await cast.stop();
+      // ACDN gives pieces only near where its player is told to be.
+      if (o.provider == Provider.alloha) AllohaClient.position = () => cast.position;
+      final back = await Navigator.of(context).push<Duration>(MaterialPageRoute(
+        builder: (_) => CastScreen(
+          cast: cast,
+          onPlace: (p, len) => WatchHistory.shared.record(widget.media, episode, p.inMilliseconds / 1000, len.inMilliseconds / 1000, force: true),
+        ),
+      ));
+      if (mounted && back != null && current == o) await player.seek(back);
+    } catch (e) {
+      if (mounted) _notice(e is CastError ? e.text : 'Не получилось включить на телевизоре');
+      if (mounted) unawaited(player.play());
+    } finally {
+      if (o.provider == Provider.alloha) AllohaClient.position = reports;
+      _casting = false;
+    }
+  }
+
   void _save({bool force = false}) {
+    if (_casting) return;
     final pos = player.state.position.inMilliseconds / 1000;
     final dur = player.state.duration.inMilliseconds / 1000;
     if (!started || pos <= 5) return;
@@ -2773,6 +2824,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (!mounted || ep != episode || current != o || go != _openings) return;
     }
+    _castUrl = url;
     _mpvLogLeft = 25;
     if (o.provider != Provider.alloha) _skips = const [];
     // Long enough for a slow start: on mobile internet one in ten working starts takes 15-20 s.
@@ -2803,10 +2855,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         AllohaClient.startReports();
         AllohaClient.meter.reset(); // the last stream's late pieces are not this quality's
         DownloadCenter.acdnPlaying = true;
+        _castUrl = url;
         // Its pieces one by one (MediaProxy.edl): jumps then stay in the same file.
         url = await MediaProxy.shared.edl(url, Directory.systemTemp.path) ?? url;
       } else {
-        url = await MediaProxy.shared.wrap(url, headers);
+        _castUrl = url = await MediaProxy.shared.wrap(url, headers);
       }
       // The first requests of this start go to the log with their timings (where the start's time goes).
       MediaProxy.shared.trace(o.label);
@@ -3481,6 +3534,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
             icon: const Icon(CupertinoIcons.forward_end_fill, color: Colors.white),
             onPressed: () => _go(index + 1)),
       if (!narrow && o != null) _downloadButton(dense),
+      ListenableBuilder(
+        listenable: party,
+        builder: (_, _) => party.active
+            ? const SizedBox.shrink()
+            : IconButton(
+                style: dense,
+                tooltip: 'Показать на телевизоре',
+                icon: const Icon(CupertinoIcons.tv, color: Colors.white),
+                onPressed: _toTv,
+              ),
+      ),
       ListenableBuilder(
         listenable: party,
         builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [

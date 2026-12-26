@@ -4,8 +4,7 @@
 # libraries taken out, then aligned and signed again with the same key (the build's debug key, as
 # the release is signed). The app's own code is the very same file in each, so Shorebird's patches
 # apply to all of them.
-# Vzor-android-tv.apk: armv7 (every TV and box runs it) without the voice call's libraries, some 15 MB
-# less: the app sees they are missing and hides the voice (Voice.available).
+# Vzor-android-tv.apk: armv7 (nearly every TV and box runs it), light: see apk-light.py.
 set -euo pipefail
 src=$1; out=$2
 mkdir -p "$out"
@@ -18,12 +17,13 @@ else
 fi
 # x86 goes from all of them: --target-platform leaves out only Flutter's own x86 libraries, the
 # plugins (mpv, WebRTC...) brought theirs anyway, 33 MB that no phone or TV uses (2.9.19's test).
-cut() {  # cut <name> <abi, or abi/library, to drop>...
+cut() {  # cut <name> <abi to drop>...
   local t name=$1; shift; t=$(mktemp -d)
   cp "$src" "$t/in.apk"
   local pats=()
-  for a in x86 x86_64 "$@"; do case $a in */*) pats+=("lib/$a") ;; *) pats+=("lib/$a/*") ;; esac; done
+  for a in x86 x86_64 "$@"; do pats+=("lib/$a/*"); done
   zip -q -d "$t/in.apk" "${pats[@]}" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.MF" >/dev/null || true
+  if [ -n "${LIGHT:-}" ]; then python3 "$(dirname "$0")/apk-light.py" "$t/in.apk" "$t/l.apk"; mv "$t/l.apk" "$t/in.apk"; fi
   "$BT/zipalign" -p -f 4 "$t/in.apk" "$t/aligned.apk"
   "$BT/apksigner" sign "${SIGN[@]}" --out "$out/$name" "$t/aligned.apk"
   "$BT/apksigner" verify "$out/$name"
@@ -33,7 +33,7 @@ cut() {  # cut <name> <abi, or abi/library, to drop>...
 cut Vzor-android-universal.apk
 cut Vzor-android-arm64.apk armeabi-v7a
 cut Vzor-android-armv7.apk arm64-v8a
-cut Vzor-android-tv.apk arm64-v8a armeabi-v7a/libjingle_peerconnection_so.so armeabi-v7a/libvzor_denoise.so
+LIGHT=1 cut Vzor-android-tv.apk arm64-v8a
 ls -la "$out"
 "$BT/apksigner" verify --print-certs "$out/Vzor-android-arm64.apk" | grep -i "certificate dn" | head -1
 unzip -l "$out/Vzor-android-arm64.apk" | grep -c 'lib/arm64-v8a/' || true

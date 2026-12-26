@@ -11,7 +11,17 @@
 adb shell settings put global auto_time 0
 adb shell cmd alarm set-time "$(date +%s)000"
 adb shell date
-adb install -r out/Vzor-tv-x86_64.apk
+# As Vzor-android-tv.apk is made for the release: the light one (apk-light.py), here for x86_64.
+light() {
+  local bt ks=$HOME/.android/debug.keystore; bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+  mkdir -p "$HOME/.android"
+  [ -f "$ks" ] || keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias androiddebugkey \
+    -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+  python3 "$LIGHT" "$1" /tmp/l.apk && "$bt/zipalign" -p -f 4 /tmp/l.apk /tmp/light.apk &&
+    "$bt/apksigner" sign --ks "$ks" --ks-pass pass:android /tmp/light.apk && ls -l /tmp/light.apk
+}
+LIGHT=$RUNNER_TEMP/apk-light.py; cp .github/apk-light.py "$LIGHT"
+light out/Vzor-tv-x86_64.apk && adb install -r /tmp/light.apk
 adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1
 adb version | head -2
 status() {
@@ -48,7 +58,7 @@ follow() {
   git checkout -q "$new" -- app
   if (cd app && flutter build apk --release --target-platform android-x64 \
       --dart-define=VZOR_BUILD="$(git log -1 --format='%h %ad' --date=format:%d.%m "$new")") &&
-    adb install -r app/build/app/outputs/flutter-apk/app-release.apk; then
+    light app/build/app/outputs/flutter-apk/app-release.apk && adb install -r /tmp/light.apk; then
     adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1
     status success "installed ${new:0:7}" tv-live-app
   else

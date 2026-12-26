@@ -42,15 +42,16 @@ class CatalogList extends StatelessWidget {
 }
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.initial = ''});
+  final String initial;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  final controller = TextEditingController();
-  String query = '';
+  late final controller = TextEditingController(text: widget.initial);
+  late String query = widget.initial.trim().length >= 2 ? widget.initial.trim() : '';
   SearchKind kind = SearchKind.all;
   Timer? debounce;
 

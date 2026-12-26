@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/ai_search.dart';
 import '../core/library.dart';
+import 'catalog.dart';
 import 'widgets.dart';
 
 /// A film by a vague description, or one like those the viewer liked, through a neural network.
@@ -180,8 +181,22 @@ class _AiScreenState extends State<AiScreen> {
                 if (s != null && s.absent.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, bottom: 8),
-                    child: Text('Ещё подходит, но в каталоге нет: ${s.absent.take(6).join(', ')}',
-                        style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Ещё подходит, но в каталоге нет: ', style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+                        for (final name in s.absent.take(6)) ...[
+                          GestureDetector(
+                            onTap: () {
+                              final title = name.replaceAll(RegExp(r'\s*\(\d{4}\)$'), '');
+                              Navigator.of(context).push(MaterialPageRoute(builder: (_) => SearchScreen(initial: title)));
+                            },
+                            child: Text(name, style: const TextStyle(color: AppColors.accent, fontSize: 13, decoration: TextDecoration.underline)),
+                          ),
+                          if (name != s.absent.take(6).last) Text(', ', style: const TextStyle(color: AppColors.secondary, fontSize: 13)),
+                        ],
+                      ],
+                    ),
                   ),
                 if (s != null) ...[
                   const SizedBox(height: 8),

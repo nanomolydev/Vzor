@@ -18,7 +18,10 @@ unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY all_proxy ALL_PROXY
 REPO=nanomolydev/Vzor
 T0=$(date +%s)
 # Uploads from here break off now and then: a few tries each.
-up() { for t in 1 2 3 4 5; do gh release upload "$@" && return 0; echo "upload failed ($t), again" >&2; sleep 10; done; return 1; }
+# The first ones past the VPN, whose upload is ten times slower (tools/direct-proxy.py), the last as usual.
+python3 tools/direct-proxy.py 2>/dev/null & DIRECT=$!
+trap 'kill $DIRECT 2>/dev/null' EXIT
+up() { for t in 1 2 3 4 5; do HTTPS_PROXY=$([ $t -lt 4 ] && echo http://127.0.0.1:18899) gh release upload "$@" && return 0; echo "upload failed ($t), again" >&2; sleep 10; done; return 1; }
 
 # The full name: the short one is "heads/beta", the release tag "beta" having the same name.
 [ "$(git symbolic-ref HEAD)" = refs/heads/beta ] || { echo "Run it on the beta branch." >&2; exit 1; }
@@ -55,7 +58,7 @@ echo "Build Vzor started for Android, Windows, Linux (~15 min)."
 fi
 
 OUT=$(mktemp -d /tmp/vzrel.XXXXXX)
-trap 'rm -rf "$OUT"' EXIT
+trap 'rm -rf "$OUT"; kill $DIRECT 2>/dev/null' EXIT
 
 # iPhone: the Dart code into the last test app (same native parts), with the release version.
 IPA_OUT="$OUT/Vzor-ios-unsigned.ipa" IPA_VERSION="$ver" IPA_BUILD="$build" tools/ios-quick.sh

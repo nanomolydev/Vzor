@@ -23,7 +23,6 @@ class AiScreen extends StatefulWidget {
 
 class _AiScreenState extends State<AiScreen> {
   late final wish = TextEditingController(text: widget.text);
-  final more = TextEditingController();
   AiSearch? search;
   List<AiFilm> films = const [];
   bool busy = false;
@@ -44,7 +43,6 @@ class _AiScreenState extends State<AiScreen> {
   void dispose() {
     _tick?.cancel();
     wish.dispose();
-    more.dispose();
     super.dispose();
   }
 
@@ -64,21 +62,21 @@ class _AiScreenState extends State<AiScreen> {
       });
       return;
     }
-    _start(AiSearch.like(
+    final s = AiSearch.like(
       [for (final e in liked) e.media.year.isEmpty ? e.media.title : '${e.media.title} (${e.media.year})'],
       all.keys.toSet(),
-    ));
+    );
+    final filter = wish.text.trim();
+    if (filter.isNotEmpty) s.note(filter);
+    _start(s);
   }
 
   void _start(AiSearch s) {
     search = s;
-    more.clear();
     _next();
   }
 
   void _other() {
-    search?.note(more.text);
-    more.clear();
     _next();
   }
 
@@ -217,13 +215,6 @@ class _AiScreenState extends State<AiScreen> {
                     ),
                   ),
                 if (s != null) ...[
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: more,
-                    textInputAction: TextInputAction.search,
-                    decoration: _field(s.similar ? 'Пожелания: «посмешнее», «без ужасов»' : 'Не то? Добавь деталей: «он старее», «там был пёс»'),
-                    onSubmitted: (_) => _other(),
-                  ),
                   const SizedBox(height: 10),
                   Align(
                     alignment: Alignment.centerLeft,

@@ -14,12 +14,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "2.9.17-beta.29",
-          "buildVersion": "29.29",
-          "date": "2026-12-15",
-          "localizedDescription": "Бета 2.9.17-beta.29 (29.29): ios-quick: each iPhone beta uploaded under its own name with up to 5 tries, the list switched to it after, the old file removed last (a dropped upload with --clobber left the beta without an iPhone fi",
-          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-29.29.ipa",
-          "size": 26340958,
+          "version": "2.9.19-beta.19",
+          "buildVersion": "31.19",
+          "date": "2026-12-20",
+          "localizedDescription": "Бета 2.9.19-beta.19 (31.19): Room voice doesn't wait minutes for the server: the TURN pass and every relay connection now count the TLS handshake in their timeout (the connect's own stops at TCP; with the server out of reach the ",
+          "downloadURL": "https://github.com/nanomolydev/vzor/releases/download/beta/Vzor-beta-ios-31.19.ipa",
+          "size": 26636352,
           "minOSVersion": "15.0"
         }
       ]

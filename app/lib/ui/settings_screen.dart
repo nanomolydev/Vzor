@@ -136,59 +136,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  static const _providerModels = {
+    'pollinations': <String>[],
+    'groq': ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768', 'gemma2-9b-it'],
+    'gemini': ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash-lite', 'gemini-exp-1206'],
+    'openai': ['gpt-4o-mini', 'gpt-4o', 'gpt-4o-mini-2024-07-18', 'gpt-3.5-turbo'],
+  };
+
   Future<void> _aiDialog() async {
     var prov = Settings.shared.aiProvider;
+    var mdl = Settings.shared.aiModel;
     final keyCtrl = TextEditingController(text: Settings.shared.aiKey);
     await showDialog<void>(
       context: context,
       builder: (d) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('Нейросеть для AI-поиска'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              for (final entry in const {
-                'pollinations': 'Pollinations (бесплатно, без ключа)',
-                'groq': 'Groq (Llama 70B, бесплатный ключ)',
-                'gemini': 'Google Gemini (бесплатный ключ)',
-                'openai': 'OpenAI (платный ключ)',
-              }.entries)
-                RadioListTile<String>(
-                  title: Text(entry.value, style: const TextStyle(fontSize: 14)),
-                  value: entry.key,
-                  groupValue: prov,
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (v) => setS(() => prov = v!),
-                ),
-              if (prov != 'pollinations') ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: keyCtrl,
-                  decoration: const InputDecoration(hintText: 'API-ключ', isDense: true),
-                  obscureText: true,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  switch (prov) {
-                    'groq' => 'Получить ключ: console.groq.com',
-                    'gemini' => 'Получить ключ: aistudio.google.com',
-                    _ => 'Получить ключ: platform.openai.com',
-                  },
-                  style: const TextStyle(fontSize: 12, color: AppColors.secondary),
-                ),
-              ],
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
-            TextButton(
-              onPressed: () {
-                Settings.shared.setAi(prov, prov == 'pollinations' ? '' : keyCtrl.text.trim());
-                Navigator.pop(d);
-              },
-              child: const Text('Сохранить'),
+        builder: (ctx, setS) {
+          final models = _providerModels[prov] ?? [];
+          if (mdl.isNotEmpty && !models.contains(mdl)) mdl = '';
+          return AlertDialog(
+            title: const Text('Нейросеть для AI-поиска'),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (final entry in const {
+                  'pollinations': 'Pollinations (бесплатно, без ключа)',
+                  'groq': 'Groq (Llama, бесплатный ключ)',
+                  'gemini': 'Google Gemini (бесплатный ключ)',
+                  'openai': 'OpenAI (платный ключ)',
+                }.entries)
+                  RadioListTile<String>(
+                    title: Text(entry.value, style: const TextStyle(fontSize: 14)),
+                    value: entry.key,
+                    groupValue: prov,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (v) => setS(() { prov = v!; mdl = ''; }),
+                  ),
+                if (prov != 'pollinations') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: keyCtrl,
+                    decoration: const InputDecoration(hintText: 'API-ключ', isDense: true),
+                    obscureText: true,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    switch (prov) {
+                      'groq' => 'Получить ключ: console.groq.com',
+                      'gemini' => 'Получить ключ: aistudio.google.com',
+                      _ => 'Получить ключ: platform.openai.com',
+                    },
+                    style: const TextStyle(fontSize: 12, color: AppColors.secondary),
+                  ),
+                ],
+                if (models.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('Модель:', style: TextStyle(fontSize: 13)),
+                  const SizedBox(height: 4),
+                  for (final m in models)
+                    RadioListTile<String>(
+                      title: Text(m, style: const TextStyle(fontSize: 13)),
+                      value: m,
+                      groupValue: mdl.isEmpty ? models.first : mdl,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      onChanged: (v) => setS(() => mdl = v!),
+                    ),
+                ],
+              ]),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () {
+                  final key = prov == 'pollinations' ? '' : keyCtrl.text.trim();
+                  final models2 = _providerModels[prov] ?? [];
+                  final chosenModel = models2.isEmpty ? '' : (mdl.isEmpty ? models2.first : mdl);
+                  Settings.shared.setAi(prov, key, model: chosenModel);
+                  Navigator.pop(d);
+                },
+                child: const Text('Сохранить'),
+              ),
+            ],
+          );
+        },
       ),
     );
     keyCtrl.dispose();

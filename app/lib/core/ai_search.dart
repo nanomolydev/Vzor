@@ -131,7 +131,8 @@ class AiSearch {
 
   Future<List<AiFilm>> _ask() async {
     final prov = Settings.shared.aiProvider;
-    final (url, model) = _providers[prov] ?? _providers['pollinations']!;
+    final (url, defaultModel) = _providers[prov] ?? _providers['pollinations']!;
+    final model = Settings.shared.aiModel.isNotEmpty ? Settings.shared.aiModel : defaultModel;
     final key = Settings.shared.aiKey;
     final isPollinations = prov == 'pollinations';
     if (!isPollinations && key.isEmpty) throw AiNoKey(prov);

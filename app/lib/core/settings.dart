@@ -71,6 +71,9 @@ class Settings extends ChangeNotifier {
   /// API key for the chosen AI provider (empty for Pollinations).
   String aiKey = '';
 
+  /// The model to use for the chosen provider (empty = default for that provider).
+  String aiModel = '';
+
   /// How many AI search calls were made today.
   int aiCallsToday = 0;
 
@@ -99,6 +102,7 @@ class Settings extends ChangeNotifier {
     quality = _p!.getInt('settings.quality');
     aiProvider = _p!.getString('settings.aiProvider') ?? 'pollinations';
     aiKey = _p!.getString('settings.aiKey') ?? '';
+    aiModel = _p!.getString('settings.aiModel') ?? '';
     aiCallsToday = _p!.getInt('settings.aiCallsToday') ?? 0;
     aiCallsDate = _p!.getString('settings.aiCallsDate') ?? '';
     try {
@@ -120,11 +124,13 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setAi(String provider, String key) {
+  void setAi(String provider, String key, {String model = ''}) {
     aiProvider = provider;
     aiKey = key;
+    aiModel = model;
     _p?.setString('settings.aiProvider', provider);
     key.isEmpty ? _p?.remove('settings.aiKey') : _p?.setString('settings.aiKey', key);
+    model.isEmpty ? _p?.remove('settings.aiModel') : _p?.setString('settings.aiModel', model);
     notifyListeners();
   }
 

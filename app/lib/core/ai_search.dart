@@ -217,18 +217,39 @@ class AiSearch {
     final real = await _russian(f);
     final names = {?real, if (f.ru.isNotEmpty) f.ru, if (f.orig.isNotEmpty) f.orig};
     if (real != null) f.ru = real;
+    // Keep all fetched cards for a final soft-match pass.
+    final allCards = <MediaItem>[];
     for (final n in names) {
       try {
         final cards = (await SiteClient.shared.search(n, 1)).cards;
+        allCards.addAll(cards);
         f.item = pick(cards, names, f.year);
         if (f.item != null) return;
       } catch (e) {
         Diag.log('ai', 'site-failed', {'name': n, 'error': '$e'});
       }
     }
+    // Last resort: search with the longest Russian word (useful for anime with translated names).
+    if (f.item == null && f.ru.isNotEmpty) {
+      final key = _words(_bare(f.ru)).fold('', (a, b) => b.length > a.length ? b : a);
+      if (key.length >= 4 && !names.any((n) => _bare(n) == key)) {
+        try {
+          final cards = (await SiteClient.shared.search(key, 1)).cards;
+          allCards.addAll(cards);
+          f.item = pick(cards, names, f.year);
+        } catch (_) {}
+      }
+    }
+    // Final soft-match pass over everything we fetched.
+    if (f.item == null && allCards.isNotEmpty) {
+      f.item = pick(allCards, names, f.year);
+    }
   }
 
   static String _bare(String s) => s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[^a-zа-я0-9]+'), ' ').trim();
+
+  /// Words longer than 3 chars from a bare string.
+  static Set<String> _words(String bare) => bare.split(' ').where((w) => w.length > 3).toSet();
 
   /// The card with one of [names] and the year [year] (a year off at most: releases differ);
   /// a name with something added ("Вверх (мультфильм)") only with the year.
@@ -249,6 +270,16 @@ class AiSearch {
     for (final m in cards) {
       final t = _bare(m.title);
       if ((off(m) ?? 9) <= 1 && want.any((w) => t.startsWith('$w ') || t.endsWith(' $w'))) return m;
+    }
+    // Soft match: most significant words from any name appear in the card title + year close.
+    final wantWords = {for (final w in want) ..._words(w)};
+    if (wantWords.length >= 2) {
+      for (final m in cards) {
+        final t = _bare(m.title);
+        final tWords = _words(t);
+        final common = wantWords.intersection(tWords);
+        if (common.length >= 2 && (off(m) ?? 9) <= 2) return m;
+      }
     }
     return null;
   }

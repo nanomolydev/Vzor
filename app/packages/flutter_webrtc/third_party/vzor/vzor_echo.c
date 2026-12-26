@@ -784,7 +784,7 @@ static void sy_frame(const float* mic, const float* echo_y, int n, int rate, int
   }
   sy_part = 0;
   sy_wait = SY_AGAIN;
-  int span = SY_RATE * SY_MS / 1000, near = SY_RATE / 200;
+  int span = SY_RATE * SY_MS / 1000, close = SY_RATE / 200; /* not "near": a macro in windows.h */
   float best = 0, next = 0;
   int at = 0;
   for (int L = -span; L <= span; L++) {
@@ -793,7 +793,7 @@ static void sy_frame(const float* mic, const float* echo_y, int n, int rate, int
   }
   for (int L = -span; L <= span; L++) {
     float c = fabsf(sy_a[L & (SY_FFT - 1)]);
-    if (abs(L - at) > near && c > next) next = c;
+    if (abs(L - at) > close && c > next) next = c;
   }
   if (best < SY_MIN * next || abs(at) * 1000 < 3 * SY_RATE) { /* under 3 ms: lost samples, see trk */
     sy_last = 1 << 30;

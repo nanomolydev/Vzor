@@ -62,12 +62,17 @@ class AiSearch {
       'Answer ONLY with JSON: {"films":[{"orig":"original title in English","ru":"official Russian release title","year":1998,'
       '"why":"по-русски, до 12 слов, почему именно этот"}]}. Always give 12 different titles, the most likely first.';
 
+  /// Whether the description mentions anime/cartoon/manhwa explicitly.
+  static bool _isAnime(String s) => RegExp(r'аниме|манга|манхва|мультик|мультфильм|anime|manga', caseSensitive: false).hasMatch(s);
+
   @visibleForTesting
   String question() => [
         if (similar)
           'The person liked: ${liked.join('; ')}. Recommend 12 titles alike in mood, plot and genre, well rated, none of the listed.'
-        else
-          'What is it? Description: $wish',
+        else ...[
+          if (_isAnime(wish)) 'The viewer is looking for a specific ANIME (Japanese animated series or film). Identify it precisely.',
+          'What film/series is it? The viewer describes it in Russian: $wish',
+        ],
         if (_named.isNotEmpty) 'Already named and WRONG, never repeat: ${_named.join('; ')}.',
         for (final n in _notes) 'The person adds: $n',
       ].join('\n');
@@ -117,6 +122,7 @@ class AiSearch {
         headers: {'Content-Type': 'application/json; charset=utf-8'},
         body: jsonEncode({
           'model': 'openai',
+          'reasoning': true,
           'messages': [
             {'role': 'system', 'content': _system},
             {'role': 'user', 'content': question()},

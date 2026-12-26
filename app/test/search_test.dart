@@ -45,4 +45,9 @@ void main() {
     expect(d!.directors.map((p) => (p.name, p.path)), [('Хаяо Миядзаки', '/xfsearch/director/%D1%85%D0%B0%D1%8F%D0%BE/')]);
     expect(d.cast.map((p) => p.path), ['/xfsearch/actors/%D1%80%D1%83%D0%BC%D0%B8/', '/xfsearch/actors/%D0%BC%D0%B8%D1%8E/']);
   });
+
+  test('two words are tried with a hyphen and with near words', () {
+    expect(SmartSearch.nearVariants('девочка лисица'), containsAll(['девочка-лисица', 'девочка-лисичка', 'девочка лисичка']));
+    expect(SmartSearch.nearVariants('матрица'), isEmpty);
+  });
 }

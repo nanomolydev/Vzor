@@ -35,6 +35,11 @@ class KinotonLine {
   /// How long the storage is tried before it counts as out of reach.
   static const patience = Duration(seconds: 45);
 
+  /// How long the first connection of a film is waited for: where the storage answers at all it does
+  /// within 3 s, on a slow VPN within 7. Less when it kept quiet a moment ago.
+  static const _firstContact = Duration(seconds: 12), _again = Duration(seconds: 5);
+  DateTime? _quietAt;
+
   static const _firstPiece = 512 << 10;
   static const _piece = 2 << 20;
 
@@ -316,7 +321,8 @@ class KinotonLine {
 
   /// Bytes [a]..[b] of [f] (fewer at its end) and its whole size; all of it when [b] is null.
   Future<(Uint8List, int)> _read(_File f, int a, int? b, [bool Function()? gone]) async {
-    final until = DateTime.now().add(patience);
+    final quiet = _quietAt != null && DateTime.now().difference(_quietAt!) < const Duration(minutes: 5);
+    var until = DateTime.now().add(f.head != null || dialer != null ? patience : quiet ? _again : _firstContact);
     Object last = TimeoutException('KINOGO');
     var hops = 0;
     // What came before a connection got stuck is kept: the rest is asked for from there.
@@ -338,10 +344,14 @@ class KinotonLine {
           _silent[u.host] = DateTime.now();
           f.at = null;
           if (f.head == null) throw KinotonAway(u.host);
+        } else if (f.head == null && !(gone?.call() ?? false)) {
+          _quietAt = DateTime.now();
         }
         last = e;
         continue;
       }
+      _quietAt = null;
+      until = began.add(patience);
       var good = false;
       int? onLine;
       final got = DateTime.now();

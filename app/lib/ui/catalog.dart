@@ -84,25 +84,26 @@ class _SearchScreenState extends State<SearchScreen> {
             fillColor: AppColors.card,
             isDense: true,
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-            suffixIcon: query.isEmpty ? null : IconButton(icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 18), onPressed: () { controller.clear(); setState(() => query = ''); }),
+            suffixIconConstraints: const BoxConstraints(minHeight: 40),
+            suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (query.isNotEmpty)
+                IconButton(icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 18), onPressed: () { controller.clear(); setState(() => query = ''); }),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.accent,
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AiScreen(text: controller.text.trim()))),
+                child: Text(MediaQuery.sizeOf(context).width < 600 ? 'ИИ' : 'Спросить ИИ'),
+              ),
+            ]),
           ),
           style: const TextStyle(fontSize: 16),
           onChanged: _changed,
           onSubmitted: (v) => setState(() => query = v.trim()),
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Tooltip(
-              message: 'Найти по описанию или похожее на любимое',
-              child: FilledButton.tonalIcon(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AiScreen(text: controller.text.trim()))),
-                icon: const Icon(CupertinoIcons.sparkles, size: 18),
-                label: const Text('AI'),
-              ),
-            ),
-          ),
-        ],
       ),
       body: Column(children: [
         _kinds(),

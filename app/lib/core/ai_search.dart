@@ -8,6 +8,7 @@ import 'diag.dart';
 import 'library.dart';
 import 'models.dart';
 import 'net.dart';
+import 'search.dart';
 import 'settings.dart';
 import 'site.dart';
 
@@ -19,6 +20,9 @@ class AiFilm {
   final int? year;
   final String why;
   MediaItem? item;
+
+  /// Known to Wikidata, so not made up by the network.
+  bool real = false;
 
   String get name => ru.isNotEmpty ? ru : orig;
 }
@@ -57,6 +61,11 @@ class AiSearch {
   /// Named by the network but not on the site.
   final absent = <String>[];
 
+  /// The request in English and its numbers: what it is remembered by (see [AiMemory]).
+  String _english = '';
+  List<double>? _vec;
+  final _learned = <AiFilm>{};
+
   bool get similar => liked.isNotEmpty;
 
   static const _providers = {
@@ -68,26 +77,31 @@ class AiSearch {
 
   static const _system = 'You are a film expert who identifies films, series, cartoons and anime from vague descriptions '
       'written in Russian, and recommends titles. Only real, existing titles. '
-      'IMPORTANT: include only films where the described element is a CENTRAL theme, main character or key plot point, '
-      'not films where it appears briefly, as background or as a minor detail. '
-      'Use only Latin or Cyrillic characters in titles, never mix scripts. '
-      'The "orig" field must be the original release title in English (or transliterated). '
-      'Answer ONLY with JSON: {"films":[{"orig":"original title in English","ru":"official Russian release title","year":1998,'
-      '"why":"по-русски, до 12 слов, почему именно этот"}]}. Always give 12 different titles, the most likely first.';
+      'The described element must be a CENTRAL theme, main character or key plot point, not a minor detail. '
+      'Little-known, old and non-Japanese or non-Hollywood titles count as much as famous ones. '
+      'Use only Latin or Cyrillic characters in titles. '
+      'Answer ONLY with JSON: {"en":"the whole request as one short plain English phrase, 3 to 12 words, no titles of yours",'
+      '"words":["2-5 short Russian phrases of 1-2 words, nominative, that may stand in the Russian title itself"],'
+      '"films":[{"orig":"original title in English or transliterated","ru":"official Russian release title","year":1998,'
+      '"why":"по-русски, до 12 слов, почему именно этот"}]}. '
+      'Example of words for "про девочку лисицу": ["девочка-лисичка","девочка-лиса","лисичка","лисица"]; '
+      '[] when the title can not be guessed from the description. Always give 12 different titles, the most likely first.';
 
-  /// Whether the description mentions anime/cartoon/manhwa explicitly.
-  static bool _isAnime(String s) => RegExp(r'аниме|манга|манхва|мультик|мультфильм|anime|manga', caseSensitive: false).hasMatch(s);
+  static final _drawn = RegExp('аниме|манга|манхва|мульт|anime|manga|cartoon', caseSensitive: false);
+
+  /// Everything the person said, in order.
+  String get _said => [wish, ..._notes].join(' ');
 
   @visibleForTesting
   String question() => [
         if (similar)
-          'The person liked: ${liked.join('; ')}. Recommend 12 titles alike in mood, plot and genre, well rated, none of the listed.'
-        else ...[
-          if (_isAnime(wish)) 'The viewer is looking for a specific ANIME (Japanese animated series or film). Identify it precisely.',
-          'What film/series is it? The viewer describes it in Russian: $wish',
-        ],
+          'The person liked, best marks first: ${liked.join('; ')}. Recommend 12 titles alike in mood, plot and genre, well rated, none of the listed.'
+        else
+          'What film/series is it? The person describes it in Russian: $wish',
+        if (_drawn.hasMatch(_said)) 'The person wants animation (anime or a cartoon of any country).',
         if (_named.isNotEmpty) 'Already named and WRONG, never repeat: ${_named.join('; ')}.',
         for (final n in _notes) 'The person adds: $n',
+        if (_notes.isNotEmpty) 'When the last addition is plainly a new request, answer it alone.',
       ].join('\n');
 
   /// What the person adds ("старее", "там был пёс"): the titles in hand no longer fit it.
@@ -115,10 +129,12 @@ class AiSearch {
       }
       final batch = _queue.take(4).toList();
       _queue.removeRange(0, batch.length);
-      await Future.wait([for (final f in batch) _find(f)]);
+      await Future.wait([for (final f in batch) if (f.item == null) _find(f)]);
       for (final f in batch) {
         final m = f.item;
         if (m == null) {
+          // The network makes titles up: only real ones are named as missing.
+          if (!f.real) continue;
           final label = f.year == null ? f.name : '${f.name} (${f.year})';
           // Skip garbled titles mixing writing systems (e.g. Latin+CJK).
           if (!RegExp(r'[\u3000-\u9fff\uff00-\uffef]').hasMatch(label)) absent.add(label);
@@ -140,21 +156,10 @@ class AiSearch {
     final headers = <String, String>{'Content-Type': 'application/json; charset=utf-8'};
     if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
 
-    // Fetch community hints from vector DB (fire in parallel, ignore failures).
-    final (:good, :bad) = await AiMemory.similar(question())
-        .catchError((_) => (good: <AiHint>[], bad: <AiHint>[]));
-    final goodLine = good.isEmpty ? '' :
-        '\nCommunity data: users with similar requests chose these films - prioritise if they fit: '
-        '${good.map((h) => '${h.filmRu}${h.filmYear != null ? " (${h.filmYear})" : ""}').join(', ')}.';
-    final badLine = bad.isEmpty ? '' :
-        '\nCommunity data: users found these WRONG for similar requests - avoid suggesting: '
-        '${bad.map((h) => h.filmRu).join(', ')}.';
-    final hintLine = goodLine + badLine;
-
     final body = <String, Object?>{
       'model': model,
       'messages': [
-        {'role': 'system', 'content': _system + hintLine},
+        {'role': 'system', 'content': _system},
         {'role': 'user', 'content': question()},
       ],
       'response_format': {'type': 'json_object'},
@@ -168,7 +173,8 @@ class AiSearch {
     if (r.status == 402 || r.status == 429 || r.status == 503) {
       final s = int.tryParse(RegExp(r'Retry after (\d+)').firstMatch(r.body)?.group(1) ?? '');
       Diag.log('ai', 'busy', {'status': r.status, 'seconds': s});
-      throw AiBusy((s ?? 45) + 1);
+      // An overloaded server is free again in seconds, a limit is not.
+      throw AiBusy(s != null ? s + 1 : r.status == 503 ? 8 : 46);
     }
     if (r.status == 400 || r.status == 401 || r.status == 403) {
       Diag.log('ai', 'no-key', {'status': r.status, 'prov': prov, 'hint': r.body.length > 100 ? r.body.substring(0, 100) : r.body});
@@ -186,19 +192,137 @@ class AiSearch {
     _named
       ..clear()
       ..addAll(known);
-    Diag.log('ai', 'named', {'similar': similar, 'films': [for (final f in films) '${f.orig}|${f.ru}|${f.year}']});
-    return films;
+    final (en, words) = brief(r.body);
+    Diag.log('ai', 'named', {'similar': similar, 'en': en, 'words': words, 'films': [for (final f in films) '${f.orig}|${f.ru}|${f.year}']});
+    _english = en.isEmpty ? '' : similar ? 'something similar to: $en' : en;
+    _vec = null;
+    final (hints, (sure, maybe)) = await (_remembered(), _byWords(similar ? const [] : words)).wait;
+    return order(films, hints, sure, maybe);
+  }
+
+  Future<List<AiHint>> _remembered() async {
+    if (_english.isEmpty) return const [];
+    final vec = _vec = await AiMemory.embed(_english);
+    if (vec == null) return const [];
+    final hints = await AiMemory.near(vec);
+    if (hints.isNotEmpty) Diag.log('ai_mem', 'near', {'q': _english, 'films': [for (final h in hints) '${h.ru}|${h.score}']});
+    return hints;
+  }
+
+  /// What people chose for the same goes first, then titles made of the request's own words, then the
+  /// network's; those turned down go to the end.
+  @visibleForTesting
+  static List<AiFilm> order(List<AiFilm> named, List<AiHint> hints, List<AiFilm> sure, List<AiFilm> maybe) {
+    bool same(AiHint h, AiFilm f) =>
+        (_bare(h.ru) == _bare(f.item?.title ?? f.ru) || h.orig.isNotEmpty && _bare(h.orig) == _bare(f.orig)) &&
+        (h.year == null || f.year == null || (h.year! - f.year!).abs() <= 1);
+    final chosen = [
+      for (final h in hints)
+        if (h.score > 0)
+          named.where((f) => same(h, f)).firstOrNull ??
+              AiFilm(ru: h.ru, orig: h.orig, year: h.year, why: 'Это выбирали те, кто искал похожее'),
+    ];
+    bool bad(AiFilm f) => hints.any((h) => h.score < 0 && same(h, f));
+    final rest = [for (final f in [...sure, ...named, ...maybe]) if (!chosen.contains(f)) f];
+    return [...chosen, ...rest.where((f) => !bad(f)), ...rest.where(bad)];
+  }
+
+  /// Titles of the catalogue itself by the words the network gave: it does not know every one there
+  /// is. First those whose whole name is made of the words, then those with one of them.
+  Future<(List<AiFilm>, List<AiFilm>)> _byWords(List<String> words) async {
+    if (words.isEmpty) return (const <AiFilm>[], const <AiFilm>[]);
+    final single = [for (final w in words) if (!w.contains(RegExp(r'[\s-]'))) w];
+    final asked = {if (single.length > 1) '${single[0]}-${single[1]}', ...words}.take(6);
+    final lists = await Future.wait([
+      for (final w in asked)
+        SiteClient.shared.search(w, 1).then((p) => p.cards).catchError((Object e) {
+          Diag.log('ai', 'site-failed', {'name': w, 'error': '$e'});
+          return <MediaItem>[];
+        }),
+    ]);
+    final cards = {for (final l in lists) for (final m in l) m.url: m}.values;
+    final drawn = _drawn.hasMatch(_said);
+    final sure = <AiFilm>[], maybe = <AiFilm>[];
+    for (final m in cards) {
+      if (drawn && !SearchKind.anime.matches(m) && !SearchKind.cartoon.matches(m)) continue;
+      final n = overlap(m.title, words);
+      if (n == 0) continue;
+      final f = AiFilm(ru: m.title, orig: '', year: int.tryParse(RegExp(r'(19|20)\d\d').firstMatch(m.year)?.group(0) ?? ''),
+          why: 'Нашёл в каталоге по словам из описания')
+        ..item = m;
+      (n >= 2 ? sure : maybe).add(f);
+    }
+    Diag.log('ai', 'by-words', {'sure': [for (final f in sure) f.ru], 'maybe': maybe.length});
+    return (sure.take(3).toList(), maybe.take(4).toList());
+  }
+
+  /// 2: [title] is made of [phrases]' words only, two at least; 1: has one of them; 0: none.
+  @visibleForTesting
+  static int overlap(String title, Iterable<String> phrases) {
+    final have = {for (final p in phrases) ..._bare(p).split(' ')}..removeWhere((w) => w.length < 3);
+    final own = _bare(title).split(' ').where((w) => w.length >= 3).toList();
+    final hit = own.where((w) => have.any((h) => _akin(w, h))).length;
+    return hit >= 2 && hit == own.length ? 2 : hit > 0 ? 1 : 0;
+  }
+
+  /// Forms of one word: "лисица", "лисичка", "лисы".
+  static bool _akin(String a, String b) {
+    if (a == b) return true;
+    final short = a.length < b.length ? a.length : b.length;
+    var same = 0;
+    while (same < short && a[same] == b[same]) {
+      same++;
+    }
+    return same >= 4 || same == 3 && short <= 4 && (a.length - b.length).abs() <= 1;
+  }
+
+  /// The viewer opened [f] among the answers.
+  void chose(AiFilm f) => _teach([f], true);
+
+  /// The viewer turned [shown] down; those opened are not counted.
+  void refused(List<AiFilm> shown) => _teach(shown, false);
+
+  void _teach(List<AiFilm> films, bool liked) {
+    final vec = _vec;
+    final fresh = [for (final f in films) if (_learned.add(f)) f];
+    if (vec == null || fresh.isEmpty) return;
+    AiMemory.learn(_english, vec, liked: liked, films: [
+      for (final f in fresh) AiHint(ru: f.item?.title ?? f.name, orig: f.orig, year: f.year, score: 0),
+    ]);
+  }
+
+  static String _content(String body) {
+    try {
+      return '${(((jsonDecode(body) as Map)['choices'] as List).first as Map)['message']['content']}';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// The request in English and the words to look for in the catalogue.
+  @visibleForTesting
+  static (String, List<String>) brief(String body) {
+    final text = _content(body);
+    Object? part(String name, String value) {
+      try {
+        return jsonDecode(RegExp('"$name"\\s*:\\s*($value)').firstMatch(text)!.group(1)!);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final en = '${part('en', r'"(?:[^"\\]|\\.)*"') ?? ''}'.trim().toLowerCase();
+    final words = part('words', r'\[[^\[\]]*\]');
+    return (
+      en.length > 200 ? en.substring(0, 200) : en,
+      [if (words is List) for (final w in words) if ('$w'.trim().length >= 3) '$w'.trim()],
+    );
   }
 
   /// The titles in the network's answer; an answer cut short gives those that came whole.
   @visibleForTesting
   static List<AiFilm> parse(String body) {
-    String text;
-    try {
-      text = '${(((jsonDecode(body) as Map)['choices'] as List).first as Map)['message']['content']}';
-    } catch (_) {
-      return [];
-    }
+    final text = _content(body);
     final out = <AiFilm>[];
     for (final m in RegExp(r'\{[^{}]*\}').allMatches(text)) {
       try {
@@ -216,40 +340,22 @@ class AiSearch {
   static Future<void> _find(AiFilm f) async {
     final real = await _russian(f);
     final names = {?real, if (f.ru.isNotEmpty) f.ru, if (f.orig.isNotEmpty) f.orig};
-    if (real != null) f.ru = real;
-    // Keep all fetched cards for a final soft-match pass.
-    final allCards = <MediaItem>[];
+    if (real != null) {
+      f
+        ..ru = real
+        ..real = true;
+    }
     for (final n in names) {
       try {
-        final cards = (await SiteClient.shared.search(n, 1)).cards;
-        allCards.addAll(cards);
-        f.item = pick(cards, names, f.year);
+        f.item = pick((await SiteClient.shared.search(n, 1)).cards, names, f.year);
         if (f.item != null) return;
       } catch (e) {
         Diag.log('ai', 'site-failed', {'name': n, 'error': '$e'});
       }
     }
-    // Last resort: search with the longest Russian word (useful for anime with translated names).
-    if (f.item == null && f.ru.isNotEmpty) {
-      final key = _words(_bare(f.ru)).fold('', (a, b) => b.length > a.length ? b : a);
-      if (key.length >= 4 && !names.any((n) => _bare(n) == key)) {
-        try {
-          final cards = (await SiteClient.shared.search(key, 1)).cards;
-          allCards.addAll(cards);
-          f.item = pick(cards, names, f.year);
-        } catch (_) {}
-      }
-    }
-    // Final soft-match pass over everything we fetched.
-    if (f.item == null && allCards.isNotEmpty) {
-      f.item = pick(allCards, names, f.year);
-    }
   }
 
   static String _bare(String s) => s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[^a-zа-я0-9]+'), ' ').trim();
-
-  /// Words longer than 3 chars from a bare string.
-  static Set<String> _words(String bare) => bare.split(' ').where((w) => w.length > 3).toSet();
 
   /// The card with one of [names] and the year [year] (a year off at most: releases differ);
   /// a name with something added ("Вверх (мультфильм)") only with the year.
@@ -270,16 +376,6 @@ class AiSearch {
     for (final m in cards) {
       final t = _bare(m.title);
       if ((off(m) ?? 9) <= 1 && want.any((w) => t.startsWith('$w ') || t.endsWith(' $w'))) return m;
-    }
-    // Soft match: most significant words from any name appear in the card title + year close.
-    final wantWords = {for (final w in want) ..._words(w)};
-    if (wantWords.length >= 2) {
-      for (final m in cards) {
-        final t = _bare(m.title);
-        final tWords = _words(t);
-        final common = wantWords.intersection(tWords);
-        if (common.length >= 2 && (off(m) ?? 9) <= 2) return m;
-      }
     }
     return null;
   }

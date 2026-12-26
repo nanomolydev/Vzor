@@ -1,126 +1,71 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'account.dart' show Supabase;
 import 'diag.dart';
 import 'net.dart';
 
-/// A film the network suggested that the user actually tapped.
+/// A film people chose ([score] > 0) or turned down (< 0) for a request of nearly the same meaning.
 class AiHint {
-  const AiHint({required this.filmRu, required this.filmOrig, required this.filmYear, required this.clicks});
-  final String filmRu;
-  final String filmOrig;
-  final int? filmYear;
-  final int clicks;
+  const AiHint({required this.ru, required this.orig, required this.year, required this.score});
+  final String ru, orig;
+  final int? year;
+  final int score;
 }
 
-/// Stores every AI-search query and which results the user tapped, then uses
-/// those signals (via pgvector cosine similarity) to surface better answers.
-/// Anonymous: no user id, no account required.
+/// What people looked for and which film turned out right, shared by everyone and nameless. Compared
+/// by meaning (gte-small, pgvector), so a request must be in English: the model gives every Russian
+/// text nearly the same numbers.
 class AiMemory {
   AiMemory._();
 
-  static String get _base => '${Supabase.url}/functions/v1/embed';
-  static String get _rest => '${Supabase.url}/rest/v1';
-  static String get _key => Supabase.anonKey;
-
-  static Map<String, String> get _h => {
-        'Authorization': 'Bearer $_key',
-        'apikey': _key,
+  static Map<String, String> get _headers => {
+        'Authorization': 'Bearer ${Supabase.anonKey}',
+        'apikey': Supabase.anonKey,
         'Content-Type': 'application/json',
       };
 
-  /// Embed [text] using the Supabase Edge Function (gte-small, 384 dims).
-  static Future<List<double>?> _embed(String text) async {
+  static Future<String?> _post(String path, Object body) async {
     try {
-      final r = await Net.post(_base,
-          headers: {'Authorization': 'Bearer $_key', 'Content-Type': 'application/json'},
-          body: jsonEncode({'text': text}),
-          timeout: const Duration(seconds: 10));
-      if (r.status != 200) return null;
-      final v = (jsonDecode(r.body)['embedding'] as List?)?.cast<double>();
-      return v;
+      final r = await Net.post('${Supabase.url}$path', headers: _headers, body: jsonEncode(body), timeout: const Duration(seconds: 8));
+      if (r.status >= 200 && r.status < 300) return r.body;
+      Diag.log('ai_mem', 'refused', {'path': path, 'status': r.status});
     } catch (e) {
-      Diag.log('ai_mem', 'embed_err', {'e': '$e'});
+      Diag.log('ai_mem', 'failed', {'path': path, 'error': '$e'});
+    }
+    return null;
+  }
+
+  static Future<List<double>?> embed(String english) async {
+    final body = await _post('/functions/v1/embed', {'text': english});
+    if (body == null) return null;
+    try {
+      return [for (final x in (jsonDecode(body) as Map)['embedding'] as List) (x as num).toDouble()];
+    } catch (_) {
       return null;
     }
   }
 
-  /// Find semantically similar past results, split into good (score>0) and bad (score<=0).
-  static Future<({List<AiHint> good, List<AiHint> bad})> similar(String query, {int limit = 8}) async {
-    final vec = await _embed(query);
-    if (vec == null) return (good: <AiHint>[], bad: <AiHint>[]);
+  static Future<List<AiHint>> near(List<double> vec) async {
+    final body = await _post('/rest/v1/rpc/ai_near', {'qvec': vec, 'lim': 12});
+    if (body == null) return const [];
     try {
-      final r = await Net.post('$_rest/rpc/ai_similar',
-          headers: _h,
-          body: jsonEncode({'qvec': vec, 'lim': limit}),
-          timeout: const Duration(seconds: 8));
-      if (r.status != 200) return (good: <AiHint>[], bad: <AiHint>[]);
-      final rows = jsonDecode(r.body) as List;
-      final good = <AiHint>[], bad = <AiHint>[];
-      for (final row in rows) {
-        final hint = AiHint(
-          filmRu: row['film_ru'] as String,
-          filmOrig: (row['film_orig'] as String?) ?? '',
-          filmYear: row['film_year'] as int?,
-          clicks: (row['score'] as num).toInt(),
-        );
-        if (hint.clicks > 0) good.add(hint); else bad.add(hint);
-      }
-      return (good: good, bad: bad);
-    } catch (e) {
-      Diag.log('ai_mem', 'similar_err', {'e': '$e'});
-      return (good: <AiHint>[], bad: <AiHint>[]);
+      return [
+        for (final r in (jsonDecode(body) as List).whereType<Map>())
+          AiHint(ru: '${r['film_ru']}', orig: '${r['film_orig'] ?? ''}', year: r['film_year'] as int?, score: (r['score'] as num).toInt()),
+      ];
+    } catch (_) {
+      return const [];
     }
   }
 
-  /// Record that the shown films were NOT what the user wanted for this query.
-  static Future<void> reject(String query, List<String> filmRus, List<String> filmOrigs, List<int?> filmYears) async {
-    if (filmRus.isEmpty) return;
-    try {
-      await Net.post('$_rest/rpc/ai_reject',
-          headers: _h,
-          body: jsonEncode({
-            'q': query,
-            'film_rus': filmRus,
-            'film_origs': filmOrigs,
-            'film_years': filmYears,
-          }),
-          timeout: const Duration(seconds: 6));
-    } catch (_) {}
-  }
-
-  /// Store the query embedding and seed each film with 0 clicks (upsert-safe).
-  /// Call after results arrive so we don't block the first display.
-  static Future<void> record(String query, List<String> filmRus, List<String> filmOrigs, List<int?> filmYears) async {
-    final vec = await _embed(query);
-    final rows = <Map<String, Object?>>[];
-    for (var i = 0; i < filmRus.length; i++) {
-      rows.add({
-        'query': query,
-        'embedding': vec,
-        'film_ru': filmRus[i],
-        'film_orig': filmOrigs[i],
-        'film_year': filmYears[i],
-        'clicks': 0,
-      });
-    }
-    if (rows.isEmpty) return;
-    try {
-      await Net.post('$_rest/ai_clicks',
-          headers: {..._h, 'Prefer': 'resolution=ignore-duplicates'},
-          body: jsonEncode(rows),
-          timeout: const Duration(seconds: 8));
-    } catch (_) {}
-  }
-
-  /// Increment the click counter for one film in a query. Fire-and-forget.
-  static Future<void> click(String query, String filmRu, String filmOrig, int? filmYear) async {
-    try {
-      await Net.post('$_rest/rpc/ai_click',
-          headers: _h,
-          body: jsonEncode({'q': query, 'fru': filmRu, 'forig': filmOrig, 'fyear': filmYear}),
-          timeout: const Duration(seconds: 6));
-    } catch (_) {}
+  static Future<void> learn(String english, List<double> vec, {required bool liked, required List<AiHint> films}) async {
+    if (films.isEmpty) return;
+    final ok = await _post('/rest/v1/rpc/ai_learn', {
+      'q': english,
+      'qvec': vec,
+      'liked': liked,
+      'films': [for (final f in films.take(12)) {'ru': f.ru, 'orig': f.orig, 'year': f.year}],
+    });
+    if (ok != null) Diag.log('ai_mem', 'learned', {'q': english, 'liked': liked, 'films': films.length});
   }
 }

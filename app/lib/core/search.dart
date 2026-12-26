@@ -69,7 +69,7 @@ class SmartSearch {
   int _site = 1;
   bool _more = true;
 
-  static const _maxTries = 8;
+  static const _maxTries = 14;
 
   /// At most this many site pages are read for one page here (a kind can leave a page empty).
   static const _pagesPerLoad = 4;
@@ -84,11 +84,12 @@ class SmartSearch {
       final main = await _collect(v);
       // The same query with near words in it: their first results after the typed ones.
       final extra = <MediaItem>[];
-      for (final s in synonymVariants(v).take(2)) {
-        try {
-          final r = await SiteClient.shared.search(s, 1);
-          extra.addAll(r.cards.where(kind.matches));
-        } catch (_) {}
+      final near = {...nearVariants(v), ...synonymVariants(v).reversed}.where((s) => s != v).take(5);
+      final found = await Future.wait([
+        for (final s in near) SiteClient.shared.search(s, 1).then((r) => r.cards).catchError((_) => <MediaItem>[]),
+      ]);
+      for (final cards in found) {
+        extra.addAll(cards.where(kind.matches));
       }
       final seen = main.cards.map((c) => c.url).toSet();
       final more = [for (final c in extra) if (seen.add(c.url)) c];
@@ -104,7 +105,7 @@ class SmartSearch {
   /// the results). Null when none does.
   Future<String?> _pick() async {
     var tries = 0;
-    for (final v in variants(query)) {
+    for (final v in [query.trim(), ...nearVariants(query), ...variants(query).skip(1)]) {
       final r = await SiteClient.shared.search(v, 1);
       if (r.cards.isNotEmpty) {
         if (v != query.trim()) {
@@ -171,6 +172,7 @@ class SmartSearch {
 
   /// Words that mean nearly the same in titles, in matching forms ("другая" → "иная").
   static const _synonyms = [
+    ['лисица', 'лисичка', 'лиса'], ['волчица', 'волк'], ['кошка', 'кот', 'котенок'], ['собака', 'пес', 'щенок'],
     ['другой', 'иной'], ['другая', 'иная'], ['другое', 'иное'], ['другие', 'иные'], ['другого', 'иного'], ['другую', 'иную'], ['другом', 'ином'],
     ['большой', 'огромный', 'великий'], ['большая', 'огромная', 'великая'], ['большое', 'огромное', 'великое'], ['большие', 'огромные', 'великие'],
     ['маленький', 'малый', 'крошечный'], ['маленькая', 'малая', 'крошечная'], ['маленькие', 'малые'],
@@ -203,6 +205,19 @@ class SmartSearch {
     }
     return m;
   }();
+
+  /// A short query written the other way: the site finds a phrase only as its title has it
+  /// ("девочка лисица" is "Девочка-лисичка" there).
+  @visibleForTesting
+  static List<String> nearVariants(String query) {
+    final q = query.trim().toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[\s-]+'), ' ');
+    if (q.split(' ').length != 2) return const [];
+    // The last word's near ones first: it names the subject.
+    final all = [q, ...synonymVariants(q).reversed];
+    return [
+      for (final v in all.take(4)) ...[v.replaceAll(' ', '-'), v],
+    ]..removeWhere((v) => v == query.trim());
+  }
 
   /// The query with one word swapped for a near one, for each word that has some.
   @visibleForTesting

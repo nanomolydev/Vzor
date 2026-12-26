@@ -37,6 +37,7 @@ import 'core/site_relay.dart';
 import 'ui/library_screen.dart';
 import 'ui/settings_screen.dart';
 import 'ui/splash.dart';
+import 'core/ai_self_check.dart';
 import 'ui/web_player.dart';
 import 'ui/tv_focus.dart';
 import 'ui/widgets.dart';
@@ -56,7 +57,7 @@ Future<void> main(List<String> args) async {
     await TorrentSelfCheck.run(torrentTest);
     exit(0);
   }
-  await FloatWindow.init();
+  if (Platform.environment['VZOR_AITEST'] == null) await FloatWindow.init();
   await Diag.start();
   Pip.init();
   KeyNav.init();
@@ -83,6 +84,11 @@ Future<void> main(List<String> args) async {
   await DownloadCenter.shared.load();
   await TransferServer.shared.init();
   await Settings.shared.load();
+  final aiTest = Platform.environment['VZOR_AITEST'];
+  if (aiTest != null) {
+    await AiSelfCheck.run(aiTest);
+    exit(0);
+  }
   await Profile.shared.load(); // after Settings (the nick) and Account (the session)
   await Posters.load();
   DetailCache.load(); // titles seen before open at once; not waited for

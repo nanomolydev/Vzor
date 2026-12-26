@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vzor/core/ai_memory.dart';
 import 'package:vzor/core/ai_search.dart';
 import 'package:vzor/core/library.dart';
 import 'package:vzor/core/models.dart';
@@ -42,5 +43,34 @@ void main() {
     LibraryEntry e(String t, int? stars) => LibraryEntry(
         media: card(t, '2000'), status: WatchStatus.completed, kind: MediaKind.of(card(t, '2000')), added: 0, updated: 0, stars: stars);
     expect(AiSearch.favourites([e('a', 7), e('b', 3), e('c', 10), e('d', null)]).map((x) => x.media.title), ['c', 'a', 'd']);
+  });
+
+  test('the request in English and the catalogue words, also of an answer cut short', () {
+    final (en, words) = AiSearch.brief(answer('{"en":"Anime about a \\"fox\\" girl","words":["девочка-лисичка","лисица"],"films":[{"orig":"Up'));
+    expect(en, 'anime about a "fox" girl');
+    expect(words, ['девочка-лисичка', 'лисица']);
+    expect(AiSearch.brief(answer('sorry')).$2, isEmpty);
+  });
+
+  test('a title made of the words, one with a word of them, a stranger', () {
+    const words = ['девочка-лиса', 'лисица'];
+    expect(AiSearch.overlap('Девочка-лисичка', words), 2);
+    expect(AiSearch.overlap('Лисица и пёс', words), 1);
+    expect(AiSearch.overlap('Девочки не плачут', ['лисица']), 0);
+    expect(AiSearch.overlap('Кошка', ['кофе']), 0);
+  });
+
+  test('what people chose goes first, what they turned down last', () {
+    AiFilm f(String ru, int y) => AiFilm(ru: ru, orig: '', year: y, why: '');
+    final out = AiSearch.order(
+      [f('Инуяша', 2000), f('Сэнко', 2019)],
+      const [AiHint(ru: 'Девочка-лисичка', orig: '', year: 2007, score: 3), AiHint(ru: 'Инуяша', orig: '', year: 2000, score: -2)],
+      const [], [f('Лиса', 2010)],
+    );
+    expect(out.map((x) => x.ru), ['Девочка-лисичка', 'Сэнко', 'Лиса', 'Инуяша']);
+  });
+
+  test('a like name of the same year is not the film', () {
+    expect(AiSearch.pick([card('Последний большой побег', '2009')], ['Большой побег из школы последний'], 2009), null);
   });
 }

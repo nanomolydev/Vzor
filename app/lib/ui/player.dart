@@ -1883,6 +1883,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _offerRating(p);
       if (!started && p > Duration.zero) {
         started = true;
+        final now = current;
+        if (now != null && !now.offline && !now.progressive) {
+          _down.remove(now.provider);
+          if (now.provider != Provider.torrent) _worked = now.provider;
+        }
         _hush(2000);
         _reportLoading();
         final pending = _pendingRemote ?? widget.party;
@@ -2451,9 +2456,46 @@ class _PlayerScreenState extends State<PlayerScreen> {
     scheduleMicrotask(DownloadCenter.shared.acdnFree);
   }
 
+  /// Players that gave nothing a moment ago, and the one that played last: for all films, as it is the
+  /// network that lets them through or not.
+  static final _down = <Provider, DateTime>{};
+  static Provider? _worked;
+  static bool _isDown(_Option o) {
+    final t = _down[o.provider];
+    return !o.offline && !o.progressive && t != null && DateTime.now().difference(t) < const Duration(minutes: 5);
+  }
+
+  /// The options from [from] on in the order worth trying: the player that worked, others, silent ones.
+  void _bestFirst(int from) {
+    int rank(_Option o) => o.offline || o.progressive
+        ? 0
+        : o.source.placeholder
+            ? 3
+            : _isDown(o)
+                ? 4
+                : o.provider == _worked
+                    ? 1
+                    : 2;
+    final rest = options.sublist(from);
+    final order = {for (final (i, o) in rest.indexed) o: i};
+    rest.sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : order[a]!.compareTo(order[b]!);
+    });
+    options = [...options.take(from), ...rest];
+  }
+
   void _openEpisode({Duration? at}) {
     options = _optionsFor(episode);
     optionIndex = 0;
+    if (options.isNotEmpty && _isDown(options.first)) {
+      final skipped = options.first.provider;
+      _bestFirst(0);
+      if (options.first.provider != skipped) {
+        Diag.log('player', 'skip-silent', {'player': skipped.title, 'to': options.first.label});
+        _notice('${skipped.title} только что не отвечал, включаю ${options.first.provider.title}');
+      }
+    }
     final resume = WatchHistory.shared.resume(widget.media.url, episode.id);
     if (!widget.media.url.startsWith('file:')) Library.shared.startedWatching(widget.media);
     // The saved place is in the timeline of the player it was watched with; another one gets moved.
@@ -2563,6 +2605,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         url = await HdvbClient.resolve(url).timeout(const Duration(seconds: 20));
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
+        _down[o.provider] = DateTime.now();
         if (mounted && current == o) {
           _notice('CCDN сейчас не отдаёт видео, включаю другой плеер');
           _fallback('CCDN не отдаёт ссылку на видео');
@@ -2821,6 +2864,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     while (last + 1 < options.length && options[last + 1].provider == Provider.kinoton) {
       last++;
     }
+    _down[Provider.kinoton] = DateTime.now();
     Diag.log('player', 'kinoton-silent', {'passed': last - optionIndex + 1});
     _kinotonAt = DateTime.now(); // the links are fine: not taken again
     // If a download is in progress, play from it straight away.
@@ -2833,7 +2877,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _notice('Видеосервер KINOGO не отвечает; возможно, до него не достаёт VPN');
     optionIndex = last;
-    _fallback('Видеосервер KINOGO не отвечает');
+    _fallback('Видеосервер KINOGO не отвечает', passed: 'KINOGO');
   }
 
   /// Gives [o] [seconds] to start; longer (75 s in all) while its film is coming, only slowly.
@@ -2842,6 +2886,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final began = DateTime.now();
     int have() => MediaProxy.shared.received + KinotonLine.shared.received + AllohaClient.meter.total;
     final total0 = have();
+    final kinogo = o.provider == Provider.kinoton && !o.offline && !o.progressive;
+    var asked = false;
     var had = total0;
     void wait(int s) => startTimer = Timer(Duration(seconds: s), () {
           final now = have(), came = now - had;
@@ -2851,14 +2897,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (mounted && !started) setState(() => status = 'Интернет медленный, видео идёт понемногу…');
             return wait(10);
           }
-          // KINOGO with zero data: the video server is unreachable, skip all its qualities at once.
-          if (o.provider == Provider.kinoton && now == total0) { _passKinoton(o); return; }
+          if (kinogo && now == total0) return _passKinoton(o);
+          if (kinogo && !asked) {
+            asked = true;
+            return wait(seconds - 15);
+          }
+          // Not a byte: its lower qualities would be as silent.
+          if (now == total0 && o.provider != Provider.torrent && !o.offline && !o.progressive) _down[o.provider] = DateTime.now();
           _fallback('Источник слишком долго не отвечает');
         });
-    wait(seconds);
+    // KINOGO that sent nothing in 15 s sends nothing later either.
+    wait(kinogo ? 15 : seconds);
   }
 
-  void _fallback(String why) {
+  /// [passed]: the player given up on as a whole, not only its option.
+  void _fallback(String why, {String? passed}) {
     if (started || !mounted) return;
     // KINOGO refused links of a minute ago: taken again once, the same option then.
     final o = current;
@@ -2876,10 +2929,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (optionIndex + 1 < options.length) {
       final from = current;
       if (at != null) _markSwitch(from, at);
+      _bestFirst(optionIndex + 1);
       optionIndex++;
       final to = current;
       if (from != null && to != null && !from.offline && from.label.replaceAll(' HLS', '') != to.label.replaceAll(' HLS', '')) {
-        _notice('${from.label.replaceAll(' HLS', '')} не запускается, включаю ${to.label.replaceAll(' HLS', '')}');
+        _notice('${passed ?? from.label.replaceAll(' HLS', '')} не запускается, включаю ${to.label.replaceAll(' HLS', '')}');
       }
       _openOption(at: at);
     } else {

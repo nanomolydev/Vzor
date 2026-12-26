@@ -194,18 +194,7 @@ class _AninetScreenState extends State<AninetScreen> {
 }
 
 /// The button of "Моё".
-class AninetButton extends StatelessWidget {
-  const AninetButton({super.key});
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: 'Перенести из AniNet',
-        icon: Image.asset('assets/aninet.png', width: 26, height: 26, filterQuality: FilterQuality.medium),
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AninetScreen())),
-      );
-}
-
-/// Import-from button: shows a menu of sources (AniNet now, more later).
+/// The services a list can be carried over from.
 class ImportButton extends StatelessWidget {
   const ImportButton({super.key});
 

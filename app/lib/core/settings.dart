@@ -102,7 +102,15 @@ class Settings extends ChangeNotifier {
     quality = _p!.getInt('settings.quality');
     aiProvider = _p!.getString('settings.aiProvider') ?? 'pollinations';
     aiKey = _p!.getString('settings.aiKey') ?? '';
-    aiModel = _p!.getString('settings.aiModel') ?? '';
+    // Clear saved model when it no longer matches the provider's expected format.
+    final savedModel = _p!.getString('settings.aiModel') ?? '';
+    final validModel = switch (aiProvider) {
+      'gemini' => savedModel.startsWith('models/') ? savedModel : '',
+      'groq' => savedModel.isNotEmpty && !savedModel.contains('/') ? savedModel : '',
+      _ => savedModel,
+    };
+    aiModel = validModel;
+    if (validModel != savedModel) _p?.remove('settings.aiModel');
     aiCallsToday = _p!.getInt('settings.aiCallsToday') ?? 0;
     aiCallsDate = _p!.getString('settings.aiCallsDate') ?? '';
     try {

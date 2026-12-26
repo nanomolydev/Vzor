@@ -54,10 +54,12 @@ class AiSearch {
   static const _url = 'https://text.pollinations.ai/openai';
 
   static const _system = 'You are a film expert who identifies films, series, cartoons and anime from vague descriptions '
-      'written in Russian, and recommends titles. Only real titles with their exact original names. '
+      'written in Russian, and recommends titles. Only real, existing titles. '
       'IMPORTANT: include only films where the described element is a CENTRAL theme, main character or key plot point, '
       'not films where it appears briefly, as background or as a minor detail. '
-      'Answer ONLY with JSON: {"films":[{"orig":"original title","ru":"official Russian release title","year":1998,'
+      'Use only Latin or Cyrillic characters in titles, never mix scripts. '
+      'The "orig" field must be the original release title in English (or transliterated). '
+      'Answer ONLY with JSON: {"films":[{"orig":"original title in English","ru":"official Russian release title","year":1998,'
       '"why":"по-русски, до 12 слов, почему именно этот"}]}. Always give 12 different titles, the most likely first.';
 
   @visibleForTesting
@@ -99,7 +101,9 @@ class AiSearch {
       for (final f in batch) {
         final m = f.item;
         if (m == null) {
-          absent.add(f.year == null ? f.name : '${f.name} (${f.year})');
+          final label = f.year == null ? f.name : '${f.name} (${f.year})';
+          // Skip garbled titles mixing writing systems (e.g. Latin+CJK).
+          if (!RegExp(r'[\u3000-\u9fff\uff00-\uffef]').hasMatch(label)) absent.add(label);
         } else if (!_skip.contains(m.url) && _seen.add(m.url)) {
           out.add(f);
         }

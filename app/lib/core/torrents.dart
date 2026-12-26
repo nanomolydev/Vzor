@@ -512,8 +512,10 @@ class Torrents extends ChangeNotifier {
       _ids[r.hash] = id;
       Diag.log('torrent', 'added', {'hash': r.hash, 'title': r.title});
     }
+    e.resumeTorrent(id); // paused by [_hush]
     final until = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(until)) {
+      if (_ids[r.hash] != id) throw const NoPeers(); // let go meanwhile
       final files = e.getFiles(id);
       if (files.isNotEmpty) {
         // Nothing is downloaded but what is watched or chosen.
@@ -542,6 +544,7 @@ class Torrents extends ChangeNotifier {
   /// A local address the player opens; the engine fetches the parts around what is played first.
   StreamInfo watch(String hash, int file) {
     final id = _ids[hash]!;
+    _engine!.resumeTorrent(id); // paused by [_hush]
     final s = _engine!.startStream(id, fileIndex: file);
     Diag.log('torrent', 'stream', {'hash': hash, 'file': file, 'url': s.url});
     return s;
@@ -576,6 +579,23 @@ class Torrents extends ChangeNotifier {
     _saveJobs();
     Diag.log('torrent', 'download', {'hash': r.hash, 'files': job.files.length});
     notifyListeners();
+  }
+
+  /// The releases neither watched ([users]) nor kept fall silent; how many there were.
+  int _hush(Map<String, int> users) {
+    final e = _engine;
+    if (e == null) return 0;
+    var n = 0;
+    for (final MapEntry(key: hash, value: id) in _ids.entries.toList()) {
+      if (_jobs.containsKey(hash) || (users[hash] ?? 0) > 0) continue;
+      n++;
+      if (e.getFiles(id).isEmpty) {
+        remove(hash);
+      } else {
+        e.pauseTorrent(id);
+      }
+    }
+    return n;
   }
 
   /// Stops keeping the release and deletes what was downloaded.
@@ -824,6 +844,19 @@ class TorrentAuto {
 
   static final _warmed = <String>{};
 
+  /// A film plays from the site's players: releases found ahead must not take the line. A dozen of
+  /// them called hundreds of peers at once, and through a VPN of 115 KB/s no player could start
+  /// (26.12). Those without a list of files yet are let go; those with one wait paused.
+  static bool _away = false;
+  static void stepAside() {
+    _away = true;
+    final n = Torrents.shared._hush(_users);
+    if (n > 0) Diag.log('torrent', 'aside', {'releases': n});
+  }
+
+  /// No film plays, or TORRENT was picked.
+  static void comeBack() => _away = false;
+
   /// How many releases are asked at once.
   static final _width = Platform.isIOS || Platform.isAndroid ? 4 : 8;
 
@@ -832,7 +865,7 @@ class TorrentAuto {
   /// the 20-85 s of search and metadata, and the release with the most seeds wins instead of the
   /// one that answered first (a 6-seed one played while the 550-seed one came 85 s late, 15.12).
   static Future<void> warm(MediaItem media, int season) async {
-    if (!Torrents.supported || !_warmed.add('${media.url}|$season')) return;
+    if (!Torrents.supported || _away || !_warmed.add('${media.url}|$season')) return;
     try {
       if (!await Torrents.shared.start()) return;
       final all = await candidates(media.title, media.year, season);
@@ -846,7 +879,7 @@ class TorrentAuto {
       final top = ([...all]..sort((a, b) => b.weight.compareTo(a.weight))).take(_width * 3).toList();
       Diag.log('torrent', 'warm', {'title': media.title, 'season': season, 'found': all.length, 'top': top.map((r) => r.seeds).toList()});
       var answered = 0;
-      for (var at = 0; at < top.length && answered < 3; at += _width) {
+      for (var at = 0; at < top.length && answered < 3 && !_away; at += _width) {
         for (final r in top.skip(at).take(_width)) {
           unawaited(Torrents.shared.open(r).then((files) {
             answered++;
@@ -857,7 +890,7 @@ class TorrentAuto {
             });
           }, onError: (Object _) {}));
         }
-        for (var s = 0; s < 12 && answered < 3; s++) {
+        for (var s = 0; s < 12 && answered < 3 && !_away; s++) {
           await Future.delayed(const Duration(seconds: 1));
         }
       }
@@ -891,7 +924,8 @@ class TorrentAuto {
   /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
   /// [dub]: the one picked for a download; releases that have it go first.
   /// [not]: releases found silent before, not to be given again.
-  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub, Set<String> not = const {}}) async {
+  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub, Set<String> not = const {}, bool Function()? gone}) async {
+    comeBack();
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
     await Torrents.shared._dhtByIp();
     // The network may have changed since (the VPN on or off).
@@ -966,6 +1000,11 @@ class TorrentAuto {
     int peersOf(({String url, int stream, String hash}) g) => Torrents.shared.peersOf(g.hash);
     List<({String url, int stream, String hash})> answered() => [for (final g in results.values) if (g != null) g];
     while (true) {
+      if (gone?.call() ?? false) {
+        decided = '';
+        answered().forEach(close);
+        throw Exception('ушли');
+      }
       final got = answered();
       if (got.isNotEmpty && !open.isRunning) open.start();
       // One that has its files but nobody connected is waited for a little: others may be alive.

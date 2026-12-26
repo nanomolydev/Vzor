@@ -20,6 +20,15 @@ import 'net.dart';
 /// short tries follow one another until one is taken; it is then kept, and the player and the
 /// downloads read through it piece by piece from this small server on the device.
 class KinotonLine {
+  /// The best quality a line of [bits] a second keeps up with (its films are about this heavy);
+  /// the lowest when none does.
+  static StreamVariant? fitting(List<StreamVariant> all, int bits) {
+    if (all.isEmpty) return null;
+    int need(int h) => h >= 1080 ? 6000000 : h >= 720 ? 3000000 : h >= 480 ? 1500000 : h >= 360 ? 700000 : 400000;
+    final sorted = List.of(all)..sort((a, b) => b.height.compareTo(a.height));
+    return sorted.firstWhere((v) => need(v.height) <= bits, orElse: () => sorted.last);
+  }
+
   KinotonLine._();
   static final shared = KinotonLine._();
 
@@ -32,10 +41,21 @@ class KinotonLine {
   /// The next reads logged with their timings (after each start and jump).
   int _trace = 0;
 
+  /// Bytes that came since the start, to tell a slow line from a silent storage.
+  int received = 0;
+
   HttpServer? _server;
   bool _watching = false;
   Future<void>? _reviving;
   final _hosts = <String, _Host>{};
+
+  /// Servers of the storage that kept quiet lately: a film's qualities lie on different ones, and
+  /// from a VPN some are out of reach while others answer (26.12: 1080p's silent, 480p's not).
+  final _silent = <String, DateTime>{};
+  bool _isSilent(String host) {
+    final at = _silent[host];
+    return at != null && DateTime.now().difference(at) < const Duration(minutes: 5);
+  }
   final _files = <String, _File>{};
 
   @visibleForTesting
@@ -92,6 +112,169 @@ class KinotonLine {
     return wrap(url);
   }
 
+  /// The film as a list of pieces ([hls]), once the list has come: for watching. The plain file
+  /// has 20-30 MB of index before its first picture, the list is 60 KB (26.12).
+  Future<String> openList(String hls, {String? token, int? height, bool Function()? gone}) async {
+    final began = DateTime.now();
+    final tries = [hls];
+    if (token != null && height != null && !hls.contains('/$height.mp4')) {
+      final own = await _listed(token, height);
+      if (own != null) tries.insert(0, listAt(own));
+    }
+    for (final u in tries) {
+      try {
+        final f = _file(u);
+        if (f.head == null) {
+          final (bytes, _) = await _read(f, 0, null, gone);
+          if (!utf8.decode(bytes, allowMalformed: true).trimLeft().startsWith('#EXTM3U')) throw const HttpException('no list');
+          f.head = bytes;
+        }
+        Diag.log('kinoton', 'list-open', {'file': Uri.parse(u).pathSegments.last, 'host': f.at?.host, 'ms': Diag.ms(began)});
+        _trace = 6;
+        await ensure();
+        return _pieceAddress(u, 'film.m3u8');
+      } on _Refused catch (e) {
+        Diag.log('kinoton', 'list-refused', {'file': Uri.parse(u).pathSegments.last, 'status': e.status});
+        if (u == tries.last) rethrow;
+      }
+    }
+    throw const HttpException('no list');
+  }
+
+  static Stream<List<int>> _stalling(Stream<List<int>> s, int Function() seconds) async* {
+    final it = StreamIterator(s);
+    try {
+      while (await it.moveNext().timeout(Duration(seconds: seconds()))) {
+        yield it.current;
+      }
+    } finally {
+      it.cancel().ignore();
+    }
+  }
+
+  /// The heights of [all] whose servers give their film: each quality lies on a server of its own,
+  /// and a VPN may reach one of five. Their lists stay in memory, so opening one is quick then.
+  Future<Set<int>> reachable(List<StreamVariant> all, {String? token, bool Function()? gone}) async {
+    final ok = <int>{};
+    await Future.wait([
+      for (final v in all)
+        if (v.hls.contains('.m3u8'))
+          openList(v.hls, token: token, height: v.height, gone: gone)
+              .timeout(const Duration(seconds: 15))
+              .then((_) => ok.add(v.height), onError: (Object _) => false),
+    ]);
+    Diag.log('kinoton', 'reachable', {'of': [for (final v in all) v.height], 'ok': ok.toList()});
+    return ok;
+  }
+
+  /// The address of the list [hls] on this device, not asked for yet.
+  Future<String> wrapList(String hls) async {
+    await ensure();
+    return _pieceAddress(hls, 'film.m3u8');
+  }
+
+  /// The list of pieces the storage makes of a plain file.
+  @visibleForTesting
+  static String listAt(String mp4) {
+    final q = mp4.indexOf('?');
+    return q < 0 ? '$mp4:hls:manifest.m3u8' : '${mp4.substring(0, q)}:hls:manifest.m3u8${mp4.substring(q)}';
+  }
+
+  String _pieceAddress(String url, String name, [String of = '']) =>
+      'http://127.0.0.1:${_server!.port}/h/${base64Url.encode(utf8.encode(url))}/$name${of.isEmpty ? '' : '?of=${of.hashCode}'}';
+
+  /// The pieces of each list opened, in their order, by its link.
+  final _pieces = <String, List<String>>{};
+
+  /// Pieces on their way or just come, and which one is read ahead for each list.
+  final _coming = <String, _Piece>{};
+  final _next = <String, String>{};
+
+  _Piece _pieceFor(String url, {bool wait = false}) {
+    final had = _coming[url];
+    if (had != null) return had..waiting += wait ? 1 : 0;
+    final p = _coming[url] = _Piece()..waiting = wait ? 1 : 0;
+        // Let go when nobody waits for it and it is no longer the next one (the player jumped).
+        p.bytes = _read(_File(url), 0, null, () => p.waiting == 0 && !_next.containsValue(url)).then((x) => x.$1);
+        p.bytes.then((_) => p.done = true, onError: (Object _) {
+          if (identical(_coming[url], p)) _coming.remove(url);
+          return true;
+        }).ignore();
+    return p;
+  }
+
+  /// The list for the player, or one of its pieces; the piece after it is fetched meanwhile.
+  Future<void> _serveList(HttpRequest req, String url, String of) async {
+    final res = req.response;
+    if (Uri.parse(url).path.endsWith('.m3u8')) {
+      final f = _file(url);
+      f.head ??= (await _read(f, 0, null)).$1;
+      final base = f.at ?? Uri.parse(url);
+      final pieces = <String>[];
+      final body = utf8.encode([
+        for (final l in const LineSplitter().convert(utf8.decode(f.head!, allowMalformed: true)))
+          if (l.trim().isEmpty || l.startsWith('#')) l else () {
+            // "./1080.mp4:hls:seg-1…": a colon in it, so not to be read as a link of its own.
+            final u = '${base.resolve(l.trim().startsWith('http') || l.contains('/') ? l.trim() : './${l.trim()}')}';
+            pieces.add(u);
+            return _pieceAddress(u, 'piece.ts', url);
+          }(),
+      ].join('\n'));
+      _pieces[url] = pieces;
+      if (_pieces.length > 4) _pieces.remove(_pieces.keys.first);
+      res.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
+      res.headers.contentLength = body.length;
+      res.add(body);
+      return res.close();
+    }
+    final all = _pieces.entries.where((e) => '${e.key.hashCode}' == of).firstOrNull?.value ?? const <String>[];
+    final i = all.indexOf(url);
+    final next = i >= 0 && i + 1 < all.length ? all[i + 1] : null;
+    if (next == null) {
+      _next.remove(of);
+    } else {
+      _next[of] = next;
+    }
+    final p = _pieceFor(url, wait: true);
+    // Its own connection from here on, to know when the player has gone (it jumped).
+    // ffmpeg asks "from byte 0", and after a break from where it stood.
+    final from = int.tryParse(RegExp(r'bytes=(\d+)-').firstMatch(req.headers.value(HttpHeaders.rangeHeader) ?? '')?.group(1) ?? '') ?? 0;
+    var waits = true;
+    void done() {
+      if (waits) p.waiting--;
+      waits = false;
+    }
+    try {
+      res.persistentConnection = false;
+      final sock = await res.detachSocket(writeHeaders: false);
+      sock.listen((_) {}, onError: (Object _) => done(), onDone: done, cancelOnError: true);
+      sock.done.then((_) => done(), onError: (Object _) => done()).ignore();
+      try {
+        final bytes = await p.bytes;
+        if (next != null && _next[of] == next) _pieceFor(next);
+        final part = from > 0 && from < bytes.length ? Uint8List.sublistView(bytes, from) : bytes;
+        final head = part.length == bytes.length
+            ? 'HTTP/1.1 200 OK\r\n'
+            : 'HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $from-${bytes.length - 1}/${bytes.length}\r\n';
+        sock.add(utf8.encode('${head}Content-Type: video/mp2t\r\nContent-Length: ${part.length}\r\nConnection: close\r\n\r\n'));
+        await sock.addStream(Stream.value(part));
+        await sock.flush();
+        await sock.close();
+      } catch (e) {
+        if (waits) {
+          Diag.log('kinoton', 'piece-failed', {'n': i, 'error': '$e'});
+          sock.add(utf8.encode('HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'));
+          await sock.flush().catchError((Object _) {});
+        }
+        sock.destroy();
+      }
+    } finally {
+      done();
+      // Two or three pieces stay in memory: what is waited for, and what comes next.
+      _coming.removeWhere((u, x) => x.done && x.waiting == 0 && u != url && !_next.containsValue(u));
+    }
+  }
+
   /// The link of [height] in the player's own download list.
   Future<String?> _listed(String token, int height) async {
     final c = HttpClient()
@@ -131,11 +314,13 @@ class KinotonLine {
     return f;
   }
 
-  /// Bytes [a]..[b] of [f] (fewer at its end) and its whole size.
-  Future<(Uint8List, int)> _read(_File f, int a, int b, [bool Function()? gone]) async {
+  /// Bytes [a]..[b] of [f] (fewer at its end) and its whole size; all of it when [b] is null.
+  Future<(Uint8List, int)> _read(_File f, int a, int? b, [bool Function()? gone]) async {
     final until = DateTime.now().add(patience);
     Object last = TimeoutException('KINOGO');
     var hops = 0;
+    // What came before a connection got stuck is kept: the rest is asked for from there.
+    final out = BytesBuilder();
     final began = DateTime.now();
     while (DateTime.now().isBefore(until)) {
       if (gone?.call() ?? false) throw const HttpException('left');
@@ -143,22 +328,31 @@ class KinotonLine {
       final host = _hosts.putIfAbsent('${u.scheme}://${u.host}:${u.port}', () => _Host(u, () => dialer));
       final _Line line;
       try {
-        final soon = DateTime.now().add(const Duration(seconds: 20));
+        // Nothing of the file yet: another quality may lie on a server that answers.
+        if (f.at != null && f.head == null && _isSilent(u.host)) throw KinotonAway(u.host);
+        final soon = DateTime.now().add(Duration(seconds: f.head == null ? 13 : 20));
         line = await host.take(f.at != null && soon.isBefore(until) ? soon : until, gone);
       } on TimeoutException catch (e) {
         // The server the storage named keeps quiet: it may name another.
-        if (f.at != null) f.at = null;
+        if (f.at != null) {
+          _silent[u.host] = DateTime.now();
+          f.at = null;
+          if (f.head == null) throw KinotonAway(u.host);
+        }
         last = e;
         continue;
       }
       var good = false;
+      int? onLine;
       final got = DateTime.now();
       try {
         final req = await line.client.getUrl(u).timeout(const Duration(seconds: 8));
         req.followRedirects = false;
         Net.headers(Provider.kinoton).forEach(req.headers.set);
         req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-        req.headers.set(HttpHeaders.rangeHeader, 'bytes=$a-$b');
+        final from = a + out.length;
+        final ranged = b != null || out.isNotEmpty;
+        if (ranged) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-${b ?? ''}');
         final r = await req.close().timeout(const Duration(seconds: 12));
         if (r.isRedirect) {
           final to = r.headers.value(HttpHeaders.locationHeader);
@@ -166,20 +360,28 @@ class KinotonLine {
           good = true;
           if (to == null || ++hops > 5) throw const _Refused(502);
           f.at = u.resolve(to);
+          Diag.log('kinoton', 'sent-on', {'from': u.host, 'to': f.at!.host, 'ms': Diag.ms(got)});
           continue;
         }
-        if (r.statusCode != HttpStatus.partialContent) {
+        if (b == null && ranged && r.statusCode == HttpStatus.ok) out.clear(); // it gives no parts
+        if (r.statusCode != HttpStatus.partialContent && !(b == null && r.statusCode == HttpStatus.ok)) {
           // Not a server's bad moment but its answer: the link is old, or from another address.
           if (r.statusCode < 500) throw _Refused(r.statusCode);
           throw HttpException('HTTP ${r.statusCode}');
         }
         final total = int.tryParse('${r.headers.value(HttpHeaders.contentRangeHeader)}'.split('/').last) ?? 0;
-        final out = BytesBuilder(copy: false);
-        await for (final x in r.timeout(const Duration(seconds: 10))) {
+        final due = r.contentLength < 0 ? -1 : out.length + r.contentLength;
+        // Every connection standing still after exactly 16 KB: something on the way (some VPNs')
+        // lets no more through to this server, however often it is tried (26.12).
+        onLine = 0;
+        await for (final x in _stalling(r, () => onLine! < 20000 ? 4 : 6)) {
+          onLine = onLine! + x.length;
           out.add(x);
+          received += x.length;
         }
-        if (total <= 0 || out.length != min(b + 1, total) - a) throw const HttpException('cut short');
+        if (b == null ? out.isEmpty || due >= 0 && out.length != due : total <= 0 || out.length != min(b + 1, total) - a) throw const HttpException('cut short');
         good = true;
+        _silent.remove(u.host);
         if (_trace > 0) {
           _trace--;
           Diag.log('kinoton', 'read', {'at': a >> 10, 'kb': out.length >> 10, 'line': Diag.ms(began) - Diag.ms(got), 'ms': Diag.ms(got)});
@@ -189,6 +391,11 @@ class KinotonLine {
         rethrow;
       } catch (e) {
         last = e;
+        Diag.log('kinoton', 'line-lost', {'host': u.host, 'at': a >> 10, 'kb': out.length >> 10, 'ms': Diag.ms(got), 'error': '$e'});
+        if (e is TimeoutException && onLine != null && onLine > 12000 && onLine < 20000 && f.at != null && f.head == null) {
+          _silent[u.host] = DateTime.now();
+          throw KinotonAway(u.host);
+        }
         await Future<void>.delayed(const Duration(milliseconds: 300));
       } finally {
         host.give(line, good);
@@ -204,6 +411,9 @@ class KinotonLine {
     Socket? out;
     try {
       final seg = req.uri.pathSegments;
+      if (seg.length > 1 && seg.first == 'h') {
+        return await _serveList(req, utf8.decode(base64Url.decode(seg[1])), req.uri.queryParameters['of'] ?? '');
+      }
       if (seg.length < 2 || seg.first != 'k') {
         res.statusCode = HttpStatus.notFound;
         return await res.close();
@@ -275,11 +485,25 @@ class KinotonLine {
   }
 }
 
+/// The server this file lies on is out of reach; another quality may lie on another one.
+class KinotonAway implements Exception {
+  const KinotonAway(this.host);
+  final String host;
+  @override
+  String toString() => '$host не отвечает';
+}
+
 class _Refused implements Exception {
   const _Refused(this.status);
   final int status;
   @override
   String toString() => 'HTTP $status';
+}
+
+class _Piece {
+  late final Future<Uint8List> bytes;
+  int waiting = 0;
+  bool done = false;
 }
 
 class _File {
@@ -356,23 +580,32 @@ class _Host {
     }
   }
 
-  /// A try every 0.35 s, 4 s each: a connection that is going to be taken is taken within one.
+  /// Short tries one after another: a connection that is going to be taken is taken within a second.
+  /// On a slow line (a VPN of 115 KB/s, 26.12) the tries themselves fill it: a dozen at once needed
+  /// 5-7 s each, all were cut off at 4 s and KINOGO never opened. So few at a time, and every other
+  /// one has long enough for such a line.
   Future<void> _dial() async {
     if (_dialing || _open >= _most) return;
     _dialing = true;
     final began = DateTime.now();
     var tries = 0;
     var won = false;
+    var flying = 0;
     try {
       while (!won && _waiting.isNotEmpty) {
+        if (flying >= 4) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          continue;
+        }
         tries++;
-        unawaited(_connect().then((s) {
+        flying++;
+        unawaited(_connect(Duration(seconds: tries.isOdd ? 12 : 4)).then((s) {
           if (_open >= _most) return s.destroy();
           _open++;
           if (!won) Diag.log('kinoton', 'line', {'host': uri.host, 'tries': tries, 'ms': Diag.ms(began)});
           won = true;
           _hand(_Line(s));
-        }, onError: (Object _) {}));
+        }, onError: (Object _) {}).whenComplete(() => flying--));
         for (var i = 0; i < 7 && !won; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
@@ -382,14 +615,14 @@ class _Host {
     }
   }
 
-  Future<Socket> _connect() async {
+  Future<Socket> _connect(Duration limit) async {
     final tls = uri.scheme == 'https';
     final own = dialer();
     if (own != null) return own(uri.host, uri.port, tls);
     final to = (await Dns.lookup(uri.host, v4: true)).first;
-    final s = await Socket.connect(to, uri.port, timeout: const Duration(seconds: 4));
+    final s = await Socket.connect(to, uri.port, timeout: limit);
     if (!tls) return s;
-    return SecureSocket.secure(s, host: uri.host).timeout(const Duration(seconds: 4), onTimeout: () {
+    return SecureSocket.secure(s, host: uri.host).timeout(limit, onTimeout: () {
       s.destroy();
       throw const SocketException('TLS timed out');
     });

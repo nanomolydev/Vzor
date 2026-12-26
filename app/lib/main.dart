@@ -197,6 +197,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   /// Right jumps back (each tab is a Navigator with a focus scope arrows alone never leave).
   final _rail = FocusScopeNode(debugLabel: 'rail');
   bool showingVerification = false;
+  Verification? _bgVerification;
   bool showingOffer = false;
 
   @override
@@ -250,9 +251,14 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     final v = SiteClient.shared.verification.value;
     if (v == null || showingVerification) return;
     showingVerification = true;
-    navKey.currentState!
-        .push(MaterialPageRoute(fullscreenDialog: true, builder: (_) => VerificationScreen(v: v)))
-        .whenComplete(() => showingVerification = false);
+    if (mounted) { setState(() => _bgVerification = v); }
+    v.result.then((_) {
+      if (mounted) setState(() {
+        _bgVerification = null;
+        showingVerification = false;
+      });
+      if (SiteClient.shared.verification.value == v) SiteClient.shared.verification.value = null;
+    });
   }
 
   /// Linux: the check opens in vzor-web's own window; this says so in the app.
@@ -452,6 +458,17 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                     '${formatBytes(out.sent)} из ${formatBytes(out.total)}${out.finished == null && out.speed > 0 ? ' · ${formatBytes(out.speed.round())}/с' : ''}',
                     style: const TextStyle(fontSize: 12, color: AppColors.secondary)),
               ]),
+            ),
+          ),
+        ),
+      if (_bgVerification != null)
+        Positioned(
+          left: 0, top: 0,
+          child: SizedBox(
+            width: 400, height: 600,
+            child: Opacity(
+              opacity: 0.0,
+              child: IgnorePointer(child: VerificationScreen(v: _bgVerification!)),
             ),
           ),
         ),

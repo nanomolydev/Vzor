@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/search.dart';
+import 'ai_screen.dart';
 import 'widgets.dart';
 
 class CatalogList extends StatelessWidget {
@@ -88,6 +89,19 @@ class _SearchScreenState extends State<SearchScreen> {
           onChanged: _changed,
           onSubmitted: (v) => setState(() => query = v.trim()),
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Tooltip(
+              message: 'Найти по описанию или похожее на любимое',
+              child: FilledButton.tonalIcon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AiScreen(text: controller.text.trim()))),
+                icon: const Icon(CupertinoIcons.sparkles, size: 18),
+                label: const Text('AI'),
+              ),
+            ),
+          ),
+        ],
       ),
       body: Column(children: [
         _kinds(),

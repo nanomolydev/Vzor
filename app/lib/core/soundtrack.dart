@@ -257,6 +257,8 @@ class KhinsiderClient {
 /// Uses plain HTTP (no Cloudflare) so works on all platforms.
 /// Finds a full MP3 on musify.club for tracks khinsider does not have.
 /// Uses SiteClient (WebView) because musify blocks plain HTTP requests.
+/// Finds a track stream on SoundCloud via the web search page (WebView).
+/// SoundCloud embeds track data as JSON in the page's hydration script.
 class MusifyClient {
   static const _base = 'https://musify.club';
 

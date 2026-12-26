@@ -79,7 +79,6 @@ class _VerificationScreenState extends State<VerificationScreen> {
       if (page is String && page.contains('dle-content')) {
         done = true;
         widget.v.finish(page);
-        if (mounted) Navigator.of(context).pop();
         return;
       }
       await Future.delayed(const Duration(seconds: 1));
@@ -88,20 +87,9 @@ class _VerificationScreenState extends State<VerificationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Проверка сайта')),
-      body: Column(children: [
-        const Padding(
-          padding: EdgeInsets.all(12),
-          child: Text('Сайт просит подтвердить, что ты не робот. Нажми на галочку, дальше всё продолжится само.'),
-        ),
-        Expanded(
-          child: InAppWebView(
-            initialUrlRequest: URLRequest(url: WebUri(widget.v.url)),
-            onLoadStop: (c, _) => _check(c),
-          ),
-        ),
-      ]),
+    return InAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri(widget.v.url)),
+      onLoadStop: (c, _) => _check(c),
     );
   }
 }

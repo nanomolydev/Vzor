@@ -175,6 +175,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The option whose link is in the player now. An ACDN option takes a few seconds to get its
   /// link, and an error the previous link reports meanwhile is not about it.
   _Option? _inPlayer;
+
+  /// The player opened last.
+  static State? _latest;
   Timer? saveTimer;
 
   /// How smoothly the picture goes: dropped frames are counted and written to the log every 15 s.
@@ -650,7 +653,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final named = key == null ? -1 : ds.indexWhere((x) => _dubKey(x.name) == key);
     final d = (named >= 0 ? named : current?.provider == Provider.kinoton ? current!.dub : o.dub).clamp(0, ds.length - 1);
     final vs = [...ds[d].variants]..sort((a, b) => a.height.compareTo(b.height));
-    final url = vs.where((v) => v.mp4 != null).firstOrNull?.mp4 ?? vs.firstOrNull?.hls;
+    // By its list of pieces, as it is watched: the file has 20 MB of index to read first.
+    final url = vs.where((v) => v.hls.contains('.m3u8')).firstOrNull?.hls ?? vs.firstOrNull?.mp4;
     return url == null ? null : AlignSource(url, Net.headers(Provider.kinoton));
   }
 
@@ -672,7 +676,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       final low = _kinotonLow(key: key);
       if (low != null) {
-        return low.url.contains('.m3u8') ? low : AlignSource(await KinotonLine.shared.wrap(low.url), const {});
+        return AlignSource(await (low.url.contains('.m3u8') ? KinotonLine.shared.wrapList(low.url) : KinotonLine.shared.wrap(low.url)), const {});
       }
     }
     // The torrent: straight from its stream server, marked as a reader beside the player, so the
@@ -1714,6 +1718,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (h == null || !mounted) return;
     _acdnWaits = 0;
     _acdnFits = (h, DateTime.now());
+    _ccdnFits = ((rate * 8 * .75).round(), DateTime.now());
     Diag.log('player', 'acdn-lower', {'from': now, 'to': h, 'rate': rate.round(), 'piece': piece.round()});
     _notice('Интернет сейчас ${(rate * 8 / 1e6).toStringAsFixed(1).replaceFirst('.', ',')} Мбит/с, ${now}p не успевает: включаю ${h}p');
     final at = _placeNow > player.state.position ? _placeNow : player.state.position;
@@ -1723,6 +1728,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
     unawaited(player.stop());
     AllohaClient.drop();
     setState(() => status = 'Включаю ${h}p…');
+  }
+
+  /// CCDN's limit for a slow line ([MediaProxy.cap]): kept for the players of this run for a while.
+  static (int, DateTime)? _ccdnFits;
+  int _ccdnTicks = 0, _ccdnWaits = 0;
+  final _ccdnGot = <int>[];
+
+  /// CCDN on a line slower than its film: a lighter picture instead of standing still. Looked at
+  /// every 3 s; the speed is known only while the player waits for the film (else it reads as
+  /// slowly as it plays).
+  Future<void> _ccdnWatch() async {
+    final o = current;
+    final kinogo = o?.provider == Provider.kinoton;
+    // KINOGO's file is read a while before the player gets it.
+    if (!mounted || o == null || !(kinogo || o.provider == Provider.collaps) || o.offline || o.progressive || _inPlayer != o && !(kinogo && _opening)) {
+      _ccdnGot.clear();
+      _ccdnWaits = 0;
+      return;
+    }
+    if (++_ccdnTicks % 6 != 0) return;
+    _ccdnGot.add(MediaProxy.shared.received + KinotonLine.shared.received);
+    if (_ccdnGot.length > 4) _ccdnGot.removeAt(0);
+    final waits = !started || player.state.playing && (await _prop('paused-for-cache') == 'yes' || await _prop('seeking') == 'yes');
+    if (!mounted || current != o) return;
+    _ccdnWaits = waits ? _ccdnWaits + 1 : 0;
+    if (_ccdnWaits < 4 || _ccdnGot.length < 4 || _ccdnGot.last - _ccdnGot.first < 300000 || !kinogo && MediaProxy.shared.lightest) return;
+    // The best of the last 3 s stretches: between them it waits for answers.
+    final rate = [for (var i = 1; i < _ccdnGot.length; i++) (_ccdnGot[i] - _ccdnGot[i - 1]) / 3].reduce((a, b) => a > b ? a : b);
+    final cap = (rate * 8 * .75).round(), old = MediaProxy.shared.cap;
+    // Hardly anything comes: that is no slow line but a silent server. Or fast enough for 1080p.
+    if (rate < 10000 || rate > 700000 || old != null && cap > old * .85) return;
+    // The line carries this quality: it only starts slowly, and opened again it would start over.
+    if (!kinogo && cap >= MediaProxy.shared.heaviest) return;
+    if (kinogo && (o.source.dubs.isEmpty ||
+        (KinotonLine.fitting(o.source.dubs[o.dub.clamp(0, o.source.dubs.length - 1)].variants, cap)?.height ?? 1 << 20) >= (o.height ?? 0))) {
+      return;
+    }
+    _ccdnWaits = 0;
+    _ccdnGot.clear();
+    if (kinogo) {
+      // A lighter one only from a server that answers; else this one goes on.
+      final ok = await _kinotonProbe(o, () => current != o);
+      if (!mounted || current != o || !ok.any((h) => h < (o.height ?? 0))) return;
+    }
+    _ccdnFits = (cap, DateTime.now());
+    Diag.log('player', 'line-cap', {'rate': rate.round(), 'cap': cap, 'was': old, 'started': started});
+    final at = _placeNow > player.state.position ? _placeNow : player.state.position;
+    unawaited(_openOption(at: at > Duration.zero ? at : null, quiet: true, lighter: true));
+    _notice('Интернет сейчас ${(rate * 8 / 1e6).toStringAsFixed(1).replaceFirst('.', ',')} Мбит/с: включаю ${o.provider.title} в качестве полегче');
+    setState(() => status = 'Включаю качество полегче…');
   }
 
   /// Seeks show up as a jump in position much bigger than the time that passed.
@@ -1747,6 +1802,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     Diag.log('player', 'screen', {'media': widget.media.title, 'room': widget.party != null});
+    _latest = this;
     _tapTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _tapTick());
     if (AutoTest.on) {
       PlayerScreen._test = this;
@@ -1875,7 +1931,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
     _framesTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkFrames());
-    _acdnTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _acdnWatch());
+    _acdnTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      _acdnWatch();
+      _ccdnWatch();
+    });
     _initParty();
     Pip.onIosEnded = _pipEnded;
     Pip.onIosStarted = _pipStarted;
@@ -1928,6 +1987,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _leaveAcdn();
     if (Platform.isMacOS) Recognizer.shared.stop();
+    // Not when another player has opened in this one's place already.
+    if (_latest == this) {
+      _latest = null;
+      MediaProxy.shared.newTurn();
+      TorrentAuto.comeBack();
+    }
     player.dispose();
     super.dispose();
   }
@@ -2415,8 +2480,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Diag.log('player', 'same-dub', {'option': o.label, 'dub': o.source.dubs[want].name});
   }
 
-  Future<void> _openOption({Duration? at, bool quiet = false}) async {
+  int _openings = 0;
+
+  /// The dub's qualities whose servers answered (see [KinotonLine.reachable]).
+  (String?, Set<int>, DateTime)? _kinotonReach;
+
+  Future<Set<int>> _kinotonProbe(_Option o, bool Function() gone) async {
+    final dub = o.source.dubs[o.dub.clamp(0, o.source.dubs.length - 1)];
+    final ok = await KinotonLine.shared.reachable(dub.variants, token: dub.key, gone: gone);
+    if (ok.isNotEmpty) _kinotonReach = (dub.key, ok, DateTime.now());
+    return ok;
+  }
+
+  /// The list of pieces KINOGO's film is watched by (see [KinotonLine.openList]); on a line known
+  /// to be slow moves to the quality it keeps up with first.
+  String? _kinotonLight() {
+    final o = current, fit = _ccdnFits;
+    if (o == null || o.provider != Provider.kinoton || o.offline || o.progressive || o.source.dubs.isEmpty) return null;
+    final slow = fit != null && DateTime.now().difference(fit.$2) < const Duration(minutes: 15);
+    final dub = o.source.dubs[o.dub.clamp(0, o.source.dubs.length - 1)];
+    final known = _kinotonReach;
+    final ok = known != null && known.$1 == dub.key && DateTime.now().difference(known.$3) < const Duration(minutes: 5) ? known.$2 : null;
+    final all = [for (final x in dub.variants) if (ok == null || ok.contains(x.height)) x]..sort((a, b) => b.height.compareTo(a.height));
+    if (all.isEmpty) return null;
+    var v = all.where((x) => x.height == o.height).firstOrNull ??
+        (ok == null ? null : all.where((x) => x.height < (o.height ?? 0)).firstOrNull ?? all.last);
+    final fits = slow ? KinotonLine.fitting(all, fit.$1) : null;
+    if (fits != null && fits.height < (v?.height ?? 1 << 20)) v = fits;
+    if (v == null) return null;
+    final i = options.indexWhere((x) => x.provider == Provider.kinoton && !x.offline && !x.progressive && x.height == v!.height);
+    if (i >= 0) optionIndex = i;
+    return v.hls.contains('.m3u8') ? v.hls : null;
+  }
+
+  Future<void> _openOption({Duration? at, bool quiet = false, bool lighter = false}) async {
     if (!quiet) _keepDub();
+    final go = ++_openings;
+    final light = _kinotonLight();
     final o = current;
     if (o?.provider != Provider.torrent) _closeTorrent();
     _placeNow = at ?? Duration.zero;
@@ -2424,7 +2524,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _opening = true;
     _shown.value++;
     // The old file stops at once: it would go on under the new player's name while the new one loads.
-    if (player.state.playing) unawaited(player.pause());
+    // What was still coming for it stops too, or on a slow line nothing is left for the new one; its
+    // refused pieces are not the new one's errors.
+    if (_inPlayer != null) {
+      _inPlayer = null;
+      unawaited(player.stop());
+      AllohaClient.drop();
+    }
+    MediaProxy.shared.newTurn(same: lighter);
+    final fit = _ccdnFits;
+    MediaProxy.shared
+      ..cap = fit != null && DateTime.now().difference(fit.$2) < const Duration(minutes: 15) ? fit.$1 : null
+      ..fromStart = (at ?? Duration.zero) < const Duration(seconds: 15)
+      ..heaviest = 0
+      ..lightest = false;
+    if (o != null && o.provider != Provider.torrent) TorrentAuto.stepAside();
     _hush(3000);
     _reportLoading();
     if (!quiet) _recoveries = 0;
@@ -2516,7 +2630,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           TorrentAuto.status.addListener(say);
           final ({String url, int stream, String hash}) t;
           try {
-            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ);
+            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ,
+                gone: () => !mounted || ep != episode || current != o);
           } finally {
             TorrentAuto.status.removeListener(say);
           }
@@ -2573,8 +2688,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
     }
+    if (light != null) url = light;
     // KINOGO's file over connections that are held on to: opened once it has begun to come.
-    final line = o.provider == Provider.kinoton && !o.offline && !o.progressive && !url.contains('.m3u8');
+    final line = o.provider == Provider.kinoton && !o.offline && !o.progressive;
     if (line) {
       final ep = episode;
       final dubs = o.source.dubs;
@@ -2584,14 +2700,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
       });
       try {
-        url = await KinotonLine.shared.open(url,
+        final open = light != null ? KinotonLine.shared.openList : KinotonLine.shared.open;
+        url = await open(url,
             token: dubs.isEmpty ? null : dubs[o.dub.clamp(0, dubs.length - 1)].key,
             height: o.height,
-            gone: () => !mounted || ep != episode || current != o);
+            gone: () => !mounted || ep != episode || current != o || go != _openings);
       } catch (e) {
-        if (!mounted || ep != episode || current != o) return;
+        if (!mounted || ep != episode || current != o || go != _openings) return;
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
-        if (e is TimeoutException || e is IOException) {
+        if (e is KinotonAway && light != null) {
+          // Another quality lies on another server.
+          _notice('Сервер ${o.label} не отдаёт видео через этот VPN, ищу другой сервер KINOGO');
+          bool gone() => !mounted || ep != episode || current != o || go != _openings;
+          final had = _kinotonReach;
+          final ok = await _kinotonProbe(o, gone);
+          if (gone()) return;
+          // Told apart already, and still this one: nothing more to try.
+          if (ok.isEmpty || ok.contains(o.height) && had != null && had.$2.contains(o.height)) return _passKinoton(o);
+          _kinotonAt = DateTime.now(); // the links are fine: not taken again
+          unawaited(_openOption(at: at));
+        } else if (e is TimeoutException || e is IOException || e is KinotonAway) {
           _passKinoton(o);
         } else {
           _fallback('KINOGO не отдаёт видео');
@@ -2600,16 +2728,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } finally {
         slow.cancel();
       }
-      if (!mounted || ep != episode || current != o) return;
+      if (!mounted || ep != episode || current != o || go != _openings) return;
     }
     _mpvLogLeft = 25;
     if (o.provider != Provider.alloha) _skips = const [];
     // Long enough for a slow start: on mobile internet one in ten working starts takes 15-20 s.
     // A source that is plainly dead fails sooner through the player's error.
     // A torrent fetches its first pieces from peers first: more time, and what it's doing is shown.
-    // KINOGO's file has begun to come by now; its index alone is some 30 MB in 1080p.
     final torrent = o.provider == Provider.torrent ? _torrent : null;
-    startTimer = Timer(Duration(seconds: torrent != null ? 90 : line ? 50 : 20), () => _fallback('Источник слишком долго не отвечает'));
+    _startLimit(o, torrent != null ? 90 : line ? 50 : 20);
     if (torrent != null) _torrentProgress(torrent, o);
     // Not ACDN: its session is let go, for the downloads (KINOGO and files kept it).
     if (o.provider != Provider.alloha || o.offline || o.progressive) _leaveAcdn();
@@ -2618,7 +2745,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // servers (ACDN's drop connections mid-piece, the player reconnects to the wrong place and
     // waits minutes when one gets stuck), VEON's answers 500 now and then (see MediaProxy).
     // Not KINOGO: it has a server of its own (KinotonLine).
-    if (!o.offline && !o.progressive && o.provider != Provider.kinoton) {
+    if (!o.offline && !o.progressive && !line) {
       // ACDN begins where the playlist says, not by the player's jump (see MediaProxy.wrap).
       if (o.provider == Provider.alloha) {
         url = await MediaProxy.shared.wrap(url, headers, gentle: true);
@@ -2699,6 +2826,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     optionIndex = last;
     _kinotonAt = DateTime.now(); // the links are fine: not taken again
     _fallback('Видеосервер KINOGO не отвечает');
+  }
+
+  /// Gives [o] [seconds] to start; longer (75 s in all) while its film is coming, only slowly.
+  void _startLimit(_Option o, int seconds) {
+    startTimer?.cancel();
+    final began = DateTime.now();
+    int have() => MediaProxy.shared.received + KinotonLine.shared.received + AllohaClient.meter.total;
+    var had = have();
+    void wait(int s) => startTimer = Timer(Duration(seconds: s), () {
+          final now = have(), came = now - had;
+          had = now;
+          if (o.provider != Provider.torrent && came > 60000 && DateTime.now().difference(began).inSeconds < 75) {
+            Diag.log('player', 'slow-start', {'option': o.label, 'kb': came >> 10});
+            if (mounted && !started) setState(() => status = 'Интернет медленный, видео идёт понемногу…');
+            return wait(10);
+          }
+          _fallback('Источник слишком долго не отвечает');
+        });
+    wait(seconds);
   }
 
   void _fallback(String why) {

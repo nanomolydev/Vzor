@@ -86,9 +86,9 @@ class Net {
     final started = DateTime.now();
     try {
       final req = await _client.postUrl(uri).timeout(timeout);
-      headers.forEach(req.headers.set);
       req.headers.set('Content-Type', 'application/x-www-form-urlencoded');
-      req.write(body);
+      headers.forEach(req.headers.set);
+      req.add(utf8.encode(body));
       final resp = await req.close().timeout(timeout);
       final text = await resp.transform(const Utf8Decoder(allowMalformed: true)).join().timeout(timeout);
       _stuck.remove(uri.host);
@@ -193,13 +193,20 @@ class Dns {
       to = system ? uri.host : (await lookup(uri.host)).first;
     }
     final task = await Socket.startConnect(to, port);
+    // Let go also while TLS is being set up: under a VPN the connection itself "opens" at once (its
+    // own end answers) and all the waiting is in TLS, which cancelling the connection left going on.
+    Socket? open;
+    void drop() {
+      task.cancel();
+      open?.destroy();
+    }
     // Each step with its own time limit: with a connection factory the client's own timeout does
     // not apply, and a connection that never opened (or a TLS handshake that stopped) hung for good.
     final guard = Timer(const Duration(seconds: 10), task.cancel);
     final socket = task.socket.whenComplete(guard.cancel);
-    if (uri.scheme != 'https') return ConnectionTask.fromSocket(socket, task.cancel);
+    if (uri.scheme != 'https') return ConnectionTask.fromSocket(socket, drop);
     // TLS on top, with the real host name for SNI and the certificate check.
-    return ConnectionTask.fromSocket(socket.then((s) => _tls(s, uri.host)), task.cancel);
+    return ConnectionTask.fromSocket(socket.then((s) => _tls(open = s, uri.host)), drop);
   }
 
   static Future<Socket> _tls(Socket s, String host) => SecureSocket.secure(s, host: host).timeout(

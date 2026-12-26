@@ -20,7 +20,11 @@ class LineMeter {
     if (_open > 0) _open--;
   }
 
+  /// All the bytes that ever came.
+  int total = 0;
+
   void add(int bytes, [DateTime? now]) {
+    total += bytes;
     final t = now ?? DateTime.now();
     _got.add((t, bytes));
     _got.removeWhere((x) => t.difference(x.$1) > _window);

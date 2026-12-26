@@ -24,6 +24,134 @@ class MediaProxy {
     ..autoUncompress = false
     ..connectionFactory = Dns.connect;
 
+  /// The requests of the player open now.
+  var _turn = _Turn();
+
+  /// Another player or episode opens: whatever was still being fetched for the last one stops. It
+  /// went on for a minute (four tries of 20 s for each piece) and on a slow line kept the next
+  /// player from starting (26.12).
+  ///
+  /// [same]: the same stream again in a lighter picture; its lists still coming go on, they are
+  /// needed again (on a slow line they are a third of the wait).
+  void newTurn({bool same = false}) {
+    if (same) {
+      _turn.wave++;
+      _ahead.removeWhere((u, _) => !_isList(u));
+      for (final w in List.of(_turn.queue)) {
+        w.complete();
+      }
+      _turn.queue.clear();
+      for (final e in _turn.live.entries.toList()) {
+        if (_isList('${e.value.uri}')) continue;
+        e.value.abort();
+        _turn.live.remove(e.key);
+      }
+      return;
+    }
+    final old = _turn;
+    _turn = _Turn();
+    _ahead.clear();
+    for (final w in old.queue) {
+      w.complete();
+    }
+    // Connections doing nothing stay open: on a slow line a new one takes seconds.
+    for (final r in old.live.values.toList()) {
+      r.abort();
+    }
+    old.live.clear();
+  }
+
+  static bool _isList(String url) {
+    final p = Uri.tryParse(url)?.path ?? '';
+    return p.endsWith('.m3u8') || p.endsWith('.mpd');
+  }
+
+  /// Lists of whole films (never ACDN's) as the source gave them, for ten minutes: the player asks
+  /// for some twice, and opened again in a lighter picture it read all of them again (26.12).
+  final _lists = <String, ({DateTime at, _Whole list})>{};
+
+  _Whole? _listOf(String url) {
+    _lists.removeWhere((_, v) => DateTime.now().difference(v.at) > const Duration(minutes: 10));
+    return _lists[url]?.list;
+  }
+
+  void _keepList(String url, _Whole w) {
+    _lists[url] = (at: DateTime.now(), list: w);
+    if (_lists.length > 24) _lists.remove(_lists.keys.first);
+  }
+
+  /// Requests waiting for their answer to begin, a few at a time: on a slow line a dozen
+  /// connections opened at once each took longer than it was given, and none came.
+  static const _atOnce = 4;
+
+  /// The most a film may take, bits a second, when the line is slow: qualities above it are left out
+  /// of CCDN's lists (the lightest always stays). Null: no limit.
+  int? cap;
+
+  /// The film opens at its beginning, not in the middle.
+  bool fromStart = true;
+
+  /// How many first pieces of each list are worth fetching ahead: opened in the middle, a film's
+  /// second piece is not read at all, and on a slow line three megabytes of them held up the ones
+  /// that were (26.12).
+  int get _first => cap != null ? 0 : fromStart ? 2 : 1;
+
+  /// The last list had nothing lighter to give than it did.
+  bool lightest = false;
+
+  /// The heaviest quality of the last CCDN list as the player got it, bits a second; 0: not known.
+  int heaviest = 0;
+
+  /// [text] (a master playlist or a DASH manifest) without the video qualities above [cap].
+  @visibleForTesting
+  static ({String text, bool lightest}) capped(String text, int cap) {
+    if (text.contains('#EXT-X-STREAM-INF')) {
+      int rate(String l) => int.tryParse(RegExp(r'[:,]BANDWIDTH=(\d+)').firstMatch(l)?.group(1) ?? '') ?? 0;
+      final lines = const LineSplitter().convert(text);
+      final rates = [for (final l in lines) if (l.startsWith('#EXT-X-STREAM-INF')) rate(l)]..sort();
+      final top = rates.lastWhere((r) => r <= cap, orElse: () => rates.first);
+      final out = <String>[];
+      var skip = false;
+      for (final l in lines) {
+        if (l.startsWith('#EXT-X-STREAM-INF')) skip = rate(l) > top;
+        if (!skip) out.add(l);
+        if (skip && l.isNotEmpty && !l.startsWith('#')) skip = false;
+      }
+      return (text: '${out.join('\n')}\n', lightest: top == rates.first);
+    }
+    var lightest = true;
+    final done = text.replaceAllMapped(RegExp(r'<AdaptationSet\b[\s\S]*?</AdaptationSet>'), (set) {
+      final all = RegExp(r'<Representation\b[^>]*?(?:/>|>[\s\S]*?</Representation>)').allMatches(set.group(0)!).map((m) => m.group(0)!).toList();
+      int rate(String r) => int.tryParse(RegExp(r'\bbandwidth="(\d+)"').firstMatch(r)?.group(1) ?? '') ?? 0;
+      final video = all.where((r) => RegExp(r'\bheight="').hasMatch(r.split('>').first)).toList();
+      if (video.length < 2) return set.group(0)!;
+      final rates = video.map(rate).toList()..sort();
+      final top = rates.lastWhere((r) => r <= cap, orElse: () => rates.first);
+      if (top != rates.first) lightest = false;
+      var out = set.group(0)!;
+      for (final r in video) {
+        if (rate(r) > top) out = out.replaceFirst(r, '');
+      }
+      return out;
+    });
+    return (text: done, lightest: lightest);
+  }
+
+  String _cap(String text) {
+    if (!(text.contains('#EXT-X-STREAM-INF') || text.contains('<Representation'))) return text;
+    final c = cap;
+    if (c != null) {
+      final r = capped(text, c);
+      lightest = r.lightest;
+      text = r.text;
+    }
+    heaviest = RegExp(r'[:, ]BANDWIDTH="?(\d+)', caseSensitive: false).allMatches(text).fold(0, (a, m) => max(a, int.parse(m.group(1)!)));
+    return text;
+  }
+
+  /// Bytes received from the sources since the start, to tell a slow line from a silent source.
+  int received = 0;
+
   /// The same over IPv4 only, for KINOGO's (kinoton) servers: their IPv6 addresses often hang.
   final _v4 = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
@@ -283,7 +411,7 @@ class MediaProxy {
       // Fetched ahead (see [_fetchAhead]): answered from memory.
       final range = req.headers.value(HttpHeaders.rangeHeader);
       final ahead = req.method == 'GET' && (range == null || range == 'bytes=0-') ? _ahead[url] : null;
-      final got = ahead == null ? null : await ahead.body;
+      final got = (!gentle && whole ? _listOf(url) : null) ?? (ahead == null ? null : await ahead.body);
       if (got != null) {
         early = true;
         headMs = Diag.ms(began);
@@ -362,9 +490,9 @@ class MediaProxy {
       final isDash = type.contains('dash+xml') || finalUrl.path.endsWith('.mpd');
       if (isDash && (up.statusCode == 200 || up.statusCode == 206)) {
         final text = _text(await _bytes(up));
-        if (traced) Diag.log('proxy', 'mpd', {'head': text.length > 700 ? text.substring(0, 700) : text});
+        if (traced) Diag.log('proxy', 'mpd', {'tracks': [for (final m in RegExp(r'<Representation [^>]*>').allMatches(text)) m.group(0)!].take(12).toList()});
         _learnMirrors(text);
-        final body = utf8.encode(rewriteDash(text, (u) => _pathAddress(seg[1], u)));
+        final body = utf8.encode(rewriteDash(_cap(text), (u) => _pathAddress(seg[1], u)));
         res.statusCode = 200;
         res.headers.contentType = ContentType('application', 'dash+xml');
         res.headers.contentLength = body.length;
@@ -376,7 +504,10 @@ class MediaProxy {
       }
       // ACDN answers a playlist asked "from byte 0" with 206: the whole of it all the same.
       if (isPlaylist && (up.statusCode == 200 || up.statusCode == 206)) {
-        final text = _text(await _bytes(up));
+        final raw = Uint8List.fromList(await _bytes(up));
+        received += raw.length;
+        final text = _text(raw);
+        if (!gentle && whole) _keepList(url, _Whole(finalUrl, 'application/vnd.apple.mpegurl', raw));
         if (gentle && whole) _keep(url, _Whole(finalUrl, 'application/vnd.apple.mpegurl', utf8.encode(text)));
         final body = _playlist(text, finalUrl, seg[1], headers, gentle: gentle);
         res.statusCode = 200;
@@ -431,6 +562,8 @@ class MediaProxy {
           await res.close();
         }
       } catch (_) {}
+    } finally {
+      _turn.live.remove(up);
     }
   }
 
@@ -438,7 +571,11 @@ class MediaProxy {
   /// fetched ahead.
   Uint8List _playlist(String text, Uri base, String key, Map<String, String> headers, {bool gentle = false}) {
     if (!gentle) _learnMirrors(text);
-    if (!gentle) _fetchAhead(ahead(text, base), headers);
+    if (text.contains('#EXT-X-STREAM-INF')) {
+      Diag.log('proxy', 'variants', {'host': base.host, 'of': [for (final m in RegExp(r'#EXT-X-STREAM-INF:([^\n]*)').allMatches(text)) m.group(1)!].take(8).toList()});
+    }
+    if (!gentle) text = _cap(text);
+    if (!gentle) _fetchAhead(ahead(text, base, _first), headers);
     // How a list of pieces is made (several header pieces, breaks): starting mid-episode depends on it.
     if (text.contains('#EXTINF') && _described.add(base.path)) {
       final maps = RegExp(r'#EXT-X-MAP:[^\n]*').allMatches(text).map((m) => m.group(0)!).toList();
@@ -670,7 +807,7 @@ class MediaProxy {
     final queue = List.of(todo);
     final slots = <Completer<void>>[];
     Future<_Whole?> next(String u) async {
-      while (slots.length >= 6) {
+      while (slots.length >= 3) {
         await slots.first.future;
       }
       final slot = Completer<void>();
@@ -702,13 +839,18 @@ class MediaProxy {
               : Uri.parse(url).resolveUri(r.redirects.last.location);
       final b = BytesBuilder(copy: false);
       await for (final c in r.timeout(_stall)) {
+        received += c.length;
         b.add(c);
       }
+      _turn.live.remove(r);
       if (r.contentLength >= 0 && b.length < r.contentLength) return null;
       // A list: its own pieces next, without waiting for the player to ask for the list.
       final type = r.headers.contentType?.mimeType ?? '';
       if (type.contains('mpegurl') || finalUrl.path.endsWith('.m3u8')) {
-        _fetchAhead(ahead(utf8.decode(b.toBytes(), allowMalformed: true), finalUrl), headers);
+        _fetchAhead(ahead(_cap(_text(b.toBytes())), finalUrl, _first), headers);
+        final list = _Whole(finalUrl, 'application/vnd.apple.mpegurl', b.takeBytes());
+        _keepList(url, list);
+        return list;
       }
       return _Whole(finalUrl, r.headers.contentType?.toString() ?? 'application/octet-stream', b.takeBytes());
     } catch (_) {
@@ -719,7 +861,7 @@ class MediaProxy {
   /// What the player reads next after [text]: from a master list every list it names; from a
   /// media list its header piece and first two pieces.
   @visibleForTesting
-  static List<String> ahead(String text, Uri base) {
+  static List<String> ahead(String text, Uri base, [int first = 2]) {
     final lines = const LineSplitter().convert(text).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
     final master = lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'));
     final out = <String>[];
@@ -739,7 +881,7 @@ class MediaProxy {
         final uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
         final wanted = master ? l.startsWith('#EXT-X-MEDIA') : l.startsWith('#EXT-X-MAP');
         if (uri != null && wanted && !l.contains('failover')) out.add(base.resolve(uri).toString());
-      } else if (master || pieces < 2) {
+      } else if (master || pieces < first) {
         out.add(base.resolve(l).toString());
         if (!master) pieces++;
       }
@@ -772,6 +914,7 @@ class MediaProxy {
             throw _PlayerGone(e);
           }
           sent += chunk.length;
+          received += chunk.length;
           unflushed += chunk.length;
           keep?.add(chunk);
           if (peek != null && head.length < 4096) {
@@ -878,17 +1021,49 @@ class MediaProxy {
   /// One request to [u]: the connection and then the answer's head each within [wait].
   Future<HttpClientResponse> _ask(Uri u, Map<String, String> headers, String? range, bool head, Duration wait) async {
     var stage = 'connect';
+    final turn = _turn, wave = turn.wave;
+    // Lists come packed (see [text]): CCDN's are 250 KB each and a film has a dozen of them.
+    final list = _isList('$u');
+    bool left() => turn != _turn || !list && wave != turn.wave;
+    while (turn.asking >= _atOnce) {
+      final w = Completer<void>();
+      turn.queue.add(w);
+      await w.future;
+      if (left()) throw const _Left();
+    }
+    turn.asking++;
     try {
       final c = u.host.endsWith('kinoton.cc') ? _v4 : _client;
-      final req = await (head ? c.headUrl(u) : c.getUrl(u)).timeout(wait);
+      final opening = head ? c.headUrl(u) : c.getUrl(u);
+      final req = await opening.timeout(wait, onTimeout: () {
+        // Opened after all, it is let go: nobody waits for it any more.
+        opening.then((r) => r.abort(), onError: (Object _) {}).ignore();
+        throw TimeoutException('connect', wait);
+      });
+      if (left()) {
+        req.abort();
+        throw const _Left();
+      }
       headers.forEach(req.headers.set);
-      req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
+      req.headers.set(HttpHeaders.acceptEncodingHeader, list ? 'gzip' : 'identity');
+      if (range != null && !(list && range == 'bytes=0-')) req.headers.set(HttpHeaders.rangeHeader, range);
       stage = 'answer';
-      return await req.close().timeout(wait);
+      final r = await req.close().timeout(wait, onTimeout: () {
+        req.abort();
+        throw TimeoutException('answer', wait);
+      });
+      if (left()) {
+        req.abort();
+        throw const _Left();
+      }
+      turn.live[r] = req;
+      return r;
     } on TimeoutException {
       Diag.log('proxy', 'slow', {'host': u.host, 'stage': stage, 'after': wait.inSeconds});
       rethrow;
+    } finally {
+      turn.asking--;
+      if (turn.queue.isNotEmpty) turn.queue.removeAt(0).complete();
     }
   }
 
@@ -919,7 +1094,7 @@ class MediaProxy {
     }
     for (final o in origins) {
       final u = Uri.parse(o == origin ? url : '$o${url.substring(origin.length)}');
-      _ask(u, headers, range, head, const Duration(seconds: 8)).then((r) {
+      _ask(u, headers, range, head, const Duration(seconds: 12)).then((r) {
         final ok = r.statusCode < 400;
         if (ok) took[o] = Diag.ms(began);
         if (ok && !win.isCompleted) {
@@ -940,6 +1115,7 @@ class MediaProxy {
   /// gives way to the next.
   Future<HttpClientResponse> _fetch(String url, Map<String, String> headers, String? range, {bool head = false}) async {
     Object? last;
+    final turn = _turn, wave = turn.wave;
     final u0 = Uri.parse(url);
     final origin = '${u0.scheme}://${u0.authority}';
     final mirrors = _mirrors[origin] ?? const <String>{};
@@ -953,16 +1129,17 @@ class MediaProxy {
         final r = await _race(g, [origin, ...mirrors], url, origin, headers, range, head, first);
         if (r != null) return r;
       } else if (!_rank.containsKey(g)) {
-        await _ranking[g]!.timeout(const Duration(seconds: 9), onTimeout: () {});
+        await _ranking[g]!.timeout(const Duration(seconds: 13), onTimeout: () {});
       }
       order = List.of(_rank[g] ?? [origin, ...mirrors]);
     }
     for (var attempt = 0; attempt < 4; attempt++) {
       if (attempt > 0) await Future.delayed(Duration(milliseconds: (order.length > 1 ? 150 : 500) * attempt));
+      if (turn != _turn || wave != turn.wave && !_isList(url)) throw const _Left();
       final at = order[attempt % order.length];
       final u = at == origin ? u0 : Uri.parse('$at${url.substring(origin.length)}');
       // Waiting long only when there is nowhere else to ask, or on the second round.
-      final wait = Duration(seconds: order.length > 1 && attempt < order.length ? 6 : 20);
+      final wait = Duration(seconds: order.length > 1 && attempt < order.length ? 10 : 20);
       try {
         final r = await _ask(u, headers, range, head, wait);
         // A mirror that refuses (its own token, say): the next one, or the source itself again.
@@ -980,6 +1157,8 @@ class MediaProxy {
           Diag.log('proxy', 'mirror-used', {'host': Uri.parse(ranked.first).host, 'now': u.host});
         }
         return r;
+      } on _Left {
+        rethrow;
       } on TimeoutException catch (e) {
         last = e;
       } on SocketException catch (e) {
@@ -1020,6 +1199,30 @@ class MediaProxy {
     }
     return '${out.join('\n')}\n';
   }
+}
+
+/// What is being fetched for one player.
+class _Turn {
+  /// Requests waiting for their answer to begin, and those waiting for their turn.
+  int asking = 0;
+
+  /// Goes up when the same stream is opened again: pieces asked for before that are let go.
+  int wave = 0;
+  final queue = <Completer<void>>[];
+
+  /// Answers still coming.
+  final live = <HttpClientResponse, HttpClientRequest>{};
+}
+
+/// Asked for a player that is no longer open (see [MediaProxy.newTurn]).
+class _Left implements HttpException {
+  const _Left();
+  @override
+  String get message => 'left';
+  @override
+  Uri? get uri => null;
+  @override
+  String toString() => 'left';
 }
 
 /// The player closed its connection: nothing to resume.

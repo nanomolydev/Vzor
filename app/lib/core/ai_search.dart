@@ -157,8 +157,8 @@ class AiSearch {
       Diag.log('ai', 'busy', {'status': r.status, 'seconds': s});
       throw AiBusy((s ?? 45) + 1);
     }
-    if (r.status == 401 || r.status == 403) {
-      Diag.log('ai', 'no-key', {'status': r.status, 'prov': prov});
+    if (r.status == 400 || r.status == 401 || r.status == 403) {
+      Diag.log('ai', 'no-key', {'status': r.status, 'prov': prov, 'hint': r.body.length > 100 ? r.body.substring(0, 100) : r.body});
       throw AiNoKey(prov);
     }
     if (r.status != 200) {

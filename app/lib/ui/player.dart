@@ -2841,7 +2841,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     startTimer?.cancel();
     final began = DateTime.now();
     int have() => MediaProxy.shared.received + KinotonLine.shared.received + AllohaClient.meter.total;
-    var had = have();
+    final total0 = have();
+    var had = total0;
     void wait(int s) => startTimer = Timer(Duration(seconds: s), () {
           final now = have(), came = now - had;
           had = now;
@@ -2850,6 +2851,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (mounted && !started) setState(() => status = 'Интернет медленный, видео идёт понемногу…');
             return wait(10);
           }
+          // KINOGO with zero data: the video server is unreachable, skip all its qualities at once.
+          if (o.provider == Provider.kinoton && now == total0) { _passKinoton(o); return; }
           _fallback('Источник слишком долго не отвечает');
         });
     wait(seconds);

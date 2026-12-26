@@ -204,3 +204,30 @@ class AninetButton extends StatelessWidget {
         onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AninetScreen())),
       );
 }
+
+/// Import-from button: shows a menu of sources (AniNet now, more later).
+class ImportButton extends StatelessWidget {
+  const ImportButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+        tooltip: 'Перенести из',
+        icon: const Icon(Icons.download_for_offline_outlined),
+        color: Theme.of(context).colorScheme.surface,
+        itemBuilder: (_) => [
+          PopupMenuItem<String>(
+            value: 'aninet',
+            child: Row(children: [
+              Image.asset('assets/aninet.png', width: 22, height: 22, filterQuality: FilterQuality.medium),
+              const SizedBox(width: 10),
+              const Text('AniNet'),
+            ]),
+          ),
+        ],
+        onSelected: (src) {
+          if (src == 'aninet') {
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AninetScreen()));
+          }
+        },
+      );
+}

@@ -9,8 +9,8 @@
 #   2. iPhone and Mac are built here (Dart only, about a minute) and go to the flutter-latest release
 #      at once: Vzor-ios-unsigned.ipa with apps-flutter.json (LiveContainer), Vzor-macos.dmg / .pkg
 #      with latest.json (the app's own update check); this Mac gets the new app too;
-#   3. "Build Vzor" is started on GitHub for the other systems (~10 min): Android, Windows, Linux.
-#      iPhone and Mac are only built here.
+#   3. meanwhile "Build Vzor" on GitHub makes the other systems: Android, Windows, Linux; its end
+#      waits for the iPhone and Mac files, for the numbered release. iPhone and Mac are only built here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export HOME=/Users/emil
@@ -49,6 +49,9 @@ Released from beta.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 git push -q origin refs/heads/beta:refs/heads/beta 2>&1 | grep -v -e moved -e Vzor.git || true
 git push -q origin HEAD:main 2>&1 | grep -v -e moved -e Vzor.git || true
+# At once, beside the builds and the uploads here (3.0.0 waited 25 minutes for them).
+gh workflow run flutter.yml -R "$REPO" --ref main -f platforms="android windows linux"
+echo "Build Vzor started for Android, Windows, Linux (~15 min)."
 fi
 
 OUT=$(mktemp -d /tmp/vzrel.XXXXXX)
@@ -116,6 +119,3 @@ gh api -X PUT "repos/$REPO/contents/apps-flutter.json" -f message="apps-flutter.
   -f content="$(base64 -i "$OUT/apps-flutter.json")" -f sha="$SHA" -f branch=main -q .commit.sha >/dev/null
 git pull -q --rebase origin main 2>/dev/null || true   # beta takes the source update too
 echo "iPhone and Mac $ver are out: $(( $(date +%s) - T0 )) s"
-
-[ "${RESUME:-}" = 1 ] || gh workflow run flutter.yml -R "$REPO" --ref main -f platforms="android windows linux"
-echo "Build Vzor started for Android, Windows, Linux (~10 min)."

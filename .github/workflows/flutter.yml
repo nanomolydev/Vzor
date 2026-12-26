@@ -447,7 +447,14 @@ jobs:
           # flutter-latest only) go into the numbered release from here: from the Mac it was the same
           # 110 MB a second time over a slow line.
           mkdir -p apple
-          if python3 -c "import json,sys;sys.exit(0 if json.load(open('old.json')).get('platforms',{}).get('ios')=='$ver' else 1)"; then
+          # Both run at the same time: up to 40 minutes for the Mac's uploads.
+          if [ -n "$PICK" ] && [[ " $PICK " != *" ios "* ]]; then
+            for i in $(seq 1 80); do
+              gh release download flutter-latest -p latest.json -O now.json --clobber 2>/dev/null || true
+              [ "$(jq -r '.platforms.ios // ""' now.json)" = "$ver" ] && break; sleep 30
+            done
+          fi
+          if [ "$(jq -r '.platforms.ios // ""' now.json 2>/dev/null)" = "$ver" ]; then
             gh release download flutter-latest -p Vzor-ios-unsigned.ipa -p 'Vzor-macos.*' -D apple || true
           fi
           shopt -s nullglob; bash tools/release-numbered.sh "$ver" files/* apple/*

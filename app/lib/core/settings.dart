@@ -64,6 +64,19 @@ class Settings extends ChangeNotifier {
   /// The quality last picked in the player (its height), kept for the next titles too (asked on
   /// 4pda: it went back to the best each time). Null: the best there is.
   int? quality;
+
+  /// The AI provider for search: 'pollinations', 'groq', 'gemini', 'openai'.
+  String aiProvider = 'pollinations';
+
+  /// API key for the chosen AI provider (empty for Pollinations).
+  String aiKey = '';
+
+  /// How many AI search calls were made today.
+  int aiCallsToday = 0;
+
+  /// The date (yyyy-MM-dd) of the last AI call, to reset the counter each day.
+  String aiCallsDate = '';
+
   static const talkPauseSecs = 5;
   static const quietResumeSecs = 3;
 
@@ -84,6 +97,10 @@ class Settings extends ChangeNotifier {
     talkPause = _p!.getBool('settings.talkPause') ?? true;
     plainVideo = _p!.getBool('settings.plainVideo') ?? false;
     quality = _p!.getInt('settings.quality');
+    aiProvider = _p!.getString('settings.aiProvider') ?? 'pollinations';
+    aiKey = _p!.getString('settings.aiKey') ?? '';
+    aiCallsToday = _p!.getInt('settings.aiCallsToday') ?? 0;
+    aiCallsDate = _p!.getString('settings.aiCallsDate') ?? '';
     try {
       _choices = Map<String, Object?>.from(jsonDecode(_p!.getString('settings.choices') ?? '{}') as Map);
     } catch (_) {
@@ -100,6 +117,27 @@ class Settings extends ChangeNotifier {
   void setNoise(NoiseMode v) {
     noise = v;
     _p?.setString('settings.noise', v.name);
+    notifyListeners();
+  }
+
+  void setAi(String provider, String key) {
+    aiProvider = provider;
+    aiKey = key;
+    _p?.setString('settings.aiProvider', provider);
+    key.isEmpty ? _p?.remove('settings.aiKey') : _p?.setString('settings.aiKey', key);
+    notifyListeners();
+  }
+
+  /// Increments the daily AI call counter, resetting it when the date changes.
+  void countAiCall() {
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    if (aiCallsDate != today) {
+      aiCallsToday = 0;
+      aiCallsDate = today;
+      _p?.setString('settings.aiCallsDate', today);
+    }
+    aiCallsToday++;
+    _p?.setInt('settings.aiCallsToday', aiCallsToday);
     notifyListeners();
   }
 

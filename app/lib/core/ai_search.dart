@@ -7,6 +7,7 @@ import 'diag.dart';
 import 'library.dart';
 import 'models.dart';
 import 'net.dart';
+import 'settings.dart';
 import 'site.dart';
 
 /// A title the neural network named, and its card on the site (null: not there).
@@ -51,7 +52,12 @@ class AiSearch {
 
   bool get similar => liked.isNotEmpty;
 
-  static const _url = 'https://text.pollinations.ai/openai';
+  static const _providers = {
+    'pollinations': ('https://text.pollinations.ai/openai', 'openai'),
+    'groq': ('https://api.groq.com/openai/v1/chat/completions', 'llama-3.3-70b-versatile'),
+    'gemini': ('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'gemini-2.0-flash'),
+    'openai': ('https://api.openai.com/v1/chat/completions', 'gpt-4o-mini'),
+  };
 
   static const _system = 'You are a film expert who identifies films, series, cartoons and anime from vague descriptions '
       'written in Russian, and recommends titles. Only real, existing titles. '
@@ -118,17 +124,25 @@ class AiSearch {
   }
 
   Future<List<AiFilm>> _ask() async {
-    final r = await Net.post(_url,
-        headers: {'Content-Type': 'application/json; charset=utf-8'},
-        body: jsonEncode({
-          'model': 'openai',
-          'reasoning': true,
-          'messages': [
-            {'role': 'system', 'content': _system},
-            {'role': 'user', 'content': question()},
-          ],
-          'response_format': {'type': 'json_object'},
-        }),
+    final prov = Settings.shared.aiProvider;
+    final (url, model) = _providers[prov] ?? _providers['pollinations']!;
+    final key = Settings.shared.aiKey;
+    final isPollinations = prov == 'pollinations';
+    final headers = <String, String>{'Content-Type': 'application/json; charset=utf-8'};
+    if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
+    final body = <String, Object?>{
+      'model': model,
+      'messages': [
+        {'role': 'system', 'content': _system},
+        {'role': 'user', 'content': question()},
+      ],
+      'response_format': {'type': 'json_object'},
+    };
+    if (isPollinations) body['reasoning'] = true;
+    Settings.shared.countAiCall();
+    final r = await Net.post(url,
+        headers: headers,
+        body: jsonEncode(body),
         timeout: const Duration(seconds: 40));
     if (r.status == 402 || r.status == 429 || r.status == 503) {
       final s = int.tryParse(RegExp(r'Retry after (\d+)').firstMatch(r.body)?.group(1) ?? '');

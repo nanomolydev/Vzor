@@ -116,6 +116,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {});
   }
 
+  String _aiProviderName(String p) => switch (p) {
+        'groq' => 'Groq (Llama 70B)',
+        'gemini' => 'Google Gemini',
+        'openai' => 'OpenAI',
+        _ => 'Pollinations',
+      };
+
+  String _aiUsageHint(String p, int calls) {
+    switch (p) {
+      case 'groq':
+        return 'Использовано $calls из ~14 400 сегодня';
+      case 'gemini':
+        return 'Использовано $calls из ~1 500 сегодня';
+      case 'openai':
+        return 'Запросов сегодня: $calls (платный ключ)';
+      default:
+        return 'Запросов сегодня: $calls (лимит: ~1 в 45 сек)';
+    }
+  }
+
+  Future<void> _aiDialog() async {
+    var prov = Settings.shared.aiProvider;
+    final keyCtrl = TextEditingController(text: Settings.shared.aiKey);
+    await showDialog<void>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Нейросеть для AI-поиска'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (final entry in const {
+                'pollinations': 'Pollinations (бесплатно, без ключа)',
+                'groq': 'Groq (Llama 70B, бесплатный ключ)',
+                'gemini': 'Google Gemini (бесплатный ключ)',
+                'openai': 'OpenAI (платный ключ)',
+              }.entries)
+                RadioListTile<String>(
+                  title: Text(entry.value, style: const TextStyle(fontSize: 14)),
+                  value: entry.key,
+                  groupValue: prov,
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (v) => setS(() => prov = v!),
+                ),
+              if (prov != 'pollinations') ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: keyCtrl,
+                  decoration: const InputDecoration(hintText: 'API-ключ', isDense: true),
+                  obscureText: true,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  switch (prov) {
+                    'groq' => 'Получить ключ: console.groq.com',
+                    'gemini' => 'Получить ключ: aistudio.google.com',
+                    _ => 'Получить ключ: platform.openai.com',
+                  },
+                  style: const TextStyle(fontSize: 12, color: AppColors.secondary),
+                ),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+            TextButton(
+              onPressed: () {
+                Settings.shared.setAi(prov, prov == 'pollinations' ? '' : keyCtrl.text.trim());
+                Navigator.pop(d);
+              },
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    keyCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -239,6 +317,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: Text(TransferServer.shared.name, style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
                 trailing: const Icon(CupertinoIcons.pencil, size: 18, color: AppColors.secondary),
                 onTap: _rename,
+              ),
+            ]),
+            _section('AI-поиск', [
+              ListTile(
+                leading: _icon(CupertinoIcons.sparkles, Colors.purple),
+                title: const Text('Нейросеть для AI-поиска'),
+                subtitle: Text(
+                  '${_aiProviderName(st.aiProvider)} - ${_aiUsageHint(st.aiProvider, st.aiCallsToday)}',
+                  style: const TextStyle(color: AppColors.secondary, fontSize: 12),
+                ),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.secondary),
+                onTap: _aiDialog,
               ),
             ]),
             _section('Обратная связь', [

@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../core/ai_search.dart';
 import '../core/library.dart';
+import '../core/settings.dart';
 import 'catalog.dart';
+import 'settings_screen.dart';
 import 'widgets.dart';
 
 /// A film by a vague description, or one like those the viewer liked, through a neural network.
@@ -112,6 +114,22 @@ class _AiScreenState extends State<AiScreen> {
           setState(() {});
         }
       });
+    } on AiNoKey catch (_) {
+      if (!mounted || turn != _turn) return;
+      setState(() {
+        busy = false;
+        films = const [];
+        said = null;
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('Нужен API-ключ для этого провайдера'),
+        action: SnackBarAction(
+          label: 'Настройки',
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
+        ),
+        duration: const Duration(seconds: 6),
+      ));
     } catch (_) {
       if (!mounted || turn != _turn) return;
       setState(() {
@@ -218,8 +236,20 @@ class _AiScreenState extends State<AiScreen> {
                 ],
               ],
               const SizedBox(height: 24),
-              const Text('Описание и названия понравившихся фильмов уходят нейросети Pollinations.',
-                  style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+              ListenableBuilder(
+                listenable: Settings.shared,
+                builder: (_, __) {
+                  final prov = Settings.shared.aiProvider;
+                  final name = switch (prov) {
+                    'groq' => 'Groq',
+                    'gemini' => 'Google Gemini',
+                    'openai' => 'OpenAI',
+                    _ => 'Pollinations',
+                  };
+                  return Text('Описание и названия понравившихся фильмов уходят нейросети $name.',
+                      style: const TextStyle(color: AppColors.secondary, fontSize: 12));
+                },
+              ),
             ],
           ),
         ),

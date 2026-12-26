@@ -28,6 +28,12 @@ class AiBusy implements Exception {
   final int seconds;
 }
 
+/// The chosen provider needs an API key that has not been set yet.
+class AiNoKey implements Exception {
+  const AiNoKey(this.provider);
+  final String provider;
+}
+
 /// Finds titles by a vague description, or ones like those the viewer liked. One talk: what turned
 /// out wrong is told with the next question. A dozen titles come with one answer, so "not it" shows
 /// the next ones at once (the free network answers once in 45 s).
@@ -128,6 +134,7 @@ class AiSearch {
     final (url, model) = _providers[prov] ?? _providers['pollinations']!;
     final key = Settings.shared.aiKey;
     final isPollinations = prov == 'pollinations';
+    if (!isPollinations && key.isEmpty) throw AiNoKey(prov);
     final headers = <String, String>{'Content-Type': 'application/json; charset=utf-8'};
     if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
     final body = <String, Object?>{
@@ -148,6 +155,10 @@ class AiSearch {
       final s = int.tryParse(RegExp(r'Retry after (\d+)').firstMatch(r.body)?.group(1) ?? '');
       Diag.log('ai', 'busy', {'status': r.status, 'seconds': s});
       throw AiBusy((s ?? 45) + 1);
+    }
+    if (r.status == 401 || r.status == 403) {
+      Diag.log('ai', 'no-key', {'status': r.status, 'prov': prov});
+      throw AiNoKey(prov);
     }
     if (r.status != 200) {
       Diag.log('ai', 'failed', {'status': r.status, 'body': r.body.length > 200 ? r.body.substring(0, 200) : r.body});

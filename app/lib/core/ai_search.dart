@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -203,10 +204,14 @@ class AiSearch {
     };
     if (isPollinations) body['reasoning'] = true;
     Settings.shared.countAiCall();
-    final r = await Net.post(url,
-        headers: headers,
-        body: jsonEncode(body),
-        timeout: const Duration(seconds: 40));
+    Future<({int status, String body})> send() =>
+        Net.post(url, headers: headers, body: jsonEncode(body), timeout: const Duration(seconds: 40));
+    // A VPN switching over breaks the connection for a moment: asked once more.
+    final r = await send().catchError((Object e) async {
+      Diag.log('ai', 'net-failed', {'error': '$e'});
+      await Future<void>.delayed(const Duration(seconds: 3));
+      return send();
+    }, test: (e) => e is IOException);
     if (r.status == 402 || r.status == 429 || r.status == 503) {
       final s = int.tryParse(RegExp(r'Retry after (\d+)').firstMatch(r.body)?.group(1) ?? '');
       Diag.log('ai', 'busy', {'status': r.status, 'seconds': s});

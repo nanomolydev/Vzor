@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../core/ai_search.dart';
+import '../core/diag.dart';
 import '../core/library.dart';
 import '../core/settings.dart';
 import 'catalog.dart';
@@ -184,7 +185,7 @@ class _AiScreenState extends State<AiScreen> {
               absent: absent)
           : _Reply(s.similar ? 'Вот что тебе может зайти:' : found.length == 1 ? 'Думаю, это он:' : 'Думаю, это один из этих:',
               films: found, absent: absent));
-    } catch (error) {
+    } catch (error, at) {
       if (!mounted || turn != _turn) return;
       if (error is AiBusy && _retries++ < 4) {
         // Asked again by itself when its time comes.
@@ -203,6 +204,7 @@ class _AiScreenState extends State<AiScreen> {
       } else if (error is AiNoKey) {
         answer(_Reply('Этой нейросети нужен рабочий API-ключ. Его можно вписать в настройках.', settings: true));
       } else {
+        Diag.log('ai', 'no-answer', {'error': '$error', 'at': '$at'.split('\n').take(4).join(' ')});
         answer(_Reply('Нейросеть не ответила. Проверь интернет и попробуй ещё раз.'));
       }
     }

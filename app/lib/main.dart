@@ -63,6 +63,7 @@ Future<void> main(List<String> args) async {
     await DiskStore.init();
     HttpOverrides.global = RelayHttpOverrides();
     await Settings.shared.load();
+    Library.shared.load();
     await AiSelfCheck.run(aiTest);
     exit(0);
   }

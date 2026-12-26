@@ -61,7 +61,7 @@ class AiSearch {
   static const _providers = {
     'pollinations': ('https://text.pollinations.ai/openai', 'openai'),
     'groq': ('https://api.groq.com/openai/v1/chat/completions', 'llama-3.3-70b-versatile'),
-    'gemini': ('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'gemini-2.0-flash'),
+    'gemini': ('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'gemini-1.5-flash'),
     'openai': ('https://api.openai.com/v1/chat/completions', 'gpt-4o-mini'),
   };
 

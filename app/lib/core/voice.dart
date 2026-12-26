@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -41,6 +42,20 @@ class Voice extends ChangeNotifier {
     });
   }
   static final shared = Voice._();
+
+  /// False in the TV build (Vzor-android-tv.apk): it comes without WebRTC, any call to it would crash.
+  static bool available = true;
+
+  static Future<void> detect() async {
+    if (!Platform.isAndroid) return;
+    try {
+      available = await const MethodChannel('vzor/app').invokeMethod<bool>('hasVoice') ?? true;
+    } catch (_) {
+      // An older app without that answer has it.
+    }
+    if (!available) Diag.log('voice', 'not-in-this-build');
+  }
+
   bool _wasActive = false;
   final _queue = <String, Future<void>>{};
 
@@ -190,6 +205,7 @@ class Voice extends ChangeNotifier {
 
   /// Microphones the system offers (empty labels until the mic was allowed once).
   Future<List<MediaDeviceInfo>> inputs() async {
+    if (!available) return const [];
     try {
       await _init();
       return (await navigator.mediaDevices.enumerateDevices()).where((d) => d.kind == 'audioinput').toList();
@@ -256,6 +272,7 @@ class Voice extends ChangeNotifier {
   /// Noise setting changed. "Обычное" ↔ "Нейросеть" only switches RNNoise (no new microphone);
   /// to or from "Выкл." WebRTC's own processing changes, which needs the microphone opened again.
   Future<void> noiseChanged(NoiseMode before) async {
+    if (!available) return;
     await _applyNoiseFilter();
     if ((before == NoiseMode.off) != (Settings.shared.noise == NoiseMode.off)) reopenMic();
   }
@@ -480,6 +497,7 @@ class Voice extends ChangeNotifier {
   }
 
   Future<void> start({bool quiet = false}) async {
+    if (!available) return;
     if (!quiet) _wanted = true;
     if (on || starting || !party.active) return;
     starting = true;

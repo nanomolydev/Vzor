@@ -47,6 +47,11 @@ jobs:
           flutter config --no-analytics >/dev/null
           bash ../.github/retry.sh flutter build apk --release --target-platform android-x64 --dart-define=VZOR_ECHO=true
           mkdir -p ../out && cp build/app/outputs/flutter-apk/app-release.apk ../out/Vzor-tv-x86_64.apk
+          # As Vzor-android-tv.apk is cut (.github/android-split.sh): without the voice call's libraries.
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          zip -q -d ../out/Vzor-tv-x86_64.apk 'lib/*/libjingle_peerconnection_so.so' 'lib/*/libvzor_denoise.so' 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.MF' || true
+          "$BT/zipalign" -p -f 4 ../out/Vzor-tv-x86_64.apk ../out/a.apk && mv ../out/a.apk ../out/Vzor-tv-x86_64.apk
+          "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android ../out/Vzor-tv-x86_64.apk
           ls -la ../out
       - name: KVM
         run: |

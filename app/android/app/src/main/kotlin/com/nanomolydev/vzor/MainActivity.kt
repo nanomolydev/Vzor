@@ -141,6 +141,10 @@ class MainActivity : FlutterActivity() {
                 relaunch()
             } else if (call.method == "isTv") {
                 result.success(isTv)
+            } else if (call.method == "hasVoice") {
+                // The TV build leaves WebRTC's library out (.github/android-split.sh).
+                val loader = classLoader as? dalvik.system.BaseDexClassLoader
+                result.success(loader == null || loader.findLibrary("jingle_peerconnection_so") != null)
             } else {
                 result.notImplemented()
             }

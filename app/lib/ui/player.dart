@@ -3548,7 +3548,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ListenableBuilder(
         listenable: party,
         builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-          if (party.active)
+          if (party.active && Voice.available)
             ListenableBuilder(
               listenable: Voice.shared,
               builder: (context, _) {

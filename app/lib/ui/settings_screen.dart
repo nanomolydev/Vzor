@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/settings.dart';
 import '../core/transfer.dart';
 import '../core/updater.dart';
+import '../core/voice.dart';
 import 'diagnostics.dart';
 import 'feedback_screen.dart';
 import '../core/feedback.dart';
@@ -340,7 +341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
             ]),
-            _section('Голос в комнате', const [Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: VoiceSettings())]),
+            if (Voice.available) _section('Голос в комнате', const [Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: VoiceSettings())]),
             _section('Передача видео', [
               ListTile(
                 leading: _icon(CupertinoIcons.device_phone_portrait, Colors.indigo),

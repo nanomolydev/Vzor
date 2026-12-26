@@ -454,6 +454,10 @@ class _VoiceControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = Voice.shared;
+    if (!Voice.available) {
+      return const Text('В сборке для телевизора нет голоса: говорить можно с телефона, войдя в эту же комнату.',
+          style: TextStyle(color: AppColors.secondary, fontSize: 13));
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(

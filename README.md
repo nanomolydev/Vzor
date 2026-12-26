@@ -57,7 +57,7 @@ irm https://nanomolydev.github.io/Vzor/install.ps1 | iex
 | Платформа | Файл | Как поставить |
 |---|---|---|
 | iPhone, iPad | `Vzor-ios-unsigned.ipa` | Через [LiveContainer](https://github.com/khanhduytran0/LiveContainer): Sources → «+» → `https://raw.githubusercontent.com/nanomolydev/vzor/main/apps-flutter.json`. Со своим сертификатом: открыть этот же файл в ESign, Feather, Scarlet или Sideloadly, они подпишут его сами |
-| Android, Android TV | `Vzor-android-arm64.apk` | Открыть файл на устройстве и разрешить установку. Для старых телефонов и многих ТВ-приставок есть `armv7`, файл для любых процессоров: `universal` |
+| Android, Android TV | `Vzor-android-arm64.apk` | Открыть файл на устройстве и разрешить установку. Для телевизоров и приставок есть облегчённый `Vzor-android-tv.apk` (без голосовой связи в комнатах), для старых телефонов `armv7`, файл для любых процессоров: `universal` |
 | Mac | `Vzor-macos.dmg` или `Vzor-macos.pkg` | DMG: перетащить в «Программы». PKG: установщик сам положит Vzor в «Программы». Сборка без подписи, поэтому первый запуск (и открытие PKG) через правый клик → «Открыть» |
 | Windows | `Vzor-windows-setup.exe` | Установщик, права администратора не нужны (или [одной командой](#одной-командой)). Без установки: `Vzor-windows.zip`, распаковать и запустить `vzor.exe` |
 | Linux | `Vzor-linux-x86_64.AppImage` | Один файл, mpv уже внутри: `chmod +x Vzor-linux-x86_64.AppImage` и запустить. Или `Vzor-linux-x64.tar.gz`: распаковать и запустить `bundle/vzor`, mpv тоже внутри |

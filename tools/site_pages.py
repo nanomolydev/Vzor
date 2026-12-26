@@ -120,11 +120,11 @@ ANDROID = f"""  <div class="btns">
     <a class="btn primary" href="{REL}Vzor-android-arm64.apk">Скачать APK</a>
     <a class="btn" href="{TG}">Новости в Telegram</a>
   </div>
-  <p class="muted">Нужен Android 7.0 или новее. Один файл подходит и новым, и старым телефонам (arm64, armv7, x86_64).</p>
+  <p class="muted">Нужен Android 7.0 или новее. Для телевизора и приставки есть <a href="https://github.com/nanomolydev/Vzor/releases/download/flutter-latest/Vzor-android-tv.apk">облегчённый файл</a> (без голосовой связи в комнатах), для старых телефонов <a href="https://github.com/nanomolydev/Vzor/releases/download/flutter-latest/Vzor-android-armv7.apk">armv7</a>.</p>
 {SHOTS}
   <h2>Как установить Vzor на Android</h2>
   <ol>
-    <li>Нажми «Скачать APK» на телефоне. Файл весит около 140 МБ.</li>
+    <li>Нажми «Скачать APK» на телефоне. Файл весит около 60 МБ.</li>
     <li>Открой скачанный файл из уведомления или из папки «Загрузки».</li>
     <li>Если телефон спросит, разреши браузеру или файловому менеджеру устанавливать приложения. Это обычный запрос для любого APK не из Google Play.</li>
     <li>Нажми «Установить» и открой Vzor.</li>

@@ -10,6 +10,7 @@ import 'package:shorebird_code_push/shorebird_code_push.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'diag.dart';
+import 'voice.dart';
 
 class Update {
   Update(this.version, this.notes);
@@ -162,7 +163,9 @@ class Updater extends ChangeNotifier {
       : Platform.isAndroid
           // The APK for this processor (one per processor since 2.9.19; before, both names were
           // the same file for all of them).
-          ? (Abi.current() == Abi.androidArm ? 'Vzor-android-armv7.apk' : 'Vzor-android-arm64.apk')
+          ? !Voice.available
+              ? 'Vzor-android-tv.apk'
+              : (Abi.current() == Abi.androidArm ? 'Vzor-android-armv7.apk' : 'Vzor-android-arm64.apk')
           : Platform.isMacOS
               ? 'Vzor-macos.dmg'
               : Platform.isWindows

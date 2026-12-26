@@ -104,6 +104,7 @@ Future<void> main(List<String> args) async {
   final packageInfo = await PackageInfo.fromPlatform();
   final appVersion = '${packageInfo.version}+${packageInfo.buildNumber}';
   WatchParty.appVersion = appVersion;
+  await Voice.detect();
   Voice.shared; // listens for rooms from the start, to turn voice on as soon as you join one
   Links.init(args); // invite links: vzor://join/CODE and the join page
   Diag.log('app', 'launch', {

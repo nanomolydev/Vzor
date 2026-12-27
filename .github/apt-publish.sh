@@ -16,7 +16,7 @@ name=$(bash "$(dirname "$0")/apt-repo.sh" "$deb" "$w/repo" | tail -1)
 cd "$w/repo"; cat Packages
 
 gh release view apt -R "$REPO" >/dev/null 2>&1 ||
-  gh release create apt -R "$REPO" --prerelease --title "APT" \
+  gh release create apt -R "$REPO" --target 87cfaae1e51505ed418e2e82f1faccec11f21b0a --prerelease --title "APT" \
     --notes "Репозиторий для Debian и Ubuntu, ставится командой с https://nanomolydev.github.io/Vzor/computer/" >/dev/null
 # The package first, then the index that names it.
 for t in 1 2 3 4 5; do gh release upload apt -R "$REPO" "$name" --clobber && break; sleep 10; done

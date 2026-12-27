@@ -707,7 +707,7 @@ class StreamResolver {
     }
     await Future.any([
       Future.wait(running),
-      first.future.then((_) => Future.delayed(const Duration(seconds: 3))),
+      first.future.then((_) => Future.delayed(const Duration(milliseconds: 1500))),
     ]);
     final pending = <Provider, Future<List<Episode>?>>{
       for (var i = 0; i < players.length; i++)

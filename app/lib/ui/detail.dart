@@ -119,7 +119,7 @@ class _DetailScreenState extends State<DetailScreen> {
       _loadPictures(saved);
     }
     try {
-      final d = await SiteClient.shared.detail(url);
+      final d = await SiteClient.shared.detail(url, urgent: true);
       if (!mounted) return;
       final same = saved != null && _playersKey(saved) == _playersKey(d);
       setState(() => detail = d);

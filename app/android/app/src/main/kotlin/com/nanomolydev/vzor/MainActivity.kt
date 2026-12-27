@@ -139,6 +139,9 @@ class MainActivity : FlutterActivity() {
             if (call.method == "restart") {
                 result.success(true)
                 relaunch()
+            } else if (call.method == "leave") {
+                // To the background, as Android itself does with Back on an app's first screen.
+                result.success(moveTaskToBack(true))
             } else if (call.method == "isTv") {
                 result.success(isTv)
             } else if (call.method == "hasVoice") {

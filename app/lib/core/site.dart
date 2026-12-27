@@ -54,6 +54,12 @@ class SiteClient {
   int _created = 0;
   static const _poolSize = 3;
 
+  /// Loads of the title a person has just opened: they go before the home screen's rows and
+  /// covers. In one line with those a title waited for up to 15 of them, half a minute on a weak
+  /// TV box (27.12).
+  final _urgentWaiters = Queue<Completer<_Loader>>();
+  int _urgent = 0;
+
   Map<String, String> get imageHeaders => {
         'User-Agent': userAgent,
         'Referer': '$base/',
@@ -88,9 +94,10 @@ class SiteClient {
           ),
       ];
 
-  Future<_Loader> _acquire() async {
+  Future<_Loader> _acquire({bool urgent = false}) async {
     if (_idle.isNotEmpty) return _idle.removeLast();
-    if (_created < _poolSize) {
+    // One tab more for an opened title when the others are all busy.
+    if (_created < _poolSize + (urgent ? 1 : 0)) {
       _created++;
       try {
         final l = _Loader();
@@ -103,20 +110,22 @@ class SiteClient {
       }
     }
     final c = Completer<_Loader>();
-    _waiters.add(c);
+    (urgent ? _urgentWaiters : _waiters).add(c);
     return c.future;
   }
 
   void _release(_Loader l) {
-    if (_waiters.isNotEmpty) {
+    if (_urgentWaiters.isNotEmpty) {
+      _urgentWaiters.removeFirst().complete(l);
+    } else if (_waiters.isNotEmpty) {
       _waiters.removeFirst().complete(l);
     } else {
       _idle.add(l);
     }
   }
 
-  Future<String> _viaWebView(String url, {bool quiet = false}) async {
-    final l = await _acquire();
+  Future<String> _viaWebView(String url, {bool quiet = false, bool urgent = false}) async {
+    final l = await _acquire(urgent: urgent);
     try {
       var page = await l.load(url);
       // Cloudflare usually lets a real browser through by itself after a few seconds; a weak TV
@@ -226,18 +235,25 @@ class SiteClient {
   }
 
   /// [quiet]: for loads the user didn't ask for; a "not a robot" check fails it instead of
-  /// showing up.
-  Future<PageData> page(String url, {Duration maxAge = const Duration(minutes: 15), bool quiet = false}) async {
+  /// showing up. [urgent]: a title opened by hand, before everything else.
+  Future<PageData> page(String url, {Duration maxAge = const Duration(minutes: 15), bool quiet = false, bool urgent = false}) async {
     final hit = _cache[url];
     if (hit != null && DateTime.now().difference(hit.$1) < maxAge) return hit.$2;
     // While a sorted section loads, its cookie would sort this page too.
-    while (_sorting != null) {
+    // A title's own page has nothing to sort.
+    while (_sorting != null && !urgent) {
       await _sorting;
     }
+    // Covers and the like wait until the opened title has come (not for ever).
+    for (var i = 0; i < 60 && quiet && !urgent && _urgent > 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
     _running++;
+    if (urgent) _urgent++;
     try {
-      return await _load(url, url, quiet: quiet);
+      return await _load(url, url, quiet: quiet, urgent: urgent);
     } finally {
+      if (urgent) _urgent--;
       if (--_running == 0) {
         for (final c in _drained) {
           c.complete();
@@ -252,16 +268,16 @@ class SiteClient {
   final _drained = <Completer<void>>[];
   Future<void>? _sorting;
 
-  Future<PageData> _load(String url, String key, {bool quiet = false}) async {
+  Future<PageData> _load(String url, String key, {bool quiet = false, bool urgent = false}) async {
     final started = DateTime.now();
     // Straight or through the relay: decided before the first page (and its web views).
     await SiteRelay.shared.ready();
     // A page taking long may mean the network changed under it: checked again meanwhile.
     final slow = Timer(const Duration(seconds: 8), SiteRelay.shared.recheck);
     try {
-      final text = hasWebView ? await _viaWebView(url, quiet: quiet) : await _viaLinux(url, quiet: quiet);
+      final text = hasWebView ? await _viaWebView(url, quiet: quiet, urgent: urgent) : await _viaLinux(url, quiet: quiet);
       final data = SiteParser.parse(text, url);
-      Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, 'ms': Diag.ms(started)});
+      Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, if (urgent) 'urgent': true, 'ms': Diag.ms(started)});
       // An empty page (the site under load, a page cut short) is not kept: it stood for 15 min.
       if (data.cards.isNotEmpty || data.detail != null) _cache[key] = (DateTime.now(), data);
       return data;
@@ -321,8 +337,8 @@ class SiteClient {
   Future<PageData> search(String query, int n) => page(
       '$base/index.php?do=search&subaction=search&search_start=$n&full_search=0&result_from=${(n - 1) * 10 + 1}&story=${Uri.encodeQueryComponent(query)}');
 
-  Future<MediaDetail> detail(String url, {bool quiet = false}) async {
-    final d = (await page(url, quiet: quiet)).detail;
+  Future<MediaDetail> detail(String url, {bool quiet = false, bool urgent = false}) async {
+    final d = (await page(url, quiet: quiet, urgent: urgent)).detail;
     if (d == null) throw SiteError.blocked;
     Posters.remember(d.thumbPoster, d.poster);
     DetailCache.put(url, d);
@@ -391,7 +407,7 @@ class _Loader {
     var ready = false;
     while (!loaded.isCompleted && !ready) {
       if (DateTime.now().isAfter(until)) throw SiteError.timeout;
-      await Future.any([loaded.future.catchError((_) {}), Future.delayed(const Duration(milliseconds: 500))]);
+      await Future.any([loaded.future.catchError((_) {}), Future.delayed(const Duration(milliseconds: 200))]);
       if (loaded.isCompleted) {
         await loaded.future; // a failed load throws here
         if (!await _old()) break;

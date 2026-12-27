@@ -360,6 +360,26 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     return KeyEventResult.handled;
   }
 
+  DateTime? _backAt;
+
+  /// Back on the home screen: nothing to go back to, so a second press leaves the app (it did
+  /// nothing, and only the Home button got out; 27.12). Downloads go on.
+  void _leave() {
+    if (!Platform.isAndroid) return;
+    final at = _backAt;
+    if (at != null && DateTime.now().difference(at) < const Duration(seconds: 3)) {
+      _backAt = null;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      Diag.log('app', 'leave');
+      const MethodChannel('vzor/app').invokeMethod<void>('leave').catchError((_) => SystemNavigator.pop());
+      return;
+    }
+    _backAt = DateTime.now();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Нажми «Назад» ещё раз, чтобы выйти'), duration: Duration(seconds: 3)));
+  }
+
   @override
   Widget build(BuildContext context) {
     // A TV always gets the side rail: the remote reaches it with Left from anywhere.
@@ -491,7 +511,8 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         if (didPop) return;
         final nav = keys[tab].currentState;
         if (nav != null && await nav.maybePop()) return;
-        if (tab != 0) setState(() => tab = 0);
+        if (tab != 0) return setState(() => tab = 0);
+        _leave();
       },
       child: ListenableBuilder(
         listenable: Listenable.merge([DownloadCenter.shared, Updater.shared, Account.shared]),

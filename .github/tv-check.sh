@@ -38,6 +38,13 @@ key KEYCODE_DPAD_RIGHT; shot my-right
 for step in DOWN DOWN DOWN RIGHT RIGHT DOWN DOWN UP UP UP UP LEFT; do key KEYCODE_DPAD_$step; shot "my-$step"; done
 # Back from a playing film: the player closes, the app stays.
 key KEYCODE_HOME 3; adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1; sleep 6; shot back-to-app
+# Back out of the app: from wherever it is, Back leads home, asks once and then leaves.
+front() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -c com.nanomolydev.vzor; }
+left=no
+for i in 1 2 3 4 5 6 7 8; do key KEYCODE_BACK 1; shot "leave-$i"; [ "$(front)" = 0 ] && { left="after $i"; break; }; done
+echo "LEFT BY BACK: $left"
+adb shell monkey -p com.nanomolydev.vzor -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1; sleep 4; shot returned
+echo "BACK IN FRONT: $(front)"
 adb logcat -d > "$out/logcat.txt"
 grep -E 'flutter|vzor|FATAL|AndroidRuntime' "$out/logcat.txt" | tail -80 > "$out/logcat-vzor.txt"
 # The app's own events (VZOR_ECHO build): what loaded and how long it took.

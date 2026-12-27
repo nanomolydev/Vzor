@@ -921,16 +921,28 @@ class TorrentAuto {
     return (l.map((r) => r.quality).where((q) => q > 0).toSet().toList()..sort((a, b) => b.compareTo(a)));
   }
 
+  /// Films [line] bits a second keeps up with go first (taken as 100 minutes long); when none does,
+  /// the lightest. A 9.4 GB one was given to a line of 2 Mbit/s and never started (27.12).
+  static List<TorrentRelease> lightFirst(List<TorrentRelease> all, int line) {
+    bool sized(TorrentRelease r) => r.size > 0 && r.quality >= 480;
+    final fit = [for (final r in all) if (sized(r) && r.size * 8 / 6000 <= line) r];
+    if (fit.isNotEmpty) return [...fit, ...all.where((r) => !fit.contains(r))];
+    final known = all.where(sized).toList()..sort((a, b) => a.size.compareTo(b.size));
+    return [...known, ...all.where((r) => !known.contains(r))];
+  }
+
   /// [quality]: the one picked in the menu; its releases go first (the others after, if none answers).
   /// [dub]: the one picked for a download; releases that have it go first.
   /// [not]: releases found silent before, not to be given again.
-  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub, Set<String> not = const {}, bool Function()? gone}) async {
+  /// [line]: bits a second a slow line carries; a film that fits it goes first.
+  static Future<({String url, int stream, String hash})> open(MediaItem media, int season, String number, {int? quality, String? dub, Set<String> not = const {}, int? line, bool Function()? gone}) async {
     comeBack();
     if (!await Torrents.shared.start()) throw Exception('Торрент на этом устройстве пока не работает');
     await Torrents.shared._dhtByIp();
     // The network may have changed since (the VPN on or off).
     if (Platform.isIOS || Platform.isAndroid) await Torrents.shared._bindOut();
-    final key = '${media.url}|$season|${quality ?? ''}|${dub ?? ''}';
+    final light = line != null && season == 0 && quality == null && dub == null;
+    final key = '${media.url}|$season|${quality ?? ''}|${dub ?? ''}${light ? '|light' : ''}';
     final tried = <String>{...not};
     Future<({String url, int stream, String hash})?> tryRelease(TorrentRelease r) async {
       tried.add(r.hash);
@@ -966,7 +978,7 @@ class TorrentAuto {
     for (final r in all) {
       qualityOf[r.hash] = r.quality;
     }
-    final byQuality = quality == null ? all : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
+    final byQuality = quality == null ? (light ? lightFirst(all, line) : all) : [...all.where((r) => r.quality == quality), ...all.where((r) => r.quality != quality)];
     final ordered = dub == null ? byQuality : [...byQuality.where((r) => r.hasDub(dub)), ...byQuality.where((r) => !r.hasDub(dub))];
     if (dub != null) Diag.log('torrent', 'dub', {'asked': dub, 'with': all.where((r) => r.hasDub(dub)).length});
     final list = ordered.where((r) => !tried.contains(r.hash)).take(_width * 3).toList();
@@ -1048,7 +1060,12 @@ class TorrentAuto {
       final r = releaseFor(g);
       final kbs = (Torrents.shared.stateOf(g.hash)['kbs'] as int?) ?? 0;
       var n = kbs ~/ 5 + Torrents.shared.seedsOf(g.hash) * 20 + peersOf(g) * 2;
-      if (r.quality == wanted) n *= 3;
+      if (light) {
+        // The lighter, the better: its place in the order.
+        n = n * 10 ~/ (1 + ordered.indexOf(r));
+      } else if (r.quality == wanted) {
+        n *= 3;
+      }
       if (dub != null && r.hasDub(dub)) n *= 3;
       if (r.title.toLowerCase().contains('remux')) n ~/= 5;
       return n * 100 + min(r.seeds, 99);

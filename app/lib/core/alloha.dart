@@ -101,7 +101,7 @@ class AllohaClient {
     );
   }
 
-  static final _cache = <String, (DateTime, Map<int, List<String>>)>{};
+  static final _cache = <String, (DateTime, Map<int, List<String>>, List<String>, int, List<(int, int)>, String?)>{};
 
   /// ACDN's own player for one episode and dub.
   static String playerUrl(String embed, Episode ep, Dub dub) => Uri.parse(embed).replace(queryParameters: {
@@ -112,16 +112,24 @@ class AllohaClient {
       }).toString();
 
   /// Stream links (height → master playlist mirrors) for one episode and dub, from the player itself.
-  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub, {bool fresh = false}) async {
+  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub, {bool fresh = false, String? saved}) async {
     final url = playerUrl(embed, ep, dub);
-    final hit = _cache[url];
-    if (!fresh && hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) return hit.$2;
+    // Several dubs of one stream share the address: each is kept under its own name.
+    final kept = '$url|${dub.name}|${saved ?? ''}';
+    final hit = _cache[kept];
+    if (!fresh && hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) {
+      heard = hit.$3;
+      heardPick = hit.$4;
+      skipRanges = hit.$5;
+      track = hit.$6;
+      return hit.$2;
+    }
     final started = DateTime.now();
     final json = await _fromPlayer(url);
     final data = jsonDecode(json) as Map;
     final sources = (data['hlsSource'] as List? ?? const []).whereType<Map>().toList();
     if (sources.isEmpty) throw SiteError.noStream;
-    final pick = pickSource(sources, dub.name);
+    final pick = (saved == null ? null : named(sources, saved)) ?? pickSource(sources, dub.name);
     final out = <int, List<String>>{};
     final q = pick['quality'];
     if (q is Map) {
@@ -145,11 +153,13 @@ class AllohaClient {
       'asked': {for (final k in ['season', 'episode', 'translation']) k: asked[k]},
       'labels': [for (final s in sources) '${s['label']}'],
       'picked': '${pick['label']}',
+      'at': heardPick,
+      'audio': [for (final s in sources) '${s['audioId']}'],
       'skip': '${data['skipTime']}',
       'path': Uri.parse(out.values.first.first).pathSegments.firstOrNull,
       'url': url,
     });
-    _cache[url] = (DateTime.now(), out);
+    _cache[kept] = (DateTime.now(), out, heard, heardPick, skipRanges, track);
     return out;
   }
 
@@ -163,10 +173,27 @@ class AllohaClient {
   static List<String> heard = const [];
   static int heardPick = 0;
 
+  /// The names of a stream's dubs for the menu. Two of one name are numbered: both were
+  /// "(rus) Дубляж", and picking either played the first (27.12).
+  static List<String> dubNames(List<String> labels) {
+    final names = [for (final h in labels) h.trim().replaceFirst(RegExp(r'^\((Russian|Русский|rus)\)\s*', caseSensitive: false), '')];
+    final seen = <String, int>{};
+    return [
+      for (final n in names)
+        if (names.where((x) => x == n).length < 2) n else '$n (${seen[n] = (seen[n] ?? 0) + 1})',
+    ];
+  }
+
+  /// The stream whose menu name is exactly [name].
+  static Map? named(List<Map> sources, String name) {
+    final i = dubNames([for (final s in sources) '${s['label'] ?? ''}']).indexOf(name);
+    return i < 0 ? null : sources[i];
+  }
+
   /// [asked]'s menu made the stream's own dubs (same translation key, picked by name), when the
   /// page named fewer; the picked one at [at], where the menu has it. Null: nothing to change.
   static List<Dub>? dubsHeard(List<Dub> page, int at) {
-    final names = [for (final h in heard) h.replaceFirst(RegExp(r'^\((Russian|Русский)\)\s*', caseSensitive: false), '')];
+    final names = dubNames(heard);
     if (page.length != 1 || names.length < 2 || names.any((n) => n.isEmpty) || heardPick < 0) return null;
     final key = page[at].key;
     final out = [for (final n in names) Dub(name: n, variants: const [], key: key)];
@@ -183,6 +210,8 @@ class AllohaClient {
   /// "(Russian) AniLibriaTV" here): by the name alone another dub played (22.12, Dream Cast).
   static Map pickSource(List<Map> sources, String name) {
     String bare(Map s) => '${s['label']}'.replaceFirst(RegExp(r'^\([^)]*\)\s*'), '').trim().toLowerCase();
+    final exact = named(sources, name);
+    if (exact != null) return exact;
     final want = name.split(' · ').first.trim().toLowerCase();
     return sources.where((s) => bare(s) == want || '${s['label']}'.toLowerCase() == want).firstOrNull ??
         sources.where((s) => '${s['default'] ?? 0}' == '1' || s['default'] == true).firstOrNull ??

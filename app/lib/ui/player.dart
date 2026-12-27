@@ -1734,6 +1734,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// CCDN's limit for a slow line ([MediaProxy.cap]): kept for the players of this run for a while.
   static (int, DateTime)? _ccdnFits;
+
+  /// Bits a second the line was found to carry lately, when it was too slow for a film.
+  static int? get _slowLine {
+    final f = _ccdnFits;
+    return f != null && DateTime.now().difference(f.$2) < const Duration(minutes: 15) ? f.$1 : null;
+  }
   int _ccdnTicks = 0, _ccdnWaits = 0;
   final _ccdnGot = <int>[];
 
@@ -1743,6 +1749,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _ccdnWatch() async {
     final o = current;
     final kinogo = o?.provider == Provider.kinoton;
+    if (kinogo && _kinotonPicked) return;
     // KINOGO's file is read a while before the player gets it.
     if (!mounted || o == null || !(kinogo || o.provider == Provider.collaps) || o.offline || o.progressive || _inPlayer != o && !(kinogo && _opening)) {
       _ccdnGot.clear();
@@ -2590,7 +2597,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _kinotonLight() {
     final o = current, fit = _ccdnFits;
     if (o == null || o.provider != Provider.kinoton || o.offline || o.progressive || o.source.dubs.isEmpty) return null;
-    final slow = fit != null && DateTime.now().difference(fit.$2) < const Duration(minutes: 15);
+    final slow = !_kinotonPicked && fit != null && DateTime.now().difference(fit.$2) < const Duration(minutes: 15);
     final dub = o.source.dubs[o.dub.clamp(0, o.source.dubs.length - 1)];
     final known = _kinotonReach;
     final ok = known != null && known.$1 == dub.key && DateTime.now().difference(known.$3) < const Duration(minutes: 5) ? known.$2 : null;
@@ -2724,7 +2731,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           TorrentAuto.status.addListener(say);
           final ({String url, int stream, String hash}) t;
           try {
-            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ,
+            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ, line: _slowLine,
                 gone: () => !mounted || ep != episode || current != o);
           } finally {
             TorrentAuto.status.removeListener(say);
@@ -2742,7 +2749,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } else {
         // ACDN: the link for this dub and quality, from its player. A download on it gives way now.
         DownloadCenter.acdnPlaying = true;
-        final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: !quiet);
+        final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub],
+            fresh: !quiet, saved: preferred == Provider.alloha && o.source.dubs.length == 1 ? savedDub : null);
         if (!mounted || ep != episode || current != o) return;
         final fits = _acdnFits;
         var cap = preferredHeight ?? 1080;
@@ -3072,6 +3080,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _markSwitch(current, _here);
     preferred = o.provider;
     if (o.height != null) preferredHeight = o.height;
+    if (o.provider == Provider.kinoton && current?.provider == Provider.kinoton) _kinotonPick();
     _remember(o.provider, null);
     final at = _here;
     // The menu may be older than the list: KINOGO's links taken again in between made new options,
@@ -3119,6 +3128,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _openOption(at: at > Duration.zero ? at : null);
   }
 
+  /// KINOGO's quality was picked by hand: neither the line's speed nor what its servers answered
+  /// before moves it. Every pick above 360p went back to 360p for 15 minutes (27.12).
+  bool _kinotonPicked = false;
+  void _kinotonPick() {
+    _kinotonPicked = true;
+    _kinotonReach = null;
+  }
+
   void _kinoton({int? dub, int? height}) {
     _markSwitch(current, _here);
     if (dub != null) {
@@ -3126,7 +3143,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final ds = current?.provider == Provider.kinoton ? current!.source.dubs : const <Dub>[];
       _remember(Provider.kinoton, dub < ds.length ? ds[dub].name : savedDub);
     }
-    if (height != null) preferredHeight = height;
+    if (height != null) {
+      preferredHeight = height;
+      _kinotonPick();
+    }
     preferred = Provider.kinoton;
     final at = _here;
     options = _optionsFor(episode);

@@ -1248,6 +1248,47 @@ struct SessionWrapper {
         reopen_udp();
     }
 
+    // Vzor: peers are called over TCP first. Through a VPN uTP gave 20-45 KB/s where TCP at the same
+    // moment, from the same release, gave 212 (27.12), and with both on the slow uTP peers took the
+    // places. uTP joins in when TCP brings little: some peers can be reached only by it.
+    bool utp_on = false;
+    guard_clock::time_point tcp_since = guard_clock::now(), tcp_tick{};
+    std::atomic<bool> tcp_first{true};
+
+    void set_utp(bool on) {
+        utp_on = on;
+        lt::settings_pack sp;
+        sp.set_bool(lt::settings_pack::enable_outgoing_utp, on);
+        session.apply_settings(sp);
+        std::lock_guard<std::mutex> ql(dart_queue_mu);
+        if (dart_queue.size() < 2048)
+            dart_queue.push_back({0, -1, on ? "utp joins in" : "tcp first"});
+    }
+
+    void transport_run() {
+        const auto now = guard_clock::now();
+        if (tcp_first.exchange(false)) {
+            tcp_since = now;
+            if (utp_on) set_utp(false);
+        }
+        if (utp_on || now - tcp_tick < std::chrono::seconds(2)) return;
+        tcp_tick = now;
+        int peers = 0, rate = 0;
+        bool any = false;
+        for (auto& h : all_handles()) {
+            try {
+                const auto st = h.status(lt::status_flags_t{});
+                if (st.flags & lt::torrent_flags::paused) continue;
+                any = true;
+                peers = std::max(peers, st.num_peers);
+                rate += st.download_payload_rate;
+            } catch (...) {}
+        }
+        // Enough comes, or nothing is asked for.
+        if (!any || (peers >= 5 && (rate > 20 * 1024 || StreamEngine::active_streams.load() == 0))) tcp_since = now;
+        else if (now - tcp_since > std::chrono::seconds(peers < 5 ? 10 : 20)) set_utp(true);
+    }
+
     void start_alert_thread() {
         alert_running = true;
         alert_thread = std::thread([this]() { process_alerts(); });
@@ -1257,6 +1298,7 @@ struct SessionWrapper {
         while (alert_running.load()) {
             try {
                 guard_run();
+                transport_run();
                 if (!session.wait_for_alert(lt::milliseconds(100)))
                     continue;
                 std::vector<lt::alert*> alerts;
@@ -2276,7 +2318,9 @@ TORRENT_API lt_session_t lt_create_session(const char* iface, int dl, int ul) {
         // Vzor: and preferred, or "both" settled on the plain stream: without a VPN the provider
         // let 34 peers give 1-15 KB/s while its other filtering reset KINOGO's links (15.12).
         sp.set_bool(lt::settings_pack::prefer_rc4,         true);
-        sp.set_int (lt::settings_pack::mixed_mode_algorithm, lt::settings_pack::peer_proportional);
+        // Vzor: TCP is not held back for uTP's sake (see transport_run).
+        sp.set_int (lt::settings_pack::mixed_mode_algorithm, lt::settings_pack::prefer_tcp);
+        sp.set_bool(lt::settings_pack::enable_outgoing_utp, false);
 
         // ── reciprocity boost ──
         // Announce pieces ~500 ms before they finish hashing so peers can
@@ -2804,6 +2848,7 @@ TORRENT_API lt_stream_id lt_start_stream(lt_session_t session,
 
         // NOW resume : priorities are already set, no random downloads
         handle.resume();
+        sw->tcp_first = true;
 
         // Do NOT use sequential_download : let deadlines drive piece order.
         // libtorrent's time-critical picker (via set_piece_deadline) is the

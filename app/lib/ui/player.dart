@@ -2758,7 +2758,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final saved = preferred == Provider.alloha && o.source.dubs.length == 1 ? savedDub : null;
         bool gone() => !mounted || ep != episode || current != o || go != _openings;
         var links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub],
-            fresh: !quiet && !sameLinks, held: sameLinks, saved: saved);
+            fresh: !quiet, held: sameLinks, saved: saved);
         if (gone()) return;
         final fits = _acdnFits;
         var cap = preferredHeight ?? 1080;
@@ -2773,7 +2773,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           (url, acdnHeaders) = await AllohaClient.working(links[h]!, o.source.embed);
         } catch (e) {
           if (gone()) return;
-          if (!sameLinks) rethrow;
+          if (!AllohaClient.wasHeld) rethrow;
           // The links at hand are no longer taken: new ones, once.
           Diag.log('alloha', 'held-refused', {'error': '$e'});
           links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: true, saved: saved);
@@ -3143,7 +3143,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _acdn(current?.dub ?? 0, height: true);
   }
 
-  /// [height]: only the quality changes, the links at hand have it.
+  /// [height]: only the quality changes.
   void _acdn(int dub, {bool height = false}) {
     if (!height && error == null && current?.provider == Provider.alloha && dub == current?.dub) return _same('dub $dub');
     _markSwitch(current, _here);
@@ -3154,7 +3154,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final at = _here;
     options = _optionsFor(episode);
     optionIndex = options.indexWhere((o) => o.provider == Provider.alloha && !o.source.placeholder).clamp(0, options.length - 1);
-    _openOption(at: at > Duration.zero ? at : null, sameLinks: height);
+    _openOption(at: at > Duration.zero ? at : null, sameLinks: true);
   }
 
   /// The new CCDN: another dub is another stream.

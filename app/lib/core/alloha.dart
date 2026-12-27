@@ -103,8 +103,11 @@ class AllohaClient {
 
   static final _cache = <String, (DateTime, Map<int, List<String>>, List<String>, int, List<(int, int)>, String?)>{};
 
-  /// The address the open session was made for.
-  static String? _liveKept;
+  /// The address the open session was made for, when, and its player's answer.
+  static (String, DateTime, String)? _live;
+
+  /// The last [resolve] took its links from the open session.
+  static bool wasHeld = false;
 
   /// ACDN's own player for one episode and dub.
   static String playerUrl(String embed, Episode ep, Dub dub) => Uri.parse(embed).replace(queryParameters: {
@@ -120,9 +123,12 @@ class AllohaClient {
     // Several dubs of one stream share the address: each is kept under its own name.
     final kept = '$url|${dub.name}|${saved ?? ''}';
     final hit = _cache[kept];
-    // [held]: the stream playing now, its session still open: its links hold as long as it does.
-    final keep = held && _liveController != null && _liveKept == url ? const Duration(minutes: 40) : const Duration(minutes: 2);
-    if (!fresh && hit != null && DateTime.now().difference(hit.$1) < keep) {
+    // [held]: another quality or dub of what plays now. Its page is still open and its answer
+    // has the links of them all.
+    final live = _live;
+    wasHeld = held && _liveController != null && live != null && live.$1 == url &&
+        DateTime.now().difference(live.$2) < const Duration(minutes: 40);
+    if (!wasHeld && !fresh && hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) {
       heard = hit.$3;
       heardPick = hit.$4;
       skipRanges = hit.$5;
@@ -130,8 +136,8 @@ class AllohaClient {
       return hit.$2;
     }
     final started = DateTime.now();
-    final json = await _fromPlayer(url);
-    _liveKept = url;
+    final json = wasHeld ? live!.$3 : await _fromPlayer(url);
+    if (!wasHeld) _live = (url, DateTime.now(), json);
     final data = jsonDecode(json) as Map;
     final sources = (data['hlsSource'] as List? ?? const []).whereType<Map>().toList();
     if (sources.isEmpty) throw SiteError.noStream;
@@ -155,6 +161,7 @@ class AllohaClient {
     Diag.log('alloha', 'resolved', {
       'heights': out.keys.toList(),
       'ms': Diag.ms(started),
+      'held': wasHeld,
       'ads': data['hasEmbeddedAds'],
       'asked': {for (final k in ['season', 'episode', 'translation']) k: asked[k]},
       'labels': [for (final s in sources) '${s['label']}'],

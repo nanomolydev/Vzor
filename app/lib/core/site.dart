@@ -248,6 +248,9 @@ class SiteClient {
     for (var i = 0; i < 60 && quiet && !urgent && _urgent > 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
+    // The page may have come meanwhile (the opened title was this very one).
+    final now = _cache[url];
+    if (now != null && DateTime.now().difference(now.$1) < maxAge) return now.$2;
     _running++;
     if (urgent) _urgent++;
     try {

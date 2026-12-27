@@ -64,6 +64,8 @@ class AutoTest {
   static late Future<String?> Function() makeRoom;
   static late void Function(double secs) seek;
   static late void Function(bool play) playPause;
+  /// ACDN's quality or dub, as if tapped in the menu.
+  static late void Function(String what, int n) pick;
   static late void Function(String ep, double at) episode;
   /// Measures the playing link against the one the hidden players read (KINOGO: its lowest
   /// quality), to see that both have the same timeline.
@@ -103,10 +105,13 @@ class AutoTest {
         }
         await Future<void>.delayed(const Duration(seconds: 1));
       }
-      final code = await makeRoom();
-      if (code == null) return _quit('no room');
-      f.writeAsStringSync(code);
-      Diag.log('autotest', 'room', {'code': code});
+      // "solo": the player alone, no room.
+      if (c['solo'] != true) {
+        final code = await makeRoom();
+        if (code == null) return _quit('no room');
+        f.writeAsStringSync(code);
+        Diag.log('autotest', 'room', {'code': code});
+      }
     } else {
       final began = DateTime.now();
       while (!f.existsSync()) {
@@ -140,6 +145,8 @@ class AutoTest {
           playPause(true);
         case 'episode':
           episode('${s[2]}', s.length > 3 ? (s[3] as num).toDouble() : 0);
+        case 'quality' || 'dub':
+          pick('${s[1]}', (s[2] as num).toInt());
         case 'check':
           check?.call();
         case 'quit':

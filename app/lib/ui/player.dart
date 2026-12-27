@@ -85,6 +85,7 @@ class PlayerScreen extends StatefulWidget {
       return WatchParty.shared.create(t._snapshot());
     };
     AutoTest.seek = (secs) => _test?.player.seek(Duration(milliseconds: (secs * 1000).round()));
+    AutoTest.pick = (what, n) => what == 'dub' ? _test?._acdn(n) : _test?._acdnQuality(n);
     AutoTest.playPause = (play) => play ? _test?.player.play() : _test?.player.pause();
     AutoTest.episode = (ep, at) {
       final t = _test;
@@ -1719,6 +1720,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final h = LineMeter.fitting(_acdnHeights, now, piece / 4, rate);
     if (h == null || !mounted) return;
     _acdnWaits = 0;
+    _acdnHeight = h;
     _acdnFits = (h, DateTime.now());
     _ccdnFits = ((rate * 8 * .75).round(), DateTime.now());
     Diag.log('player', 'acdn-lower', {'from': now, 'to': h, 'rate': rate.round(), 'piece': piece.round()});
@@ -2364,6 +2366,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int? _torrentQ;
 
   void _torrentQuality(int q) {
+    if (error == null && q == (_torrent == null ? _torrentQ : TorrentAuto.qualityOf[_torrent!.hash])) return _same('${q}p');
     _markSwitch(current, _here);
     _torrentQ = q;
     final at = _here;
@@ -2613,7 +2616,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return v.hls.contains('.m3u8') ? v.hls : null;
   }
 
-  Future<void> _openOption({Duration? at, bool quiet = false, bool lighter = false}) async {
+  Future<void> _openOption({Duration? at, bool quiet = false, bool lighter = false, bool sameLinks = false}) async {
     if (!quiet) _keepDub();
     final go = ++_openings;
     final light = _kinotonLight();
@@ -2631,6 +2634,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(player.stop());
       AllohaClient.drop();
     }
+    // What the line gave the stream before says nothing of this one: ACDN was lowered on it over and
+    // over while it was opening, four openings in 2 s (27.12).
+    AllohaClient.meter.reset();
     MediaProxy.shared.newTurn(same: lighter);
     final fit = _ccdnFits;
     MediaProxy.shared
@@ -2749,20 +2755,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } else {
         // ACDN: the link for this dub and quality, from its player. A download on it gives way now.
         DownloadCenter.acdnPlaying = true;
-        final links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub],
-            fresh: !quiet, saved: preferred == Provider.alloha && o.source.dubs.length == 1 ? savedDub : null);
-        if (!mounted || ep != episode || current != o) return;
+        final saved = preferred == Provider.alloha && o.source.dubs.length == 1 ? savedDub : null;
+        bool gone() => !mounted || ep != episode || current != o || go != _openings;
+        var links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub],
+            fresh: !quiet && !sameLinks, held: sameLinks, saved: saved);
+        if (gone()) return;
         final fits = _acdnFits;
         var cap = preferredHeight ?? 1080;
         if (!_acdnPicked && fits != null && DateTime.now().difference(fits.$2) < const Duration(minutes: 15)) {
           cap = min(cap, fits.$1);
         }
         AllohaClient.meter.reset();
-        final hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
-        final h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
+        var hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
+        var h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
         AllohaClient.height = '$h';
-        (url, acdnHeaders) = await AllohaClient.working(links[h]!, o.source.embed);
-        if (!mounted || ep != episode || current != o) return;
+        try {
+          (url, acdnHeaders) = await AllohaClient.working(links[h]!, o.source.embed);
+        } catch (e) {
+          if (gone()) return;
+          if (!sameLinks) rethrow;
+          // The links at hand are no longer taken: new ones, once.
+          Diag.log('alloha', 'held-refused', {'error': '$e'});
+          links = await AllohaClient.resolve(o.source.embed, ep, o.source.dubs[o.dub], fresh: true, saved: saved);
+          if (gone()) return;
+          hs = links.keys.toList()..sort((a, b) => b.compareTo(a));
+          h = hs.firstWhere((h) => h <= cap, orElse: () => hs.last);
+          AllohaClient.height = '$h';
+          (url, acdnHeaders) = await AllohaClient.working(links[h]!, o.source.embed);
+        }
+        if (gone()) return;
         _acdnHeights = hs;
         _acdnHeight = h;
         _skips = AllohaClient.skipRanges;
@@ -2777,7 +2798,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
       } catch (e) {
         Diag.log('player', 'resolve-failed', {'option': o.label, 'error': '$e'});
-        if (mounted && current == o) {
+        if (mounted && current == o && go == _openings) {
           // The torrent says what went wrong itself (no release, no peers, the search not answering).
           final why = o.provider == Provider.torrent ? '$e'.replaceFirst('Exception: ', '') : null;
           _notice(why != null
@@ -3077,6 +3098,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _choose(_Option o) {
+    final c = current;
+    if (error == null && c != null && !o.source.failed && o.provider == c.provider && o.height == c.height &&
+        o.offline == c.offline && o.progressive == c.progressive) {
+      if (o.height != null) preferredHeight = o.height;
+      return _same(o.label);
+    }
     _markSwitch(current, _here);
     preferred = o.provider;
     if (o.height != null) preferredHeight = o.height;
@@ -3100,10 +3127,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Remembers the player and dub for this title.
   void _remember(Provider p, String? dub) {
     savedDub = dub;
-    if (!widget.media.url.startsWith('file:')) Settings.shared.setChoice(widget.media.url, p, dub);
+    if (!AutoTest.on && !widget.media.url.startsWith('file:')) Settings.shared.setChoice(widget.media.url, p, dub);
   }
 
-  void _acdn(int dub) {
+  /// What plays already was picked again: it was loaded anew for nothing (27.12).
+  void _same(String what) => Diag.log('player', 'same-pick', {'what': what});
+
+  void _acdnQuality(int h) {
+    preferredHeight = h;
+    _acdnPicked = true;
+    if (h == _acdnHeight && error == null) return _same('${h}p');
+    // The menu marks it at once, not when it has loaded.
+    _acdnHeight = h;
+    AllohaClient.drop();
+    _acdn(current?.dub ?? 0, height: true);
+  }
+
+  /// [height]: only the quality changes, the links at hand have it.
+  void _acdn(int dub, {bool height = false}) {
+    if (!height && error == null && current?.provider == Provider.alloha && dub == current?.dub) return _same('dub $dub');
     _markSwitch(current, _here);
     preferredAcdnDub = dub;
     final ds = current?.source.dubs ?? const <Dub>[];
@@ -3112,11 +3154,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final at = _here;
     options = _optionsFor(episode);
     optionIndex = options.indexWhere((o) => o.provider == Provider.alloha && !o.source.placeholder).clamp(0, options.length - 1);
-    _openOption(at: at > Duration.zero ? at : null);
+    _openOption(at: at > Duration.zero ? at : null, sameLinks: height);
   }
 
   /// The new CCDN: another dub is another stream.
   void _ccdn(int dub) {
+    if (error == null && current?.provider == Provider.collaps && dub == current?.dub) return _same('dub $dub');
     _markSwitch(current, _here);
     preferredCcdnDub = dub;
     final ds = current?.source.dubs ?? const <Dub>[];
@@ -3137,6 +3180,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _kinoton({int? dub, int? height}) {
+    final c = current;
+    if (error == null && c?.provider == Provider.kinoton && (dub == null || dub == c!.dub) && (height == null || height == c!.height)) {
+      if (height != null) {
+        preferredHeight = height;
+        _kinotonPicked = true;
+      }
+      return _same(height != null ? '${height}p' : 'dub $dub');
+    }
     _markSwitch(current, _here);
     if (dub != null) {
       preferredDub = dub;
@@ -3320,12 +3371,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (_acdnHeights.length > 1) {
             children.add(title('КАЧЕСТВО'));
             for (final h in _acdnHeights) {
-              children.add(item('${h}p', h == _acdnHeight, () {
-                preferredHeight = h;
-                _acdnPicked = true;
-                AllohaClient.drop();
-                _acdn(o.dub);
-              }));
+              children.add(item('${h}p', h == _acdnHeight, () => _acdnQuality(h)));
             }
           }
         }

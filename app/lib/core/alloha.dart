@@ -103,6 +103,9 @@ class AllohaClient {
 
   static final _cache = <String, (DateTime, Map<int, List<String>>, List<String>, int, List<(int, int)>, String?)>{};
 
+  /// The address the open session was made for.
+  static String? _liveKept;
+
   /// ACDN's own player for one episode and dub.
   static String playerUrl(String embed, Episode ep, Dub dub) => Uri.parse(embed).replace(queryParameters: {
         ...Uri.parse(embed).queryParameters,
@@ -112,12 +115,14 @@ class AllohaClient {
       }).toString();
 
   /// Stream links (height → master playlist mirrors) for one episode and dub, from the player itself.
-  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub, {bool fresh = false, String? saved}) async {
+  static Future<Map<int, List<String>>> resolve(String embed, Episode ep, Dub dub, {bool fresh = false, bool held = false, String? saved}) async {
     final url = playerUrl(embed, ep, dub);
     // Several dubs of one stream share the address: each is kept under its own name.
     final kept = '$url|${dub.name}|${saved ?? ''}';
     final hit = _cache[kept];
-    if (!fresh && hit != null && DateTime.now().difference(hit.$1) < const Duration(minutes: 2)) {
+    // [held]: the stream playing now, its session still open: its links hold as long as it does.
+    final keep = held && _liveController != null && _liveKept == url ? const Duration(minutes: 40) : const Duration(minutes: 2);
+    if (!fresh && hit != null && DateTime.now().difference(hit.$1) < keep) {
       heard = hit.$3;
       heardPick = hit.$4;
       skipRanges = hit.$5;
@@ -126,6 +131,7 @@ class AllohaClient {
     }
     final started = DateTime.now();
     final json = await _fromPlayer(url);
+    _liveKept = url;
     final data = jsonDecode(json) as Map;
     final sources = (data['hlsSource'] as List? ?? const []).whereType<Map>().toList();
     if (sources.isEmpty) throw SiteError.noStream;

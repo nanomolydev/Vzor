@@ -43,8 +43,8 @@ ALLOWED = re.compile(r'^(([a-z0-9-]+\.)*kinogo-films\.vip|challenges\.cloudflare
 IDLE = 120  # seconds a quiet tunnel is kept
 # Tunnels at once from one address. With 48 a single device was refused while opening its home page
 # (28.12), and an operator may put many people behind one address.
-PER_IP = 600
-TOTAL = 2500  # tunnels at once in all
+PER_IP = 2000
+TOTAL = 3000  # tunnels at once in all
 
 stats = collections.Counter()
 open_by_ip = collections.Counter()

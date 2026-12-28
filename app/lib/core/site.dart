@@ -278,7 +278,17 @@ class SiteClient {
     // A page taking long may mean the network changed under it: checked again meanwhile.
     final slow = Timer(const Duration(seconds: 8), SiteRelay.shared.recheck);
     try {
-      final text = hasWebView ? await _viaWebView(url, quiet: quiet, urgent: urgent) : await _viaLinux(url, quiet: quiet);
+      Future<String> get() => hasWebView ? _viaWebView(url, quiet: quiet, urgent: urgent) : _viaLinux(url, quiet: quiet);
+      final turn = SiteRelay.shared.turns;
+      String text;
+      try {
+        text = await get();
+      } catch (e) {
+        // Failed because the way was wrong: once more the other way, instead of an error.
+        if (identical(e, SiteError.challenge) || !await SiteRelay.shared.turnedSince(turn)) rethrow;
+        Diag.log('site', 'page-again', {'path': Uri.parse(url).path, 'error': '$e'});
+        text = await get();
+      }
       final data = SiteParser.parse(text, url);
       Diag.log('site', 'page', {'path': Uri.parse(url).path, 'cards': data.cards.length, if (urgent) 'urgent': true, 'ms': Diag.ms(started)});
       // An empty page (the site under load, a page cut short) is not kept: it stood for 15 min.
@@ -287,6 +297,7 @@ class SiteClient {
     } catch (e) {
       Diag.log('site', 'page-failed', {'path': Uri.parse(url).path, 'error': '$e', 'ms': Diag.ms(started)});
       SiteRelay.shared.recheck();
+      if (SiteRelay.shared.webViewTooOld) throw SiteError.oldWebView;
       rethrow;
     } finally {
       slow.cancel();
@@ -402,14 +413,21 @@ class _Loader {
     } catch (_) {}
     _loaded = Completer();
     var loaded = _loaded!;
+    var turn = SiteRelay.shared.turns;
     await _web!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
     // The page's text is all that is read: once it is in (the document is no longer "loading"),
     // it is taken without waiting for the rest. A slow picture or player inside the page held
     // "load finished" back past 40 s while the page itself was long there.
-    final until = DateTime.now().add(const Duration(seconds: 40));
+    var until = DateTime.now().add(const Duration(seconds: 40));
     var ready = false;
     while (!loaded.isCompleted && !ready) {
       if (DateTime.now().isAfter(until)) throw SiteError.timeout;
+      // The way to the site changed (straight or the relay): this load would hang to its end.
+      if (SiteRelay.shared.turns != turn) {
+        turn = SiteRelay.shared.turns;
+        until = DateTime.now().add(const Duration(seconds: 40));
+        await _web!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+      }
       await Future.any([loaded.future.catchError((_) {}), Future.delayed(const Duration(milliseconds: 200))]);
       if (loaded.isCompleted) {
         await loaded.future; // a failed load throws here

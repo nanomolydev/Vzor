@@ -300,6 +300,8 @@ class SiteError implements Exception {
   final String message;
 
   static const timeout = SiteError('Сайт долго не отвечает. Проверь интернет и попробуй ещё раз.');
+  static const oldWebView = SiteError(
+      'На этом устройстве старая версия Android System WebView, страницы в ней не открываются. Обнови её в Google Play и перезапусти Vzor.');
   static const noStream = SiteError('Ни один плеер сейчас не отдаёт видео');
   static const blocked = SiteError('Сайт не пропускает запрос');
   static const refused = SiteError('Плеер не пускает запрос. Если включён VPN, выключи его или пусти через него сайты плееров напрямую');

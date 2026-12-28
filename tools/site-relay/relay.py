@@ -40,13 +40,16 @@ TOKEN = os.environ.get('TOKEN', '')
 TURN_SECRET = os.environ.get('TURN_SECRET', '')
 TURN_TTL = 24 * 3600
 ALLOWED = re.compile(r'^(([a-z0-9-]+\.)*kinogo-films\.vip|challenges\.cloudflare\.com|fpzaiysqbblkdtryqzle\.supabase\.co)$')
-IDLE = 300  # seconds a quiet tunnel is kept
-PER_IP = 48  # tunnels at once from one address (a page with its posters uses a few)
-TOTAL = 3000  # tunnels at once in all
+IDLE = 120  # seconds a quiet tunnel is kept
+# Tunnels at once from one address. With 48 a single device was refused while opening its home page
+# (28.12), and an operator may put many people behind one address.
+PER_IP = 600
+TOTAL = 2500  # tunnels at once in all
 
 stats = collections.Counter()
 open_by_ip = collections.Counter()
 open_total = 0
+peak = collections.Counter()  # the most at once, in the hour
 
 
 async def pipe(r, w):
@@ -81,6 +84,8 @@ async def handle(cr, cw):
         return refuse(cw, 'busy')
     open_by_ip[ip] += 1
     open_total += 1
+    peak['one'] = max(peak['one'], open_by_ip[ip])
+    peak['all'] = max(peak['all'], open_total)
     try:
         try:
             head = await asyncio.wait_for(cr.readuntil(b'\r\n\r\n'), 10)
@@ -132,8 +137,9 @@ async def handle(cr, cw):
 async def report():
     while True:
         await asyncio.sleep(3600)
-        print(time.strftime('%Y-%m-%d %H:%M'), dict(stats), 'open', open_total, 'addresses', len(open_by_ip), flush=True)
+        print(time.strftime('%Y-%m-%d %H:%M'), dict(stats), 'open', open_total, 'addresses', len(open_by_ip), 'peak', dict(peak), flush=True)
         stats.clear()
+        peak.clear()
 
 
 async def main():

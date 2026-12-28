@@ -142,7 +142,7 @@ class _DetailScreenState extends State<DetailScreen> {
       streamError = null;
     });
     try {
-      final c = await StreamResolver.load(d);
+      final c = await StreamResolver.load(d, film: !media.isSeries && !d.year.contains('сезон') && !url.contains('serial'));
       if (!mounted || run != _streamsRun) return;
       setState(() {
         content = c;

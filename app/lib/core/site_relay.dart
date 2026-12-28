@@ -265,11 +265,29 @@ r8+L
   Future<void> _set(bool on) async {
     if (on) await _listen();
     if (on == _active && _proxied == on) return;
+    final turned = on != _active;
     _active = on;
     await _webViews(on);
+    if (turned) turns++;
   }
 
   bool? _proxied;
+
+  /// How many times the site's way has changed: a page being loaded the old way starts again.
+  int turns = 0;
+
+  /// After a failed page: checks the way again and says whether it has changed since [was].
+  Future<bool> turnedSince(int was) async {
+    recheck();
+    try {
+      await _checking?.timeout(const Duration(seconds: 13));
+    } catch (_) {}
+    return turns != was;
+  }
+
+  /// The site needs the relay, and this device's web view is too old to take a proxy.
+  bool get webViewTooOld => _active && _noProxy;
+  bool _noProxy = false;
 
   /// The web views' proxy: only the site's domains, to the local proxy.
   Future<void> _webViews(bool on) async {
@@ -283,6 +301,13 @@ r8+L
       }
       final url = 'http://127.0.0.1:$_port';
       if (Platform.isAndroid) {
+        // An old web view (before 72, TV boxes) takes no proxy, and the plugin doesn't say so.
+        _noProxy = !await WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE);
+        if (_noProxy) {
+          if (_proxied != false) Diag.log('relay', 'web-view-too-old', {});
+          _proxied = false;
+          return;
+        }
         // Reverse bypass: the listed hosts are the only ones proxied. Without it everything goes to
         // the local proxy, which connects the rest straight itself.
         final reverse = await WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS);

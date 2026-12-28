@@ -672,7 +672,8 @@ class StreamResolver {
     return added;
   }
 
-  static Future<StreamContent> load(MediaDetail d) async {
+  /// [film]: a film, not a series: with every player out of reach it still gets TORRENT.
+  static Future<StreamContent> load(MediaDetail d, {bool film = false}) async {
     var refused = false;
     Future<List<Episode>?> safe(Future<List<Episode>> Function() f) async {
       try {
@@ -716,6 +717,11 @@ class StreamResolver {
     if (pending.isNotEmpty) Diag.log('source', 'not-waited', {'providers': [for (final p in pending.keys) p.name]});
     final lists = results.whereType<List<Episode>>().where((l) => l.isNotEmpty).toList();
     // A player that answers with a refusal: usually it doesn't let in the address of a VPN.
+    final onlyTorrent = lists.isEmpty && film && players.isNotEmpty && Torrents.supported;
+    if (onlyTorrent) {
+      Diag.log('source', 'only-torrent', {'refused': refused});
+      lists.add([Episode(season: 0, number: '1', title: '', sources: [])]);
+    }
     if (lists.isEmpty) throw refused ? SiteError.refused : SiteError.noStream;
     final failed = [
       for (var i = 0; i < players.length; i++)
@@ -761,7 +767,9 @@ class StreamResolver {
       }
       ep.sources.sort((a, b) => order.indexOf(a.provider).compareTo(order.indexOf(b.provider)));
       // The trackers, last: the release and the file of this episode are found when it's picked.
-      ep.sources.add(EpisodeSource(provider: Provider.torrent, embed: '', missing: !Torrents.supported));
+      // First when it is all there is: the others would each be tried again before it.
+      ep.sources.insert(onlyTorrent ? 0 : ep.sources.length,
+          EpisodeSource(provider: Provider.torrent, embed: '', missing: !Torrents.supported));
     }
     if (failed.isNotEmpty) {
       () async {

@@ -27,7 +27,7 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 CapabilityBoundingSet=
-MemoryMax=300M
+MemoryMax=700M
 TasksMax=64
 LimitNOFILE=16384
 

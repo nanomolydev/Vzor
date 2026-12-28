@@ -188,6 +188,8 @@ class Torrents extends ChangeNotifier {
   static bool isVideo(String path) => _videoRe.hasMatch(path);
 
   /// This build has the engine (app/native/torrent: every system Vzor runs on).
+  /// Tests: as if this build had the engine.
+  static set supportedInTest(bool v) => _supported = v;
   static bool get supported => _supported ??= () {
         try {
           final exe = File(Platform.resolvedExecutable).parent.path;

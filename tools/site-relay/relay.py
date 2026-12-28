@@ -20,6 +20,7 @@ with the app's key gives a username and password good for a day, made from TURN_
 use-auth-secret), so no lasting password is in the app or its code.
 """
 import asyncio
+import asyncio.sslproto
 import base64
 import collections
 import hashlib
@@ -143,6 +144,8 @@ async def report():
 
 
 async def main():
+    # Each tunnel holds a read buffer of this size, 256 KB by default: 3000 tunnels would need 1 GB.
+    asyncio.sslproto.SSLProtocol.max_size = 32 * 1024
     ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(CERT, KEY)

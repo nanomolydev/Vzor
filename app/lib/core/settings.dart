@@ -25,6 +25,9 @@ class Settings extends ChangeNotifier {
   /// Jump over the opening titles a player marks (ACDN's "skip intro" marks).
   bool skipInserts = false;
 
+  /// Computers: the empty bars around the picture glow with its colours (see Glow).
+  bool glow = true;
+
   /// Name shown to friends in a watch-together room. Empty = taken from the account email.
   String nick = '';
 
@@ -90,6 +93,7 @@ class Settings extends ChangeNotifier {
     videoFit = VideoFit.values.where((v) => v.name == _p!.getString('settings.videoFit')).firstOrNull ?? VideoFit.safe;
     sectionSort = SiteSort.values.where((v) => v.name == _p!.getString('settings.sectionSort')).firstOrNull ?? SiteSort.date;
     skipInserts = _p!.getBool('settings.skipInserts') ?? false;
+    glow = _p!.getBool('settings.glow') ?? true;
     nick = _p!.getString('settings.nick') ?? '';
     birthYear = _p!.getInt('settings.birthYear') ?? 0;
     ageAccepted = _p!.getInt('settings.ageAccepted') ?? 0;
@@ -227,6 +231,12 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
+
+  void setGlow(bool v) {
+    glow = v;
+    _p?.setBool('settings.glow', v);
+    notifyListeners();
+  }
 
   void setSkipInserts(bool v) {
     skipInserts = v;

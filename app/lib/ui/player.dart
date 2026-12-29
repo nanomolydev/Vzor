@@ -29,6 +29,7 @@ import '../core/torrents.dart';
 import 'feedback_screen.dart';
 import 'party_ui.dart';
 import 'float_window.dart';
+import 'glow.dart';
 import 'player_host.dart';
 import '../core/aligner.dart';
 import '../core/alloha.dart';
@@ -85,6 +86,7 @@ class PlayerScreen extends StatefulWidget {
       return WatchParty.shared.create(t._snapshot());
     };
     AutoTest.seek = (secs) => _test?.player.seek(Duration(milliseconds: (secs * 1000).round()));
+    AutoTest.glow = (on) => Glow.tooSlow.value = !on;
     AutoTest.pick = (what, n) => what == 'dub' ? _test?._acdn(n) : _test?._acdnQuality(n);
     AutoTest.playPause = (play) => play ? _test?.player.play() : _test?.player.pause();
     AutoTest.episode = (ep, at) {
@@ -2106,6 +2108,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final p = player.platform;
     if (Platform.isLinux && !_lightDecoding && dd + dv > 30 && p is NativePlayer) {
       _lightDecoding = true;
+      Glow.tooSlow.value = true;
       try {
         await p.setProperty('vd-lavc-skiploopfilter', 'all');
         await p.setProperty('vd-lavc-fast', 'yes');
@@ -3481,6 +3484,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
           ]),
         ));
+        if (Glow.supported) {
+          children.add(SwitchListTile(
+            dense: true,
+            title: const Text('Свечение вокруг картинки'),
+            value: Settings.shared.glow,
+            onChanged: (v) {
+              Settings.shared.setGlow(v);
+              refresh(() {});
+            },
+          ));
+        }
         return SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
@@ -3714,6 +3728,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // a mode to the edges is picked; the controls then sit inside the same frame.
     final fit = Settings.shared.videoFit;
     final phone = Platform.isIOS || Platform.isAndroid;
+    final boxFit = switch (fit) {
+      VideoFit.cover => BoxFit.cover,
+      VideoFit.stretch => BoxFit.fill,
+      _ => BoxFit.contain,
+    };
     final inset = switch (fit) {
       VideoFit.full || VideoFit.cover || VideoFit.stretch => EdgeInsets.zero,
       _ => phone ? safe + const EdgeInsets.all(6) : safe,
@@ -3793,6 +3812,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         controls: (state) => Transform.scale(
                           scale: 1 / _zoom,
                           child: Stack(clipBehavior: Clip.none, children: [
+                            if (Glow.supported) ...[
+                              if (_zoom == 1) Positioned.fill(child: Glow(controller: controller, fit: boxFit)),
+                              Positioned.fill(
+                                child: SubtitleView(controller: controller, configuration: const SubtitleViewConfiguration()),
+                              ),
+                            ],
                             Positioned(
                               left: -inset.left,
                               top: -inset.top,
@@ -3802,11 +3827,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             ),
                           ]),
                         ),
-                        fit: switch (fit) {
-                          VideoFit.cover => BoxFit.cover,
-                          VideoFit.stretch => BoxFit.fill,
-                          _ => BoxFit.contain,
-                        },
+                        // Computers: drawn over the glow below, which would cover those in a bar.
+                        subtitleViewConfiguration: SubtitleViewConfiguration(visible: !Glow.supported),
+                        fit: boxFit,
                       ),
                     ),
                     ),

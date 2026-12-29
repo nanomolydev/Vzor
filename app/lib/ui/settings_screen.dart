@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/account.dart';
 import '../core/profile.dart';
 import '../core/torrents.dart';
+import 'glow.dart';
 import 'age_gate.dart';
 import 'avatar.dart';
 import '../core/models.dart';
@@ -307,6 +308,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: st.skipInserts,
                 onChanged: st.setSkipInserts,
               ),
+              if (Glow.supported)
+                SwitchListTile(
+                  secondary: _icon(CupertinoIcons.sun_max_fill, Colors.indigo),
+                  title: const Text('Свечение вокруг картинки'),
+                  subtitle: const Text('Пустые полосы вокруг видео светятся его цветами',
+                      style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                  value: st.glow,
+                  onChanged: st.setGlow,
+                ),
             ]),
             _section('Вместе', [
               ListenableBuilder(

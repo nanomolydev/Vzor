@@ -67,6 +67,8 @@ class AutoTest {
   /// ACDN's quality or dub, as if tapped in the menu.
   static late void Function(String what, int n) pick;
   static late void Function(String ep, double at) episode;
+  /// The glow around the picture on or off, to compare the load.
+  static void Function(bool on)? glow;
   /// Measures the playing link against the one the hidden players read (KINOGO: its lowest
   /// quality), to see that both have the same timeline.
   static Future<void> Function()? check;
@@ -147,6 +149,8 @@ class AutoTest {
           episode('${s[2]}', s.length > 3 ? (s[3] as num).toDouble() : 0);
         case 'quality' || 'dub':
           pick('${s[1]}', (s[2] as num).toInt());
+        case 'glow':
+          glow?.call(s[2] == true);
         case 'check':
           check?.call();
         case 'quit':

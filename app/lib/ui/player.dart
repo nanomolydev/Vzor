@@ -3785,7 +3785,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         normal: mobile,
         fullscreen: mobile,
         child: MaterialDesktopVideoControlsTheme(
-          normal: desktop,
+          // Clear of the Mac's window buttons, which lie over the picture. Not in full screen.
+          normal: Platform.isMacOS && !FloatWindow.on.value
+              ? desktop.copyWith(topButtonBarMargin: const EdgeInsets.fromLTRB(16, FloatWindow.titleHeight, 16, 0))
+              : desktop,
           fullscreen: desktop,
           child: Stack(children: [
             Positioned.fill(

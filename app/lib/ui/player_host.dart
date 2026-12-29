@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../core/party.dart';
 import '../core/pip.dart';
 import '../main.dart' show navKey;
+import 'float_window.dart';
 import 'party_ui.dart' show PartyLoader;
 import 'tv_focus.dart';
 import 'widgets.dart' show Orientation2;
@@ -129,6 +130,7 @@ class PlayerHostState extends State<PlayerHost> {
   }
 
   void _phoneMode({required bool player}) {
+    FloatWindow.playerOpen(player);
     if (!(Platform.isAndroid || Platform.isIOS)) return;
     if (player) {
       Orientation2.player();

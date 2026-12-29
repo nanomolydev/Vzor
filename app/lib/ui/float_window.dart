@@ -25,6 +25,26 @@ class FloatWindow {
     }
   }
 
+  /// Mac: while the player fills the window the title bar is see-through and the picture goes under
+  /// it (a grey strip stayed over the glow); its three buttons stay.
+  static const titleHeight = 28.0;
+  static bool _player = false;
+
+  static Future<void> playerOpen(bool open) async {
+    if (!Platform.isMacOS || open == _player) return;
+    _player = open;
+    if (!on.value && !_busy) await _title();
+  }
+
+  static Future<void> _title() async {
+    if (!Platform.isMacOS) return windowManager.setTitleBarStyle(TitleBarStyle.normal);
+    try {
+      await windowManager.setTitleBarStyle(_player ? TitleBarStyle.hidden : TitleBarStyle.normal);
+    } catch (e) {
+      Diag.log('window', 'title-failed', {'error': '$e'});
+    }
+  }
+
   static Future<void> toggle() async {
     if (!supported || _busy) return;
     _busy = true;
@@ -50,7 +70,7 @@ class FloatWindow {
         await windowManager.setAlwaysOnTop(false);
         if (Platform.isMacOS) await windowManager.setVisibleOnAllWorkspaces(false);
         await windowManager.setAspectRatio(0);
-        await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+        await _title();
         await windowManager.setMinimumSize(const Size(400, 300));
         final b = _bounds;
         if (b != null) await windowManager.setBounds(b);

@@ -39,7 +39,10 @@ class FloatWindow {
   static Future<void> _title() async {
     if (!Platform.isMacOS) return windowManager.setTitleBarStyle(TitleBarStyle.normal);
     try {
+      // macOS keeps the size of the inside, so the window itself got lower by the bar each time.
+      final frame = await windowManager.isFullScreen() ? null : await windowManager.getBounds();
       await windowManager.setTitleBarStyle(_player ? TitleBarStyle.hidden : TitleBarStyle.normal);
+      if (frame != null) await windowManager.setBounds(frame);
     } catch (e) {
       Diag.log('window', 'title-failed', {'error': '$e'});
     }

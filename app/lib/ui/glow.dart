@@ -56,7 +56,7 @@ class Glow extends StatelessWidget {
             builder: (context, _) => LayoutBuilder(builder: (context, box) {
               final id = video.id.value;
               final picture = hole(box.biggest, video.rect.value, fit, bars.value);
-              if (id == null || picture == null) return const SizedBox.shrink();
+              if (id == null || picture == null || !bars.settled) return const SizedBox.shrink();
               return _Light(id: id, picture: picture, bars: bars.value, player: controller.player);
             }),
           );
@@ -287,7 +287,7 @@ class _Bars extends CustomClipper<Path> {
 class FileBars extends ValueNotifier<Offset> {
   FileBars(this.player) : super(Offset.zero) {
     _opened = player.stream.playlist.listen((_) => _reset());
-    _timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => _look());
+    _timer = Timer.periodic(const Duration(milliseconds: 700), (_) => _look());
   }
 
   final Player player;
@@ -297,21 +297,34 @@ class FileBars extends ValueNotifier<Offset> {
   int _ticks = 0, _file = 0;
   bool _busy = false, _gone = false;
 
+  /// Known whether there are bars (or looked for long enough): no glow around black bars before.
+  bool settled = false;
+
+  void _settle() {
+    if (settled || _gone || !(_ticks > 10 || _rows.known && _columns.known)) return;
+    settled = true;
+    notifyListeners();
+  }
+
   void _reset() {
     _file++;
     _ticks = 0;
+    settled = false;
     _rows.reset();
     _columns.reset();
-    if (!_gone) value = Offset.zero;
+    if (_gone) return;
+    value = Offset.zero;
+    notifyListeners();
   }
 
   Future<void> _look() async {
     if (_busy || _gone || !Settings.shared.glow || Glow.tooSlow.value || !player.state.playing) return;
     if (_rows.none && _columns.none) return;
     // Often at first, then only to notice bars that got smaller.
-    if (_ticks++ > 8 && _ticks % 4 != 0) return;
+    if (_ticks > 10 && ++_ticks % 7 != 0) return;
     final w = player.state.width ?? 0, h = player.state.height ?? 0;
     if (w < 64 || h < 64) return;
+    if (_ticks <= 10) _ticks++;
     _busy = true;
     final file = _file;
     try {
@@ -327,6 +340,7 @@ class FileBars extends ValueNotifier<Offset> {
     } catch (_) {
     } finally {
       _busy = false;
+      _settle();
     }
   }
 
@@ -378,6 +392,7 @@ class BarGuess {
 
   /// There are certainly no bars.
   bool get none => _bound < .006;
+  bool get known => _sure || none;
 
   /// A little over the edge: its last lines are often half black.
   double get bar => !_sure || none ? 0 : _bound + .002;

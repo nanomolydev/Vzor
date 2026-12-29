@@ -82,6 +82,8 @@ class AutoTest {
     // and its timers were held back for minutes.
     try {
       await windowManager.setAlwaysOnTop(true);
+      // The size kept from the owner's own copy may be the whole screen.
+      if (await windowManager.isMaximized()) await windowManager.unmaximize();
       await windowManager.setMinimumSize(const Size(240, 135));
       // "bounds": [x, y, w, h] puts the window elsewhere (bigger windows to film a demo).
       final b = (c['bounds'] as List?)?.map((v) => (v as num).toDouble()).toList();

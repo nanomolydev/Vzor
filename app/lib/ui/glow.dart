@@ -55,12 +55,16 @@ class Glow extends StatelessWidget {
               if (id == null || picture == null) return const SizedBox.shrink();
               // The file's own bars left outside: only the picture gives the colours.
               final w = box.maxWidth / (1 - 2 * bars.value.dx), h = box.maxHeight / (1 - 2 * bars.value.dy);
+              // Softer in a bigger window: only colours are left, no shapes.
+              final blur = (box.biggest.shortestSide * .09).clamp(30.0, 130.0);
+              final upright = picture.top > picture.left;
+              final from = upright ? picture.top / box.maxHeight : picture.left / box.maxWidth;
               return RepaintBoundary(
                 child: ClipPath(
                   clipper: _Bars(picture),
                   child: Stack(fit: StackFit.expand, children: [
                     ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40, tileMode: TileMode.clamp),
+                      imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur, tileMode: TileMode.clamp),
                       child: ClipRect(
                         child: OverflowBox(
                           minWidth: w,
@@ -71,7 +75,17 @@ class Glow extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const ColoredBox(color: Color(0x4D000000)),
+                    // Brightest at the picture, fading towards the edge of the screen.
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: upright ? Alignment.topCenter : Alignment.centerLeft,
+                          end: upright ? Alignment.bottomCenter : Alignment.centerRight,
+                          colors: const [Color(0xB3000000), Color(0x26000000), Color(0x26000000), Color(0xB3000000)],
+                          stops: [0, from, 1 - from, 1],
+                        ),
+                      ),
+                    ),
                   ]),
                 ),
               );
@@ -87,12 +101,21 @@ class _Bars extends CustomClipper<Path> {
   const _Bars(this.picture);
   final Rect picture;
 
-  // Half a point over the picture's edge: no dark line between the two.
+  // Half a point over the picture's edge: no dark line between the two. Where there is no bar,
+  // nothing at all.
   @override
-  Path getClip(Size size) => Path()
-    ..fillType = PathFillType.evenOdd
-    ..addRect(Offset.zero & size)
-    ..addRect(picture.deflate(.5));
+  Path getClip(Size size) {
+    final sides = picture.left >= 1, ends = picture.top >= 1;
+    return Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addRect(Rect.fromLTRB(
+        sides ? picture.left + .5 : 0,
+        ends ? picture.top + .5 : 0,
+        sides ? picture.right - .5 : size.width,
+        ends ? picture.bottom - .5 : size.height,
+      ));
+  }
 
   @override
   bool shouldReclip(_Bars old) => old.picture != picture;

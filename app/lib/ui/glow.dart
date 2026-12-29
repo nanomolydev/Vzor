@@ -1,19 +1,26 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' show min;
+import 'dart:typed_data';
 import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../core/diag.dart';
 import '../core/settings.dart';
 
 /// The empty bars around the picture lit with its own colours: the same video stretched over the
-/// whole area, blurred and dimmed, shown only outside the picture. Computers only.
+/// whole area, blurred and dimmed, shown only outside the picture. Computers only. Black bars that
+/// are part of the file itself (see [FileBars]) are lit too.
 ///
 /// Drawn over the video (among its controls), not under it: the library's full screen is a page of
 /// its own that takes nothing else along.
 class Glow extends StatelessWidget {
-  const Glow({super.key, required this.controller, required this.fit});
+  const Glow({super.key, required this.controller, required this.fit, required this.bars});
   final VideoController controller;
+  final FileBars bars;
   final BoxFit fit;
 
   static final supported = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
@@ -22,11 +29,13 @@ class Glow extends StatelessWidget {
   static final tooSlow = ValueNotifier(false);
 
   /// Where the picture lies in [area]; null when there is nothing to light.
-  static Rect? hole(Size area, Rect? video, BoxFit fit) {
+  static Rect? hole(Size area, Rect? video, BoxFit fit, [Offset bars = Offset.zero]) {
     if (video == null || video.width <= 1 || video.height <= 1 || area.isEmpty || fit != BoxFit.contain) return null;
     final size = applyBoxFit(fit, video.size, area).destination;
-    if (area.width - size.width < 4 && area.height - size.height < 4) return null;
-    return Alignment.center.inscribe(size, Offset.zero & area);
+    final whole = Alignment.center.inscribe(size, Offset.zero & area);
+    final picture = EdgeInsets.symmetric(horizontal: size.width * bars.dx, vertical: size.height * bars.dy).deflateRect(whole);
+    if (area.width - picture.width < 4 && area.height - picture.height < 4) return null;
+    return picture;
   }
 
   @override
@@ -39,20 +48,30 @@ class Glow extends StatelessWidget {
           final video = controller.notifier.value;
           if (!Settings.shared.glow || tooSlow.value || video == null) return const SizedBox.shrink();
           return ListenableBuilder(
-            listenable: Listenable.merge([video.id, video.rect]),
+            listenable: Listenable.merge([video.id, video.rect, bars]),
             builder: (context, _) => LayoutBuilder(builder: (context, box) {
               final id = video.id.value;
-              final picture = hole(box.biggest, video.rect.value, fit);
+              final picture = hole(box.biggest, video.rect.value, fit, bars.value);
               if (id == null || picture == null) return const SizedBox.shrink();
+              // The file's own bars left outside: only the picture gives the colours.
+              final w = box.maxWidth / (1 - 2 * bars.value.dx), h = box.maxHeight / (1 - 2 * bars.value.dy);
               return RepaintBoundary(
                 child: ClipPath(
                   clipper: _Bars(picture),
                   child: Stack(fit: StackFit.expand, children: [
                     ImageFiltered(
                       imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40, tileMode: TileMode.clamp),
-                      child: Texture(textureId: id, filterQuality: FilterQuality.low),
+                      child: ClipRect(
+                        child: OverflowBox(
+                          minWidth: w,
+                          maxWidth: w,
+                          minHeight: h,
+                          maxHeight: h,
+                          child: Texture(textureId: id, filterQuality: FilterQuality.low),
+                        ),
+                      ),
                     ),
-                    const ColoredBox(color: Color(0x73000000)),
+                    const ColoredBox(color: Color(0x4D000000)),
                   ]),
                 ),
               );
@@ -77,4 +96,121 @@ class _Bars extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_Bars old) => old.picture != picture;
+}
+
+/// Black bars inside the video file: the share of its width (dx) and height (dy) each one takes.
+/// Found on frames looked at now and then. Within one file they only get smaller, so a dark scene
+/// can't hide a part of the picture for long.
+class FileBars extends ValueNotifier<Offset> {
+  FileBars(this.player) : super(Offset.zero) {
+    _opened = player.stream.playlist.listen((_) => _reset());
+    _timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => _look());
+  }
+
+  final Player player;
+  late final StreamSubscription<Playlist> _opened;
+  late final Timer _timer;
+  final _rows = BarGuess(.18), _columns = BarGuess(.22);
+  int _ticks = 0, _file = 0;
+  bool _busy = false, _gone = false;
+
+  void _reset() {
+    _file++;
+    _ticks = 0;
+    _rows.reset();
+    _columns.reset();
+    if (!_gone) value = Offset.zero;
+  }
+
+  Future<void> _look() async {
+    if (_busy || _gone || !Settings.shared.glow || Glow.tooSlow.value || !player.state.playing) return;
+    if (_rows.none && _columns.none) return;
+    // Often at first, then only to notice bars that got smaller.
+    if (_ticks++ > 8 && _ticks % 4 != 0) return;
+    final w = player.state.width ?? 0, h = player.state.height ?? 0;
+    if (w < 64 || h < 64) return;
+    _busy = true;
+    final file = _file;
+    try {
+      final frame = await player.screenshot(format: null);
+      if (frame == null || _gone || file != _file) return;
+      if (frame.length % h != 0 || frame.length ~/ h < w * 4) return;
+      _rows.add(measure(frame, w, h, rows: true, most: _rows.most));
+      _columns.add(measure(frame, w, h, rows: false, most: _columns.most));
+      final found = Offset(_columns.bar, _rows.bar);
+      if (found == value) return;
+      value = found;
+      Diag.log('player', 'file-bars', {'x': found.dx, 'y': found.dy, 'w': w, 'h': h});
+    } catch (_) {
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// How far the black goes in from both sides of a BGRx [frame], as shares, and whether the
+  /// picture starts there along a good part of the line (a logo on black does not).
+  static ({double a, double b, bool edge}) measure(Uint8List frame, int w, int h, {required bool rows, required double most}) {
+    final stride = frame.length ~/ h, lines = rows ? h : w, across = rows ? w : h;
+    int lit(int line, int over) {
+      var n = 0;
+      for (var k = 0; k < 48; k++) {
+        final c = (k * 2 + 1) * across ~/ 96;
+        final i = rows ? line * stride + c * 4 : c * stride + line * 4;
+        if (frame[i] > over || frame[i + 1] > over || frame[i + 2] > over) n++;
+      }
+      return n;
+    }
+
+    final cap = (lines * most).ceil();
+    (int, bool) side(int Function(int) at) {
+      var n = 0;
+      while (n < cap && lit(at(n), 12) <= 1) {
+        n++;
+      }
+      return (n, n < cap && lit(at(n + 4), 16) >= 14);
+    }
+
+    final a = side((n) => n), b = side((n) => lines - 1 - n);
+    return (a: a.$1 / lines, b: b.$1 / lines, edge: a.$2 && b.$2);
+  }
+
+  @override
+  void dispose() {
+    _gone = true;
+    _opened.cancel();
+    _timer.cancel();
+    super.dispose();
+  }
+}
+
+/// The pair of bars along one direction, from several frames.
+class BarGuess {
+  BarGuess(this.most) : _bound = most;
+
+  /// Bars wider than this are taken for a dark scene.
+  final double most;
+  double _bound;
+  double? _last;
+  bool _sure = false;
+
+  /// There are certainly no bars.
+  bool get none => _bound < .006;
+
+  /// A little over the edge: its last lines are often half black.
+  double get bar => !_sure || none ? 0 : _bound + .002;
+
+  void reset() {
+    _bound = most;
+    _last = null;
+    _sure = false;
+  }
+
+  void add(({double a, double b, bool edge}) m) {
+    final both = min(m.a, m.b);
+    _bound = min(_bound, both);
+    if (_sure || !m.edge || (m.a - m.b).abs() > .01) return;
+    // The same on two frames.
+    if (_last != null && (_last! - both).abs() < .006) _sure = true;
+    _last = both;
+  }
 }

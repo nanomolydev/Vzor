@@ -138,6 +138,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// mpv's own warnings for the stream being opened (why a link didn't open), a few per open.
   int _mpvLogLeft = 0;
+  late final FileBars? _fileBars = Glow.supported ? FileBars(player) : null;
   late final controller = VideoController(player,
       configuration: Platform.isAndroid && Settings.shared.plainVideo
           ? const VideoControllerConfiguration(vo: 'mediacodec_embed', hwdec: 'mediacodec')
@@ -1962,6 +1963,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _fileBars?.dispose();
     _osdTimer?.cancel();
     Pip.allow(false);
     Pip.onIosEnded = null;
@@ -3812,8 +3814,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         controls: (state) => Transform.scale(
                           scale: 1 / _zoom,
                           child: Stack(clipBehavior: Clip.none, children: [
-                            if (Glow.supported) ...[
-                              if (_zoom == 1) Positioned.fill(child: Glow(controller: controller, fit: boxFit)),
+                            if (_fileBars != null) ...[
+                              if (_zoom == 1) Positioned.fill(child: Glow(controller: controller, fit: boxFit, bars: _fileBars)),
                               Positioned.fill(
                                 child: SubtitleView(controller: controller, configuration: const SubtitleViewConfiguration()),
                               ),

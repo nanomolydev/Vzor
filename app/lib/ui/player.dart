@@ -86,6 +86,7 @@ class PlayerScreen extends StatefulWidget {
       return WatchParty.shared.create(t._snapshot());
     };
     AutoTest.seek = (secs) => _test?.player.seek(Duration(milliseconds: (secs * 1000).round()));
+    AutoTest.full = () => _test?._video.currentState?.toggleFullscreen();
     AutoTest.glow = (on) => Glow.tooSlow.value = !on;
     AutoTest.pick = (what, n) => what == 'dub' ? _test?._acdn(n) : _test?._acdnQuality(n);
     AutoTest.playPause = (play) => play ? _test?.player.play() : _test?.player.pause();
@@ -138,6 +139,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// mpv's own warnings for the stream being opened (why a link didn't open), a few per open.
   int _mpvLogLeft = 0;
+  final _video = GlobalKey<VideoState>();
   late final FileBars? _fileBars = Glow.supported ? FileBars(player) : null;
   late final controller = VideoController(player,
       configuration: Platform.isAndroid && Settings.shared.plainVideo
@@ -1817,6 +1819,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     Diag.log('player', 'screen', {'media': widget.media.title, 'room': widget.party != null});
     _latest = this;
+    FloatWindow.onToggle = () => (_latest == this ? _video.currentState : null)?.toggleFullscreen();
     _tapTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _tapTick());
     if (AutoTest.on) {
       PlayerScreen._test = this;
@@ -3789,7 +3792,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           normal: Platform.isMacOS && !FloatWindow.on.value
               ? desktop.copyWith(topButtonBarMargin: const EdgeInsets.fromLTRB(16, FloatWindow.titleHeight, 16, 0))
               : desktop,
-          fullscreen: desktop,
+          // Below the camera notch and the menu bar that comes down there.
+          fullscreen: Platform.isMacOS
+              ? desktop.copyWith(topButtonBarMargin: const EdgeInsets.fromLTRB(16, FloatWindow.titleHeight + 6, 16, 0))
+              : desktop,
           child: Stack(children: [
             Positioned.fill(
               child: Focus(
@@ -3810,7 +3816,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: Padding(
                       padding: inset,
                       child: Video(
+                        key: _video,
                         controller: controller,
+                        onEnterFullscreen: Platform.isMacOS ? FloatWindow.enterFull : defaultEnterNativeFullscreen,
+                        onExitFullscreen: Platform.isMacOS ? FloatWindow.leaveFull : defaultExitNativeFullscreen,
                         // Two fingers scale the picture, not the buttons: these are scaled back.
                         // The controls (and their dimming) over the whole screen, not only the
                         // picture kept off the edges: a dark box showed over most of it (14.12).

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit_video/media_kit_video.dart' show defaultEnterNativeFullscreen, defaultExitNativeFullscreen;
 import 'package:window_manager/window_manager.dart';
 
 import '../core/diag.dart';
@@ -30,9 +32,39 @@ class FloatWindow {
   static const titleHeight = 28.0;
   static bool _player = false;
 
+  /// The player's own full screen on a Mac with a camera notch, over the strip beside it too
+  /// (MainFlutterWindow.swift). Elsewhere it answers false and the system's one is used.
+  static const _mac = MethodChannel('vzor/window');
+
+  /// The window's green button was pressed while the player is open.
+  static VoidCallback? onToggle;
+
+  static Future<bool> _whole(String what) async {
+    if (!Platform.isMacOS) return false;
+    try {
+      return await _mac.invokeMethod<bool>(what) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> enterFull() async {
+    if (!await _whole('enter')) await defaultEnterNativeFullscreen();
+  }
+
+  static Future<void> leaveFull() async {
+    if (!await _whole('leave')) await defaultExitNativeFullscreen();
+  }
+
   static Future<void> playerOpen(bool open) async {
     if (!Platform.isMacOS || open == _player) return;
     _player = open;
+    try {
+      _mac.setMethodCallHandler((c) async {
+        if (c.method == 'toggle') onToggle?.call();
+      });
+      await _mac.invokeMethod<void>('player', open);
+    } catch (_) {}
     if (!on.value && !_busy) await _title();
   }
 
@@ -53,6 +85,7 @@ class FloatWindow {
     _busy = true;
     try {
       if (!on.value) {
+        await _whole('leave');
         _bounds = await windowManager.getBounds();
         _maximized = await windowManager.isMaximized();
         if (await windowManager.isFullScreen()) {

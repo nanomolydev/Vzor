@@ -69,6 +69,7 @@ class AutoTest {
   static late void Function(String ep, double at) episode;
   /// The glow around the picture on or off, to compare the load.
   static void Function(bool on)? glow;
+  static void Function()? full;
   /// Measures the playing link against the one the hidden players read (KINOGO: its lowest
   /// quality), to see that both have the same timeline.
   static Future<void> Function()? check;
@@ -85,6 +86,11 @@ class AutoTest {
       // The size kept from the owner's own copy may be the whole screen.
       if (await windowManager.isMaximized()) await windowManager.unmaximize();
       await windowManager.setMinimumSize(const Size(240, 135));
+      // "hidden": nothing to be seen or clicked, whatever size the window takes.
+      if (c['hidden'] == true) {
+        await windowManager.setOpacity(0);
+        await windowManager.setIgnoreMouseEvents(true);
+      }
       // "bounds": [x, y, w, h] puts the window elsewhere (bigger windows to film a demo).
       final b = (c['bounds'] as List?)?.map((v) => (v as num).toDouble()).toList();
       await windowManager.setBounds(b != null && b.length == 4
@@ -151,6 +157,8 @@ class AutoTest {
           episode('${s[2]}', s.length > 3 ? (s[3] as num).toDouble() : 0);
         case 'quality' || 'dub':
           pick('${s[1]}', (s[2] as num).toInt());
+        case 'full':
+          full?.call();
         case 'glow':
           glow?.call(s[2] == true);
         case 'check':

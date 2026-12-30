@@ -16,7 +16,7 @@ import '../core/settings.dart';
 /// whole area, blurred and dimmed, shown only outside the picture. Computers only. Black bars that
 /// are part of the file itself (see [FileBars]) are lit too.
 ///
-/// Its colours flow from one to the next over a second or so: following every frame, it flickered
+/// Its colours flow from one to the next over a third of a second: following every frame, it flickered
 /// with each cut.
 ///
 /// Drawn over the video (among its controls), not under it: the library's full screen is a page of
@@ -80,7 +80,15 @@ class _Light extends StatefulWidget {
 class _LightState extends State<_Light> {
   /// The video is drawn this small (hidden behind the picture), and the glow is made of that.
   static const _small = Size(96, 54);
-  static const _every = Duration(milliseconds: 800), _step = Duration(milliseconds: 66);
+  static const _every = Duration(milliseconds: 250), _step = Duration(milliseconds: 42);
+
+  /// Half as bright again and a little more colourful: dark scenes left the bars looking empty.
+  static const _brighter = ColorFilter.matrix([
+    1.74, -.215, -.022, 0, 0, //
+    -.064, 1.585, -.022, 0, 0, //
+    -.064, -.215, 1.78, 0, 0, //
+    0, 0, 0, 1, 0,
+  ]);
 
   final _source = GlobalKey();
   final _shown = ValueNotifier<double>(0);
@@ -109,7 +117,7 @@ class _LightState extends State<_Light> {
     final at = widget.player.state.position;
     _still = at == _seen ? _still + 1 : 0;
     _seen = at;
-    if (_still > 5) {
+    if (_still > 12) {
       _since
         ..reset()
         ..start();
@@ -152,7 +160,8 @@ class _LightState extends State<_Light> {
       frame,
       Offset.zero,
       Paint()
-        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .65)
+        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .75)
+        ..colorFilter = _brighter
         ..imageFilter = ui.ImageFilter.blur(sigmaX: 11, sigmaY: 11, tileMode: TileMode.clamp),
     );
     final drawn = recorder.endRecording();
@@ -217,8 +226,8 @@ class _LightState extends State<_Light> {
                   begin: upright ? Alignment.topCenter : Alignment.centerLeft,
                   end: upright ? Alignment.bottomCenter : Alignment.centerRight,
                   colors: const [
-                    Color(0xD0000000), Color(0x90000000), Color(0x50000000), //
-                    Color(0x50000000), Color(0x90000000), Color(0xD0000000),
+                    Color(0x80000000), Color(0x58000000), Color(0x38000000), //
+                    Color(0x38000000), Color(0x58000000), Color(0x80000000),
                   ],
                   stops: [0, from * .5, from, 1 - from, 1 - from * .5, 1],
                 ),

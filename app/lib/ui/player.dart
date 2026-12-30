@@ -1819,7 +1819,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     Diag.log('player', 'screen', {'media': widget.media.title, 'room': widget.party != null});
     _latest = this;
-    FloatWindow.onToggle = () => (_latest == this ? _video.currentState : null)?.toggleFullscreen();
+    FloatWindow.onToggle = () {
+      final v = _latest == this ? _video.currentState : null;
+      if (v == null) return FloatWindow.switchFull();
+      // Whole screen since before the film: nothing for the player to leave, only the window.
+      FloatWindow.whole.value > 0 && !v.isFullscreen() ? FloatWindow.leaveFull() : v.toggleFullscreen();
+    };
     _tapTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _tapTick());
     if (AutoTest.on) {
       PlayerScreen._test = this;
@@ -3790,7 +3795,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: MaterialDesktopVideoControlsTheme(
           // Clear of the Mac's window buttons, which lie over the picture. Not in full screen.
           normal: Platform.isMacOS && !FloatWindow.on.value
-              ? desktop.copyWith(topButtonBarMargin: const EdgeInsets.fromLTRB(16, FloatWindow.titleHeight, 16, 0))
+              ? desktop.copyWith(topButtonBarMargin: const EdgeInsets.fromLTRB(16, FloatWindow.titleHeight + 6, 16, 0))
               : desktop,
           // Below the camera notch and the menu bar that comes down there.
           fullscreen: Platform.isMacOS

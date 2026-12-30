@@ -184,7 +184,7 @@ class VzorApp extends StatelessWidget {
           textDirection: TextDirection.ltr,
           fit: StackFit.expand,
           children: [
-            PlayerHost(key: PlayerHost.hostKey, child: child!),
+            PlayerHost(key: PlayerHost.hostKey, child: NotchStrip(child: child!)),
             const Positioned.fill(child: FocusRing()),
             const Positioned.fill(child: Splash()),
           ],

@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 import 'build_info.dart';
 import 'diag.dart';
 import 'models.dart';
+import '../ui/float_window.dart';
 
 /// A room check run by the app itself, two copies on one computer: VZOR_AUTOTEST holds JSON
 /// such as {"role":"host","prov":"alloha","url":"https://…","title":"…","ep":"1-8","at":120,
@@ -90,6 +91,8 @@ class AutoTest {
       if (c['hidden'] == true) {
         await windowManager.setOpacity(0);
         await windowManager.setIgnoreMouseEvents(true);
+        // The whole screen since before the player.
+        if (c['whole'] == true) await FloatWindow.enterFull();
       }
       // "bounds": [x, y, w, h] puts the window elsewhere (bigger windows to film a demo).
       final b = (c['bounds'] as List?)?.map((v) => (v as num).toDouble()).toList();

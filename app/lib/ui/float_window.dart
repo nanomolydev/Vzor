@@ -22,6 +22,16 @@ class FloatWindow {
     if (!supported) return;
     try {
       await windowManager.ensureInitialized();
+      if (Platform.isMacOS) {
+        _mac.setMethodCallHandler((c) async {
+          if (c.method == 'toggle') (onToggle ?? switchFull)();
+          if (c.method == 'whole') {
+            whole.value = (c.arguments as num).toDouble();
+            // The player may have opened or closed meanwhile.
+            if (whole.value == 0 && !on.value && !_busy) await _title();
+          }
+        });
+      }
     } catch (e) {
       Diag.log('window', 'init-failed', {'error': '$e'});
     }
@@ -32,9 +42,12 @@ class FloatWindow {
   static const titleHeight = 28.0;
   static bool _player = false;
 
-  /// The player's own full screen on a Mac with a camera notch, over the strip beside it too
+  /// The app's own full screen on a Mac with a camera notch, over the strip beside it too
   /// (MainFlutterWindow.swift). Elsewhere it answers false and the system's one is used.
   static const _mac = MethodChannel('vzor/window');
+
+  /// The strip's height while that full screen is on, else 0.
+  static final whole = ValueNotifier<double>(0);
 
   /// The window's green button was pressed while the player is open.
   static VoidCallback? onToggle;
@@ -56,16 +69,16 @@ class FloatWindow {
     if (!await _whole('leave')) await defaultExitNativeFullscreen();
   }
 
+  static void switchFull() => whole.value > 0 ? leaveFull() : enterFull();
+
   static Future<void> playerOpen(bool open) async {
     if (!Platform.isMacOS || open == _player) return;
     _player = open;
     try {
-      _mac.setMethodCallHandler((c) async {
-        if (c.method == 'toggle') onToggle?.call();
-      });
       await _mac.invokeMethod<void>('player', open);
     } catch (_) {}
-    if (!on.value && !_busy) await _title();
+    // Without a title bar in the whole-screen window: its plugin crashes there.
+    if (!on.value && !_busy && whole.value == 0) await _title();
   }
 
   static Future<void> _title() async {
@@ -119,6 +132,44 @@ class FloatWindow {
     } finally {
       _busy = false;
     }
+  }
+}
+
+/// The app (not the player) kept below the camera notch in the Mac's whole-screen window.
+class NotchStrip extends StatelessWidget {
+  const NotchStrip({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Platform.isMacOS) return child;
+    return ValueListenableBuilder<double>(
+      valueListenable: FloatWindow.whole,
+      child: child,
+      builder: (context, strip, c) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: Stack(fit: StackFit.expand, children: [
+          Padding(padding: EdgeInsets.only(top: strip), child: c),
+          if (strip > 0)
+            Positioned(
+              left: 12,
+              top: 0,
+              height: strip,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: FloatWindow.leaveFull,
+                  child: Semantics(
+                    button: true,
+                    label: 'Выйти из полного экрана',
+                    child: const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Icon(Icons.fullscreen_exit, size: 20)),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      ),
+    );
   }
 }
 

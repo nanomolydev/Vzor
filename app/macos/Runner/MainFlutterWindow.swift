@@ -5,7 +5,7 @@ class MainFlutterWindow: NSWindow {
   private var channel: FlutterMethodChannel?
   private var playerOpen = false
 
-  /// The window as it was before the player's own full screen; nil when it is not on.
+  /// The window as it was before the app's own full screen; nil when it is not on.
   private var before: (frame: NSRect, style: NSWindow.StyleMask, shadow: Bool)?
 
   override func awakeFromNib() {
@@ -22,7 +22,6 @@ class MainFlutterWindow: NSWindow {
       switch call.method {
       case "player":
         self.playerOpen = call.arguments as? Bool ?? false
-        if !self.playerOpen { self.leaveWhole() }
         result(nil)
       case "enter":
         result(self.enterWhole())
@@ -36,12 +35,35 @@ class MainFlutterWindow: NSWindow {
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self = self, self.before != nil, let screen = self.screen else { return }
       self.setFrame(screen.frame, display: true)
+      self.tell()
+    }
+    // The system's full screen all the same (macOS brings it back at launch): out of it and into ours.
+    NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+      guard let self = self, Self.notched(self.screen) else { return }
+      self.converting = true
+      DispatchQueue.main.async { self.leaveSystem() }
+    }
+    NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+      guard let self = self, self.converting else { return }
+      self.converting = false
+      DispatchQueue.main.async { _ = self.enterWhole() }
     }
 
     super.awakeFromNib()
   }
 
-  // MARK: the player's full screen on a Mac with a camera notch. The system's one keeps windows
+  private var converting = false
+
+  private func leaveSystem() {
+    if styleMask.contains(.fullScreen) { super.toggleFullScreen(nil) }
+  }
+
+  /// How high the strip beside the notch is while the app covers it, 0 when it does not.
+  private func tell() {
+    channel?.invokeMethod("whole", arguments: before == nil ? 0.0 : Double(screen?.safeAreaInsets.top ?? 0))
+  }
+
+  // MARK: the app's full screen on a Mac with a camera notch. The system's one keeps windows
   // below the notch, a black strip at the top of the picture; this one covers the screen whole.
 
   private static func notched(_ s: NSScreen?) -> Bool { (s?.safeAreaInsets.top ?? 0) > 0 }
@@ -57,6 +79,7 @@ class MainFlutterWindow: NSWindow {
     setFrame(screen.frame, display: true)
     makeKeyAndOrderFront(nil)
     makeFirstResponder(focused)
+    tell()
     return true
   }
 
@@ -71,13 +94,18 @@ class MainFlutterWindow: NSWindow {
     setFrame(was.frame, display: true)
     makeKeyAndOrderFront(nil)
     makeFirstResponder(focused)
+    tell()
     return true
   }
 
-  // The green button and the menu while the player is open: the player's own full screen too.
+  // The green button and the menu: the app's own full screen, through the player while it is open.
   override func toggleFullScreen(_ sender: Any?) {
-    if sender != nil, playerOpen, !styleMask.contains(.fullScreen), Self.notched(screen) {
-      channel?.invokeMethod("toggle", arguments: nil)
+    if before != nil || (!styleMask.contains(.fullScreen) && Self.notched(screen)) {
+      if playerOpen {
+        channel?.invokeMethod("toggle", arguments: nil)
+      } else if !leaveWhole() {
+        _ = enterWhole()
+      }
     } else {
       super.toggleFullScreen(sender)
     }

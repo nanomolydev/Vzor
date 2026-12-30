@@ -604,6 +604,8 @@ class Torrents extends ChangeNotifier {
   void remove(String hash) {
     final id = _ids.remove(hash);
     if (id != null) _engine?.removeTorrent(id, deleteFiles: true);
+    // Its file list too: with it kept, the next try took the release for an open one and failed.
+    TorrentAuto._files.remove(hash);
     _jobs.remove(hash);
     _saveJobs();
     notifyListeners();

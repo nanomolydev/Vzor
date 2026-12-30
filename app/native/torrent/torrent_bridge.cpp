@@ -1021,6 +1021,26 @@ struct StreamEngine {
         try { handle.piece_priority(lt::piece_index_t(p), lt::top_priority); } catch (...) {}
     }
 
+    // Vzor: asks again for what the player waits for, the start and the end of the file.
+    void ask_again() {
+        auto ask = [this](int p, int prio, int deadline) {
+            if (p < start_piece || p > end_piece) return;
+            {
+                std::lock_guard<std::mutex> lk(piece_mu);
+                if (pieces_have.count(p)) return;
+            }
+            handle.piece_priority(lt::piece_index_t(p), lt::download_priority_t(static_cast<std::uint8_t>(prio)));
+            if (deadline >= 0) handle.set_piece_deadline(lt::piece_index_t(p), deadline);
+        };
+        try {
+            for (int p = start_piece; p <= head_end_piece; ++p) ask(p, 4, -1);
+            for (int p = tail_start_piece; p <= end_piece; ++p) ask(p, 5, 1000);
+            int at = std::clamp(byte_to_piece(read_head.load()), start_piece, end_piece);
+            for (int i = 0; i <= 16; ++i) ask(at + i, i <= 2 ? 7 : 6, i * 80);
+            handle.resume();
+        } catch (...) {}
+    }
+
     void wake_all() {
         piece_cv.notify_all();
         read_cv.notify_all();
@@ -1347,6 +1367,17 @@ struct SessionWrapper {
                                 if (p >= s->start_piece && p <= s->end_piece)
                                     s->on_hash_failed(p);
                                 break;
+                            }
+                        }
+
+                        // Vzor: prioritize_files() finishes later, on the disk thread, and then sets
+                        // every piece back to its file's priority. A stream started meanwhile lost
+                        // all it had asked for: 14 peers, "finished", 0 KB/s for good (29.12).
+                        else if (auto* fpa = lt::alert_cast<lt::file_prio_alert>(a)) {
+                            std::lock_guard<std::mutex> slk(streams_mu);
+                            for (auto& kv : streams) {
+                                auto& s = kv.second;
+                                if (s->active && s->handle == fpa->handle) s->ask_again();
                             }
                         }
 

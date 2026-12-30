@@ -12,12 +12,11 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/diag.dart';
 import '../core/settings.dart';
 
-/// The empty bars around the picture lit with its own colours: the same video stretched over the
-/// whole area, blurred and dimmed, shown only outside the picture. Computers only. Black bars that
+/// The empty bars around the picture lit with its own colours: the same video blurred and mirrored
+/// at the picture's edges, so that each place goes on with the colour next to it. Computers only. Black bars that
 /// are part of the file itself (see [FileBars]) are lit too.
 ///
-/// It keeps up with the film, a cut takes about a tenth of a second to come through: following every frame, it flickered
-/// with each cut.
+/// It keeps up with the film: a cut takes about a tenth of a second to come through.
 ///
 /// Drawn over the video (among its controls), not under it: the library's full screen is a page of
 /// its own that takes nothing else along.
@@ -82,14 +81,6 @@ class _LightState extends State<_Light> {
   static const _small = Size(96, 54);
   static const _every = Duration(milliseconds: 42);
 
-  /// Half as bright again and a little more colourful: dark scenes left the bars looking empty.
-  static const _brighter = ColorFilter.matrix([
-    1.74, -.215, -.022, 0, 0, //
-    -.064, 1.585, -.022, 0, 0, //
-    -.064, -.215, 1.78, 0, 0, //
-    0, 0, 0, 1, 0,
-  ]);
-
   final _source = GlobalKey();
   final _shown = ValueNotifier<int>(0);
   Timer? _timer;
@@ -145,9 +136,8 @@ class _LightState extends State<_Light> {
       frame,
       Offset.zero,
       Paint()
-        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .6)
-        ..colorFilter = _brighter
-        ..imageFilter = ui.ImageFilter.blur(sigmaX: 11, sigmaY: 11, tileMode: TileMode.clamp),
+        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .7)
+        ..imageFilter = ui.ImageFilter.blur(sigmaX: 7, sigmaY: 5, tileMode: TileMode.clamp),
     );
     final drawn = recorder.endRecording();
     final image = drawn.toImageSync(_small.width.toInt(), _small.height.toInt());
@@ -200,7 +190,7 @@ class _LightState extends State<_Light> {
                 child: _video(box.biggest),
               )
             else
-              RepaintBoundary(child: CustomPaint(painter: _Flow(this))),
+              RepaintBoundary(child: CustomPaint(painter: _Flow(this, picture))),
             // Brightest at the picture, melting away towards the edge of the screen.
             DecoratedBox(
               decoration: BoxDecoration(
@@ -208,8 +198,8 @@ class _LightState extends State<_Light> {
                   begin: upright ? Alignment.topCenter : Alignment.centerLeft,
                   end: upright ? Alignment.bottomCenter : Alignment.centerRight,
                   colors: const [
-                    Color(0x80000000), Color(0x58000000), Color(0x38000000), //
-                    Color(0x38000000), Color(0x58000000), Color(0x80000000),
+                    Color(0x58000000), Color(0x28000000), Color(0x00000000), //
+                    Color(0x00000000), Color(0x28000000), Color(0x58000000),
                   ],
                   stops: [0, from * .5, from, 1 - from, 1 - from * .5, 1],
                 ),
@@ -223,23 +213,23 @@ class _LightState extends State<_Light> {
 }
 
 class _Flow extends CustomPainter {
-  _Flow(this.light) : super(repaint: light._shown);
+  _Flow(this.light, this.picture) : super(repaint: light._shown);
   final _LightState light;
+  final Rect picture;
 
   @override
   void paint(Canvas canvas, Size size) {
     final i = light._to;
     if (i == null) return;
-    canvas.drawImageRect(
-      i,
-      Rect.fromLTWH(0, 0, i.width.toDouble(), i.height.toDouble()),
-      Offset.zero & size,
-      Paint()..filterQuality = FilterQuality.medium,
-    );
+    final place = Matrix4.diagonal3Values(picture.width / i.width, picture.height / i.height, 1)
+      ..setTranslationRaw(picture.left, picture.top, 0);
+    final shader = ui.ImageShader(i, TileMode.mirror, TileMode.mirror, place.storage, filterQuality: FilterQuality.medium);
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+    shader.dispose();
   }
 
   @override
-  bool shouldRepaint(_Flow old) => old.light != light;
+  bool shouldRepaint(_Flow old) => old.light != light || old.picture != picture;
 }
 
 class _Bars extends CustomClipper<Path> {

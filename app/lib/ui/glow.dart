@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -16,7 +15,8 @@ import '../core/settings.dart';
 /// the video mirrored outwards, so that each place goes on with the colour next to it. Computers only. Black bars that
 /// are part of the file itself (see [FileBars]) are lit too.
 ///
-/// It keeps up with the film: a cut takes about a tenth of a second to come through.
+/// Drawn from the video's own texture, so it changes together with the picture: made from copies of
+/// the frames, it was seen to lag behind (30.12).
 ///
 /// Drawn over the video (among its controls), not under it: the library's full screen is a page of
 /// its own that takes nothing else along.
@@ -56,7 +56,7 @@ class Glow extends StatelessWidget {
               final id = video.id.value;
               final picture = hole(box.biggest, video.rect.value, fit, bars.value);
               if (id == null || picture == null || !bars.settled) return const SizedBox.shrink();
-              return _Light(id: id, picture: picture, bars: bars.value, player: controller.player);
+              return _Light(id: id, picture: picture, bars: bars.value);
             }),
           );
         },
@@ -65,107 +65,62 @@ class Glow extends StatelessWidget {
   }
 }
 
-class _Light extends StatefulWidget {
-  const _Light({required this.id, required this.picture, required this.bars, required this.player});
+class _Light extends StatelessWidget {
+  const _Light({required this.id, required this.picture, required this.bars});
   final int id;
   final Rect picture;
   final Offset bars;
-  final Player player;
 
-  @override
-  State<_Light> createState() => _LightState();
-}
-
-class _LightState extends State<_Light> {
-  /// The video is drawn this small (hidden behind the picture), and the glow is made of that.
-  static const _small = Size(96, 54);
-  static const _every = Duration(milliseconds: 42);
-
-  final _source = GlobalKey();
-  final _shown = ValueNotifier<int>(0);
-  Timer? _timer;
-  ui.Image? _to;
-  Duration? _seen;
-  int _still = 0;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(_every, (_) => _take());
-  }
-
-  Future<void> _take() async {
-    if (_busy) return;
-    // Paused: two seconds more to settle, then nothing until it plays or jumps.
-    final at = widget.player.state.position;
-    _still = at == _seen ? _still + 1 : 0;
-    _seen = at;
-    if (_still > 48) return;
-    final source = _source.currentContext?.findRenderObject();
-    if (source is! RenderRepaintBoundary) return;
-    _busy = true;
-    try {
-      final frame = await source.toImage();
-      // Until there is something but black the video itself is shown blurred: where the system gives
-      // no copy of the video's texture, it stays so.
-      if (mounted && (_to != null || await _hasLight(frame)) && mounted) _next(frame);
-      frame.dispose();
-    } catch (_) {
-    } finally {
-      _busy = false;
-    }
-  }
-
-  static Future<bool> _hasLight(ui.Image image) async {
-    final data = await image.toByteData();
-    if (data == null) return false;
-    for (var i = 0; i + 3 < data.lengthInBytes; i += 4) {
-      if (data.getUint8(i) > 24 || data.getUint8(i + 1) > 24 || data.getUint8(i + 2) > 24) return true;
-    }
-    return false;
-  }
-
-  void _next(ui.Image frame) {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    final last = _to;
-    if (last != null) canvas.drawImage(last, Offset.zero, Paint());
-    // A part of the colours before stays: a short flash hardly shows.
-    canvas.drawImage(
-      frame,
-      Offset.zero,
-      Paint()
-        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .7)
-        ..imageFilter = ui.ImageFilter.blur(sigmaX: 7, sigmaY: 5, tileMode: TileMode.clamp),
-    );
-    final drawn = recorder.endRecording();
-    final image = drawn.toImageSync(_small.width.toInt(), _small.height.toInt());
-    drawn.dispose();
-    _to = image;
-    _shown.value++;
-    last?.dispose();
-    if (last == null) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _to?.dispose();
-    _shown.dispose();
-    super.dispose();
-  }
+  /// Only this much of the picture at each edge: from deeper in, bright spots came up in mid-bar.
+  static const _deep = .12;
 
   /// The video without the file's own bars, stretched over [size].
   Widget _video(Size size) {
-    final w = size.width / (1 - 2 * widget.bars.dx), h = size.height / (1 - 2 * widget.bars.dy);
+    final w = size.width / (1 - 2 * bars.dx), h = size.height / (1 - 2 * bars.dy);
     return ClipRect(
       child: OverflowBox(
         minWidth: w,
         maxWidth: w,
         minHeight: h,
         maxHeight: h,
-        child: Texture(textureId: widget.id, filterQuality: FilterQuality.medium),
+        child: Texture(textureId: id, filterQuality: FilterQuality.medium),
+      ),
+    );
+  }
+
+  /// The bar [to], lit from the picture's edge it touches. The picture is laid out mirrored on every
+  /// side, so that the blur finds colours, not emptiness, past each edge.
+  Widget _bar(Rect to, {required bool upright, required bool first}) {
+    final size = upright ? Size(picture.width, to.height / _deep) : Size(to.width / _deep, picture.height);
+    // Where the picture's edge and its beginning along the bar lie, seen from the bar.
+    final edge = first ? (upright ? to.height : to.width) : 0.0;
+    final along = upright ? picture.left - to.left : picture.top - to.top;
+    final across = upright ? size.height : size.width, length = upright ? size.width : size.height;
+    return Positioned.fromRect(
+      rect: to,
+      child: ClipRect(
+        child: ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(
+            sigmaX: upright ? length * .06 : to.width * .5,
+            sigmaY: upright ? to.height * .5 : length * .06,
+            tileMode: TileMode.clamp,
+          ),
+          child: Stack(clipBehavior: Clip.none, children: [
+            for (final out in const [true, false])
+              for (final n in const [-1, 0, 1])
+                Positioned(
+                  left: upright ? along + n * length : (out == first ? edge - across : edge),
+                  top: upright ? (out == first ? edge - across : edge) : along + n * length,
+                  width: size.width,
+                  height: size.height,
+                  child: Transform.flip(
+                    flipX: upright ? n != 0 : out,
+                    flipY: upright ? out : n != 0,
+                    child: _video(size),
+                  ),
+                ),
+          ]),
+        ),
       ),
     );
   }
@@ -173,24 +128,22 @@ class _LightState extends State<_Light> {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, box) {
-      final picture = widget.picture;
+      final w = box.maxWidth, h = box.maxHeight;
       final upright = picture.top > picture.left;
-      final from = upright ? picture.top / box.maxHeight : picture.left / box.maxWidth;
-      final blur = (box.biggest.shortestSide * .14).clamp(30.0, 160.0);
+      final from = upright ? picture.top / h : picture.left / w;
+      final sides = picture.left >= 1, ends = picture.top >= 1;
       return RepaintBoundary(
         child: ClipPath(
           clipper: _Bars(picture),
           child: Stack(fit: StackFit.expand, children: [
-            Center(
-              child: SizedBox.fromSize(size: _small, child: RepaintBoundary(key: _source, child: _video(_small))),
-            ),
-            if (_to == null)
-              ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur, tileMode: TileMode.clamp),
-                child: _video(box.biggest),
-              )
-            else
-              RepaintBoundary(child: CustomPaint(painter: _Flow(this, picture))),
+            if (sides) ...[
+              _bar(Rect.fromLTRB(0, picture.top, picture.left + 1, picture.bottom), upright: false, first: true),
+              _bar(Rect.fromLTRB(picture.right - 1, picture.top, w, picture.bottom), upright: false, first: false),
+            ],
+            if (ends) ...[
+              _bar(Rect.fromLTRB(0, 0, w, picture.top + 1), upright: true, first: true),
+              _bar(Rect.fromLTRB(0, picture.bottom - 1, w, h), upright: true, first: false),
+            ],
             // Brightest at the picture, melting away towards the edge of the screen.
             DecoratedBox(
               decoration: BoxDecoration(
@@ -210,39 +163,6 @@ class _LightState extends State<_Light> {
       );
     });
   }
-}
-
-class _Flow extends CustomPainter {
-  _Flow(this.light, this.picture) : super(repaint: light._shown);
-  final _LightState light;
-  final Rect picture;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final i = light._to;
-    if (i == null) return;
-    final w = i.width.toDouble(), h = i.height.toDouble();
-    final paint = Paint()..filterQuality = FilterQuality.medium;
-    // Only this much of the picture at each edge: from deeper in, bright spots came up in mid-bar.
-    const deep = .12;
-    void bar(Rect from, Rect to, {bool upright = false}) {
-      if (to.width < 1 || to.height < 1) return;
-      canvas
-        ..save()
-        ..translate(to.center.dx, to.center.dy)
-        ..scale(upright ? 1 : -1, upright ? -1 : 1)
-        ..drawImageRect(i, from, Rect.fromCenter(center: Offset.zero, width: to.width, height: to.height), paint)
-        ..restore();
-    }
-
-    bar(Rect.fromLTWH(0, 0, w * deep, h), Rect.fromLTRB(0, picture.top, picture.left + 1, picture.bottom));
-    bar(Rect.fromLTWH(w * (1 - deep), 0, w * deep, h), Rect.fromLTRB(picture.right - 1, picture.top, size.width, picture.bottom));
-    bar(Rect.fromLTWH(0, 0, w, h * deep), Rect.fromLTRB(0, 0, size.width, picture.top + 1), upright: true);
-    bar(Rect.fromLTWH(0, h * (1 - deep), w, h * deep), Rect.fromLTRB(0, picture.bottom - 1, size.width, size.height), upright: true);
-  }
-
-  @override
-  bool shouldRepaint(_Flow old) => old.light != light || old.picture != picture;
 }
 
 class _Bars extends CustomClipper<Path> {

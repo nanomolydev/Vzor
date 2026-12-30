@@ -12,8 +12,8 @@ import '../core/diag.dart';
 import '../core/settings.dart';
 
 /// The empty bars around the picture lit with its own colours: the blurred edge of
-/// the video mirrored outwards, so that each place goes on with the colour next to it. Computers only. Black bars that
-/// are part of the file itself (see [FileBars]) are lit too.
+/// the video, so that each place goes on with the colour next to it. Computers only. Black bars
+/// that are part of the file itself (see [FileBars]) are lit too.
 ///
 /// Drawn from the video's own texture, so it changes together with the picture: made from copies of
 /// the frames, it was seen to lag behind (30.12).
@@ -56,7 +56,7 @@ class Glow extends StatelessWidget {
               final id = video.id.value;
               final picture = hole(box.biggest, video.rect.value, fit, bars.value);
               if (id == null || picture == null || !bars.settled) return const SizedBox.shrink();
-              return _Light(id: id, picture: picture, bars: bars.value);
+              return GlowLight(video: Texture(textureId: id, filterQuality: FilterQuality.medium), picture: picture, bars: bars.value);
             }),
           );
         },
@@ -65,9 +65,9 @@ class Glow extends StatelessWidget {
   }
 }
 
-class _Light extends StatelessWidget {
-  const _Light({required this.id, required this.picture, required this.bars});
-  final int id;
+class GlowLight extends StatelessWidget {
+  const GlowLight({super.key, required this.video, required this.picture, this.bars = Offset.zero});
+  final Widget video;
   final Rect picture;
   final Offset bars;
 
@@ -84,43 +84,35 @@ class _Light extends StatelessWidget {
         maxWidth: w,
         minHeight: h,
         maxHeight: h,
-        child: Texture(textureId: id, filterQuality: FilterQuality.medium),
+        child: video,
       ),
     );
   }
 
-  /// The bar [to], lit from the picture's edge it touches. The picture is laid out mirrored on every
-  /// side, so that the blur finds colours, not emptiness, past each edge.
+  /// The bar [to], lit from the picture's edge it touches: those lines stretched over the bar the
+  /// way they lie in the picture. Nothing is mirrored: a mirrored copy was seen as such however
+  /// little of it was taken (30.12).
   Widget _bar(Rect to, {required bool upright, required bool first}) {
-    final size = upright ? Size(picture.width, to.height / _deep) : Size(to.width / _deep, picture.height);
-    // Where the picture's edge and its beginning along the bar lie, seen from the bar.
-    final edge = first ? (upright ? to.height : to.width) : 0.0;
-    final along = upright ? picture.left - to.left : picture.top - to.top;
-    final across = upright ? size.height : size.width, length = upright ? size.width : size.height;
+    final size = upright ? Size(to.width, to.height / _deep) : Size(to.width / _deep, to.height);
     return Positioned.fromRect(
       rect: to,
       child: ClipRect(
         child: ImageFiltered(
           imageFilter: ui.ImageFilter.blur(
-            sigmaX: upright ? length * .09 : to.width * .5,
-            sigmaY: upright ? to.height * .5 : length * .09,
+            sigmaX: upright ? to.width * .15 : to.width * .3,
+            sigmaY: upright ? to.height * .3 : to.height * .15,
             tileMode: TileMode.clamp,
           ),
-          child: Stack(clipBehavior: Clip.none, children: [
-            for (final out in const [true, false])
-              for (final n in const [-1, 0, 1])
-                Positioned(
-                  left: upright ? along + n * length : (out == first ? edge - across : edge),
-                  top: upright ? (out == first ? edge - across : edge) : along + n * length,
-                  width: size.width,
-                  height: size.height,
-                  child: Transform.flip(
-                    flipX: upright ? n != 0 : out,
-                    flipY: upright ? out : n != 0,
-                    child: _video(size),
-                  ),
-                ),
-          ]),
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: upright ? (first ? Alignment.topCenter : Alignment.bottomCenter) : (first ? Alignment.centerLeft : Alignment.centerRight),
+              minWidth: size.width,
+              maxWidth: size.width,
+              minHeight: size.height,
+              maxHeight: size.height,
+              child: _video(size),
+            ),
+          ),
         ),
       ),
     );

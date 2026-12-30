@@ -91,14 +91,14 @@ class AutoTest {
       if (c['hidden'] == true) {
         await windowManager.setOpacity(0);
         await windowManager.setIgnoreMouseEvents(true);
-        // The whole screen since before the player.
-        if (c['whole'] == true) await FloatWindow.enterFull();
       }
       // "bounds": [x, y, w, h] puts the window elsewhere (bigger windows to film a demo).
       final b = (c['bounds'] as List?)?.map((v) => (v as num).toDouble()).toList();
       await windowManager.setBounds(b != null && b.length == 4
           ? Rect.fromLTWH(b[0], b[1], b[2], b[3])
           : Rect.fromLTWH(1150, host ? 40 : 220, 300, 170));
+      // The whole screen since before the player.
+      if (c['whole'] == true) await FloatWindow.enterFull();
     } catch (_) {}
     // "shot": only the window is placed, the app is left as it is (pictures of its screens).
     if (role == 'shot') return;

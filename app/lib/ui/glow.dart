@@ -71,9 +71,9 @@ class _Light extends StatelessWidget {
   final Rect picture;
   final Offset bars;
 
-  /// Only this much of the picture at each edge, its colour and no shapes: with more, the picture
-  /// could be made out in the bar, upside down (30.12).
-  static const _deep = .03;
+  /// Only the last lines of the picture at each edge, their colour and no shapes: with more, the
+  /// picture could be made out in the bar, upside down and moving the other way (30.12).
+  static const _deep = .01;
 
   /// The video without the file's own bars, stretched over [size].
   Widget _video(Size size) {

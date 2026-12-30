@@ -12,8 +12,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/diag.dart';
 import '../core/settings.dart';
 
-/// The empty bars around the picture lit with its own colours: the same video blurred and mirrored
-/// at the picture's edges, so that each place goes on with the colour next to it. Computers only. Black bars that
+/// The empty bars around the picture lit with its own colours: the blurred edge of
+/// the video mirrored outwards, so that each place goes on with the colour next to it. Computers only. Black bars that
 /// are part of the file itself (see [FileBars]) are lit too.
 ///
 /// It keeps up with the film: a cut takes about a tenth of a second to come through.
@@ -221,11 +221,24 @@ class _Flow extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final i = light._to;
     if (i == null) return;
-    final place = Matrix4.diagonal3Values(picture.width / i.width, picture.height / i.height, 1)
-      ..setTranslationRaw(picture.left, picture.top, 0);
-    final shader = ui.ImageShader(i, TileMode.mirror, TileMode.mirror, place.storage, filterQuality: FilterQuality.medium);
-    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
-    shader.dispose();
+    final w = i.width.toDouble(), h = i.height.toDouble();
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    // Only this much of the picture at each edge: from deeper in, bright spots came up in mid-bar.
+    const deep = .12;
+    void bar(Rect from, Rect to, {bool upright = false}) {
+      if (to.width < 1 || to.height < 1) return;
+      canvas
+        ..save()
+        ..translate(to.center.dx, to.center.dy)
+        ..scale(upright ? 1 : -1, upright ? -1 : 1)
+        ..drawImageRect(i, from, Rect.fromCenter(center: Offset.zero, width: to.width, height: to.height), paint)
+        ..restore();
+    }
+
+    bar(Rect.fromLTWH(0, 0, w * deep, h), Rect.fromLTRB(0, picture.top, picture.left + 1, picture.bottom));
+    bar(Rect.fromLTWH(w * (1 - deep), 0, w * deep, h), Rect.fromLTRB(picture.right - 1, picture.top, size.width, picture.bottom));
+    bar(Rect.fromLTWH(0, 0, w, h * deep), Rect.fromLTRB(0, 0, size.width, picture.top + 1), upright: true);
+    bar(Rect.fromLTWH(0, h * (1 - deep), w, h * deep), Rect.fromLTRB(0, picture.bottom - 1, size.width, size.height), upright: true);
   }
 
   @override

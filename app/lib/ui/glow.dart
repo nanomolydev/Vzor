@@ -16,7 +16,7 @@ import '../core/settings.dart';
 /// whole area, blurred and dimmed, shown only outside the picture. Computers only. Black bars that
 /// are part of the file itself (see [FileBars]) are lit too.
 ///
-/// Its colours flow from one to the next over a third of a second: following every frame, it flickered
+/// It keeps up with the film, a cut takes about a tenth of a second to come through: following every frame, it flickered
 /// with each cut.
 ///
 /// Drawn over the video (among its controls), not under it: the library's full screen is a page of
@@ -80,7 +80,7 @@ class _Light extends StatefulWidget {
 class _LightState extends State<_Light> {
   /// The video is drawn this small (hidden behind the picture), and the glow is made of that.
   static const _small = Size(96, 54);
-  static const _every = Duration(milliseconds: 250), _step = Duration(milliseconds: 42);
+  static const _every = Duration(milliseconds: 42);
 
   /// Half as bright again and a little more colourful: dark scenes left the bars looking empty.
   static const _brighter = ColorFilter.matrix([
@@ -91,10 +91,9 @@ class _LightState extends State<_Light> {
   ]);
 
   final _source = GlobalKey();
-  final _shown = ValueNotifier<double>(0);
+  final _shown = ValueNotifier<int>(0);
   Timer? _timer;
-  ui.Image? _from, _to;
-  final _since = Stopwatch();
+  ui.Image? _to;
   Duration? _seen;
   int _still = 0;
   bool _busy = false;
@@ -102,27 +101,16 @@ class _LightState extends State<_Light> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(_step, (_) => _tick());
-  }
-
-  void _tick() {
-    if (_shown.value < 1 && _to != null) {
-      _shown.value = (_since.elapsedMilliseconds / _every.inMilliseconds).clamp(0.0, 1.0);
-    }
-    if (!_busy && (!_since.isRunning || _since.elapsed >= _every)) _take();
+    _timer = Timer.periodic(_every, (_) => _take());
   }
 
   Future<void> _take() async {
-    // Paused: a few more to settle, then nothing until it plays or jumps.
+    if (_busy) return;
+    // Paused: two seconds more to settle, then nothing until it plays or jumps.
     final at = widget.player.state.position;
     _still = at == _seen ? _still + 1 : 0;
     _seen = at;
-    if (_still > 12) {
-      _since
-        ..reset()
-        ..start();
-      return;
-    }
+    if (_still > 48) return;
     final source = _source.currentContext?.findRenderObject();
     if (source is! RenderRepaintBoundary) return;
     _busy = true;
@@ -135,9 +123,6 @@ class _LightState extends State<_Light> {
     } catch (_) {
     } finally {
       _busy = false;
-      _since
-        ..reset()
-        ..start();
     }
   }
 
@@ -160,25 +145,22 @@ class _LightState extends State<_Light> {
       frame,
       Offset.zero,
       Paint()
-        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .75)
+        ..color = Color.fromRGBO(0, 0, 0, last == null ? 1 : .6)
         ..colorFilter = _brighter
         ..imageFilter = ui.ImageFilter.blur(sigmaX: 11, sigmaY: 11, tileMode: TileMode.clamp),
     );
     final drawn = recorder.endRecording();
     final image = drawn.toImageSync(_small.width.toInt(), _small.height.toInt());
     drawn.dispose();
-    _from?.dispose();
-    final first = last == null;
-    _from = last;
     _to = image;
-    _shown.value = 0;
-    if (first) setState(() {});
+    _shown.value++;
+    last?.dispose();
+    if (last == null) setState(() {});
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _from?.dispose();
     _to?.dispose();
     _shown.dispose();
     super.dispose();
@@ -246,20 +228,14 @@ class _Flow extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    void draw(ui.Image? i, double opacity) {
-      if (i == null) return;
-      canvas.drawImageRect(
-        i,
-        Rect.fromLTWH(0, 0, i.width.toDouble(), i.height.toDouble()),
-        Offset.zero & size,
-        Paint()
-          ..filterQuality = FilterQuality.medium
-          ..color = Color.fromRGBO(0, 0, 0, opacity),
-      );
-    }
-
-    draw(light._from, 1);
-    draw(light._to, light._shown.value);
+    final i = light._to;
+    if (i == null) return;
+    canvas.drawImageRect(
+      i,
+      Rect.fromLTWH(0, 0, i.width.toDouble(), i.height.toDouble()),
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
   }
 
   @override

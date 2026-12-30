@@ -71,8 +71,9 @@ class _Light extends StatelessWidget {
   final Rect picture;
   final Offset bars;
 
-  /// Only this much of the picture at each edge: from deeper in, bright spots came up in mid-bar.
-  static const _deep = .12;
+  /// Only this much of the picture at each edge, its colour and no shapes: with more, the picture
+  /// could be made out in the bar, upside down (30.12).
+  static const _deep = .03;
 
   /// The video without the file's own bars, stretched over [size].
   Widget _video(Size size) {
@@ -101,8 +102,8 @@ class _Light extends StatelessWidget {
       child: ClipRect(
         child: ImageFiltered(
           imageFilter: ui.ImageFilter.blur(
-            sigmaX: upright ? length * .06 : to.width * .5,
-            sigmaY: upright ? to.height * .5 : length * .06,
+            sigmaX: upright ? length * .09 : to.width * .5,
+            sigmaY: upright ? to.height * .5 : length * .09,
             tileMode: TileMode.clamp,
           ),
           child: Stack(clipBehavior: Clip.none, children: [

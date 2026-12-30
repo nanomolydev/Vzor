@@ -528,7 +528,7 @@ class Torrents extends ChangeNotifier {
       }
       await Future.delayed(const Duration(milliseconds: 500));
       final n = e.torrents[id]?.numPeers ?? 0;
-      if (n > 0) TorrentAuto.status.value = 'Пиров: $n, получаю список файлов…';
+      if (n > 0 && !TorrentAuto._stuck) TorrentAuto.status.value = 'Пиров: $n, получаю список файлов…';
       // Not one peer in 45 s: nothing more comes (the DHT gives peers in 20-45 s from a cold start).
       if (DateTime.now().isAfter(until.subtract(timeout - const Duration(seconds: 45))) && (e.torrents[id]?.numPeers ?? 0) == 0) break;
     }
@@ -823,6 +823,10 @@ class TorrentAuto {
   /// What finding the video is doing now, for the player to show.
   static final status = ValueNotifier<String>('');
 
+  /// Nobody gave a file list for 20 s: said so, instead of counting peers. A VPN that drops torrents
+  /// still "connects" to every address, so the count grew while nothing could come (30.12).
+  static bool _stuck = false;
+
   /// The releases found per title and season (for the quality menu).
   static final _lists = <String, List<TorrentRelease>>{};
 
@@ -975,6 +979,7 @@ class TorrentAuto {
       final got = await tryRelease(known);
       if (got != null) return got;
     }
+    _stuck = false;
     status.value = 'Ищу раздачи…';
     final all = await candidates(media.title, media.year, season);
     if (all.isNotEmpty) status.value = 'Нашлось раздач: ${all.length}, жду пиров…';
@@ -1012,6 +1017,7 @@ class TorrentAuto {
     String? decided;
     var next = 0;
     final joined = Stopwatch()..start();
+    final began = Stopwatch()..start();
     final open = Stopwatch();
     int peersOf(({String url, int stream, String hash}) g) => Torrents.shared.peersOf(g.hash);
     List<({String url, int stream, String hash})> answered() => [for (final g in results.values) if (g != null) g];
@@ -1023,6 +1029,11 @@ class TorrentAuto {
       }
       final got = answered();
       if (got.isNotEmpty && !open.isRunning) open.start();
+      if (got.isEmpty && !_stuck && list.isNotEmpty && began.elapsed.inSeconds >= 20) {
+        _stuck = true;
+        Diag.log('torrent', 'stuck', {'asked': running.length});
+        status.value = 'Раздачи не отвечают: сеть или VPN не пропускает торрент. Жду ещё, но быстрее будет другой плеер';
+      }
       // One that has its files but nobody connected is waited for a little: others may be alive.
       if (got.any((g) => peersOf(g) > 0) || open.elapsed.inSeconds >= 10) break;
       final silent = results.length == running.length;

@@ -7,11 +7,12 @@ import 'package:media_kit_video/media_kit_video.dart' show defaultEnterNativeFul
 import 'package:window_manager/window_manager.dart';
 
 import '../core/diag.dart';
+import '../core/tizen.dart';
 
 /// Computers: the whole Vzor window becomes a small video in the corner of the screen, above every
 /// other window ("picture in picture"); the same button brings it back as it was.
 class FloatWindow {
-  static bool get supported => !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+  static bool get supported => !kIsWeb && !Tizen.on && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
   static final on = ValueNotifier<bool>(false);
   static Rect? _bounds;

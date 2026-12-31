@@ -12,6 +12,7 @@ import 'aligner.dart' show AlignSource;
 import 'chroma.dart';
 import 'diag.dart';
 import 'net.dart' show Net;
+import 'tizen.dart';
 
 class RecognizedTrack {
   final String title;
@@ -114,6 +115,7 @@ class Recognizer extends ChangeNotifier {
 
   /// [_take] s of the film's sound from [moment] on, mono [_rate] Hz; null if it did not come.
   static Future<Int16List?> _capture(AlignSource src, double moment) async {
+    if (Tizen.on) return null; // needs mpv
     final dir = await getTemporaryDirectory();
     final f = File('${dir.path}/vzor-recognize-${DateTime.now().microsecondsSinceEpoch}.pcm');
     final want = _take * _rate * 2;

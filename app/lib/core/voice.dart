@@ -15,6 +15,7 @@ import 'feedback.dart';
 import 'party.dart';
 import 'settings.dart';
 import 'site_relay.dart' show SiteRelay;
+import 'tizen.dart';
 
 /// Voice in a watch-together room: audio goes straight between devices (WebRTC), the room channel
 /// only introduces them. Everyone with voice on connects to everyone else (fine for 2 to 4 people).
@@ -47,6 +48,7 @@ class Voice extends ChangeNotifier {
   static bool available = true;
 
   static Future<void> detect() async {
+    if (Tizen.on) available = false; // no WebRTC in the Samsung build
     if (!Platform.isAndroid) return;
     try {
       available = await const MethodChannel('vzor/app').invokeMethod<bool>('hasVoice') ?? true;

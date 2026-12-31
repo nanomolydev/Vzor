@@ -169,6 +169,25 @@ flutter build macos | windows | linux
 
 </details>
 
+<details>
+<summary><b>Телевизоры Samsung (Tizen)</b></summary>
+
+Нужен телевизор 2021 года или новее (Tizen 6.0+), [flutter-tizen](https://github.com/flutter-tizen/flutter-tizen) 3.50.1, .NET SDK и Tizen SDK с пакетом `IOT-Headed-6.0-NativeAppDevelopment-CLI`. На телевизоре включи режим разработчика (Apps, набери 12345) и впиши адрес компьютера. Приложение подписывается сертификатом Samsung, созданным для этого телевизора (Certificate Manager).
+
+```sh
+cd app
+flutter-tizen pub get
+flutter-tizen build tpk --device-profile tv --release
+sdb connect АДРЕС_ТЕЛЕВИЗОРА
+flutter-tizen install
+```
+
+- Видео играет плеер самого телевизора (`lib/core/tizen_player.dart`), не mpv.
+- Нет: ACDN, TORRENT, загрузок, передачи по Wi-Fi, голоса, сравнения и распознавания звука, сортировки разделов.
+- Mac на Apple Silicon: сборка падает с `unable to load libxcrun`. В файлах `tools/smart-build-interface/plugins/*.xml` внутри Tizen SDK замени `/usr/bin/make` на `/Library/Developer/CommandLineTools/usr/bin/make`.
+
+</details>
+
 ### Участвовать
 
 Vzor открыт, свободен и развивается вместе. Вместо своего форка приходи с pull request'ом: одно приложение, в которое все вкладываются, лучше десятка копий, а всё принятое сразу доходит до пользователей на всех пяти платформах.

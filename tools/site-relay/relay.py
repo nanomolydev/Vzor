@@ -41,6 +41,10 @@ TOKEN = os.environ.get('TOKEN', '')
 TURN_SECRET = os.environ.get('TURN_SECRET', '')
 TURN_TTL = 24 * 3600
 ALLOWED = re.compile(r'^(([a-z0-9-]+\.)*kinogo-films\.vip|challenges\.cloudflare\.com|fpzaiysqbblkdtryqzle\.supabase\.co)$')
+# Emil's own devices only: a second key, in no code or build, also opens the KINOGO player's hosts
+# (its links work only from the address that took the page, so page and video both come this way).
+OWN_TOKEN = os.environ.get('OWN_TOKEN', '')
+OWN_ALLOWED = re.compile(r'^([a-z0-9-]+\.)*kinoton\.cc$')
 IDLE = 120  # seconds a quiet tunnel is kept
 # Tunnels at once from one address. With 48 a single device was refused while opening its home page
 # (28.12), and an operator may put many people behind one address.
@@ -106,10 +110,11 @@ async def handle(cr, cw):
             cw.close()
             return
         m = re.match(r'^connect ([a-z0-9.-]+):443 http/1\.1$', lines[0].lower())
-        if not TOKEN or key != TOKEN or not m:
+        own = bool(OWN_TOKEN) and hmac.compare_digest(key.encode(), OWN_TOKEN.encode())
+        if not own and (not TOKEN or key != TOKEN) or not m:
             return refuse(cw, 'bad')
         host = m.group(1)
-        if not ALLOWED.match(host):
+        if not ALLOWED.match(host) and not (own and OWN_ALLOWED.match(host)):
             return refuse(cw, 'host')
         try:
             sr, sw = await asyncio.wait_for(asyncio.open_connection(host, 443), 15)

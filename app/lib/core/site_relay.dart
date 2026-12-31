@@ -89,7 +89,24 @@ r8+L
   }
 
   /// [host] goes through the relay now.
-  bool routes(String host) => (_active && _in(domains, host)) || (_cloudActive && _in(cloud, host));
+  bool routes(String host) =>
+      (_active && _in(domains, host)) || (_cloudActive && _in(cloud, host)) || (_in(own, host) && _ownKey != null && !_ownDown);
+
+  /// The KINOGO player's hosts, on the owner's devices only: the relay opens them for a key kept in
+  /// relay-own.json next to the app's data, never in the code. Most of its video servers don't
+  /// answer from some networks (31.12: only 360p did), and its links work only from the address
+  /// that took the page, so the page and the video go the same way.
+  static const own = ['kinoton.cc'];
+  static final String? _ownKey = () {
+    try {
+      final j = DiskStore.load('relay-own');
+      return j is Map && j['key'] is String ? j['key'] as String : null;
+    } catch (_) {
+      return null; // tests: no data folder
+    }
+  }();
+  DateTime? _ownFailed;
+  bool get _ownDown => _ownFailed != null && DateTime.now().difference(_ownFailed!) < const Duration(minutes: 5);
 
   /// The site goes through the relay now.
   bool get active => _active;
@@ -333,7 +350,17 @@ r8+L
   /// For a connectionFactory: a socket already tunnelled to [host]:[port] (TLS still to be put on
   /// it by the caller, with the site's own name).
   Future<Socket> connect(String host, int port) async {
-    final r = await _relayPaced();
+    final mine = _in(own, host);
+    final SecureSocket r;
+    try {
+      r = await _relayPaced();
+    } catch (e) {
+      if (mine) {
+        _ownFailed = DateTime.now(); // straight for a while
+        Diag.log('relay', 'own-failed', {'host': host, 'error': '$e'});
+      }
+      rethrow;
+    }
     _quiet(r);
     final done = Completer<void>();
     final head = <int>[];
@@ -361,7 +388,7 @@ r8+L
       if (!done.isCompleted) done.completeError(const SocketException('relay closed'));
       rest.close();
     });
-    r.write('CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\nX-Vzor: $_key\r\n\r\n');
+    r.write('CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\nX-Vzor: ${mine ? _ownKey : _key}\r\n\r\n');
     try {
       await done.future.timeout(const Duration(seconds: 10));
     } catch (_) {

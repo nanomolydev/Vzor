@@ -10,6 +10,7 @@ import 'diag.dart';
 import 'loopback.dart';
 import 'models.dart';
 import 'net.dart';
+import 'site_relay.dart';
 
 /// KINOGO's video, read over connections that are held on to.
 ///
@@ -629,8 +630,12 @@ class _Host {
     final tls = uri.scheme == 'https';
     final own = dialer();
     if (own != null) return own(uri.host, uri.port, tls);
-    final to = (await Dns.lookup(uri.host, v4: true)).first;
-    final s = await Socket.connect(to, uri.port, timeout: limit);
+    final Socket s;
+    if (tls && SiteRelay.shared.routes(uri.host)) {
+      s = await SiteRelay.shared.connect(uri.host, uri.port);
+    } else {
+      s = await Socket.connect((await Dns.lookup(uri.host, v4: true)).first, uri.port, timeout: limit);
+    }
     if (!tls) return s;
     return SecureSocket.secure(s, host: uri.host).timeout(limit, onTimeout: () {
       s.destroy();

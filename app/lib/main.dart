@@ -42,10 +42,12 @@ import 'core/ai_self_check.dart';
 import 'ui/web_player.dart';
 import 'ui/tv_focus.dart';
 import 'ui/widgets.dart';
+import 'core/tizen.dart';
+import 'core/tizen_tabs.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
+  if (!Tizen.on) MediaKit.ensureInitialized(); // a Samsung TV plays with its own player
   // CI's smoke test (.github/workflows/linux-smoke.yml): only a player on this file, nothing else.
   final smoke = Platform.environment['VZOR_SMOKE_VIDEO'];
   if (smoke != null) return runApp(SmokePlayer(smoke));
@@ -102,7 +104,7 @@ Future<void> main(List<String> args) async {
   // Room for a few screens of covers in memory, so scrolling back doesn't load them again.
   PaintingBinding.instance.imageCache
     ..maximumSize = 2000
-    ..maximumSizeBytes = 256 << 20;
+    ..maximumSizeBytes = (Tizen.on ? 96 : 256) << 20; // a TV closes apps that take too much
   final packageInfo = await PackageInfo.fromPlatform();
   final appVersion = '${packageInfo.version}+${packageInfo.buildNumber}';
   WatchParty.appVersion = appVersion;
@@ -186,6 +188,7 @@ class VzorApp extends StatelessWidget {
           textDirection: TextDirection.ltr,
           fit: StackFit.expand,
           children: [
+            if (Tizen.on) const TizenTabsHost(),
             PlayerHost(key: PlayerHost.hostKey, child: NotchStrip(child: child!)),
             const Positioned.fill(child: FocusRing()),
             const Positioned.fill(child: Splash()),
@@ -206,6 +209,9 @@ class RootScreen extends StatefulWidget {
 
 class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   int tab = 0;
+
+  /// The tabs in the menu: no downloads on a Samsung TV.
+  static final shown = [0, 1, 2, if (!Tizen.on) 3, 4];
   final keys = List.generate(5, (_) => GlobalKey<NavigatorState>());
   /// The side rail's own focus zone: a remote's Left at the edge of a screen jumps into it, its
   /// Right jumps back (each tab is a Navigator with a focus scope arrows alone never leave).
@@ -223,7 +229,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     // An invite link (now or one the app was opened with): straight into the room.
     Links.ready((code) => PlayerHost.open(PartyLoader(code: code)));
     TransferServer.shared.addListener(_transfer);
-    TransferServer.shared.start();
+    if (!Tizen.on) TransferServer.shared.start();
     Account.shared.startPeriodicSync();
     Account.shared.syncNow();
     Updater.shared.addListener(_update);
@@ -253,7 +259,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       if (due) Account.shared.syncNow();
       Account.shared.startPeriodicSync();
-      TransferServer.shared.start();
+      if (!Tizen.on) TransferServer.shared.start();
       Updater.shared.check();
     } else if (state == AppLifecycleState.paused) {
       if (due) Account.shared.syncNow();
@@ -346,10 +352,11 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     }
     if (left) {
       // On the open tab's own item, wherever the remote left the rail before.
+      final at = shown.indexOf(tab);
       final items = _rail.traversalDescendants.where((n) => n is! FocusScopeNode).toList()
         ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
-      if (tab < items.length) {
-        items[tab].requestFocus();
+      if (at >= 0 && at < items.length) {
+        items[at].requestFocus();
       } else {
         _rail.requestFocus();
         if (_rail.focusedChild == null) _rail.nextFocus();
@@ -367,7 +374,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   /// Back on the home screen: nothing to go back to, so a second press leaves the app (it did
   /// nothing, and only the Home button got out; 27.12). Downloads go on.
   void _leave() {
-    if (!Platform.isAndroid) return;
+    if (!Tizen.remote) return;
     final at = _backAt;
     if (at != null && DateTime.now().difference(at) < const Duration(seconds: 3)) {
       _backAt = null;
@@ -495,7 +502,10 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
             ),
           ),
         ),
-      if (_bgVerification != null)
+      if (_bgVerification != null && Tizen.on)
+        // Seen on a TV: its browser may want an answer from whoever holds the remote.
+        Positioned.fill(child: TvVerification(v: _bgVerification!)),
+      if (_bgVerification != null && !Tizen.on)
         Positioned(
           left: 0, top: 0,
           child: SizedBox(
@@ -511,6 +521,9 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        // The site's check over the whole TV: Back gives it up.
+        final check = _bgVerification;
+        if (Tizen.on && check != null) return check.finish(null);
         final nav = keys[tab].currentState;
         if (nav != null && await nav.maybePop()) return;
         if (tab != 0) return setState(() => tab = 0);
@@ -541,15 +554,15 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
                       data: Theme.of(context).copyWith(focusColor: AppColors.accent.withValues(alpha: 0.3)),
                       child: NavigationRail(
                       backgroundColor: const Color(0xFF141416),
-                      selectedIndex: tab,
-                      onDestinationSelected: select,
+                      selectedIndex: shown.indexOf(tab),
+                      onDestinationSelected: (i) => select(shown[i]),
                       labelType: NavigationRailLabelType.all,
                       indicatorColor: Colors.transparent,
                       selectedIconTheme: const IconThemeData(color: AppColors.accent),
                       selectedLabelTextStyle: const TextStyle(color: AppColors.accent, fontSize: 12),
                       unselectedLabelTextStyle: const TextStyle(color: AppColors.secondary, fontSize: 12),
                       destinations: [
-                        for (var i = 0; i < dest.length; i++)
+                        for (final i in shown)
                           NavigationRailDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: Text(dest[i].$3)),
                       ],
                     ),
@@ -569,10 +582,10 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
               : Scaffold(
                   body: body,
                   bottomNavigationBar: NavigationBar(
-                    selectedIndex: tab,
-                    onDestinationSelected: select,
+                    selectedIndex: shown.indexOf(tab),
+                    onDestinationSelected: (i) => select(shown[i]),
                     destinations: [
-                      for (var i = 0; i < dest.length; i++)
+                      for (final i in shown)
                         NavigationDestination(icon: icon(i, false), selectedIcon: icon(i, true), label: dest[i].$3),
                     ],
                   ),

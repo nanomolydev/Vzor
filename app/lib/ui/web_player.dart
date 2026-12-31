@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/models.dart';
 import '../core/site.dart';
+import 'widgets.dart' show AppColors;
 
 /// A site player (ACDN, trailer…) opened as is, the way the website shows it.
 class WebPlayerScreen extends StatelessWidget {
@@ -92,4 +94,52 @@ class _VerificationScreenState extends State<VerificationScreen> {
       onLoadStop: (c, _) => _check(c),
     );
   }
+}
+
+/// The same check on a Samsung TV, on the whole screen: the TV's browser gets the remote's keys.
+class TvVerification extends StatefulWidget {
+  const TvVerification({super.key, required this.v});
+  final Verification v;
+
+  @override
+  State<TvVerification> createState() => _TvVerificationState();
+}
+
+class _TvVerificationState extends State<TvVerification> {
+  final _web = FocusScopeNode(debugLabel: 'check');
+
+  /// Not left over the app for good when the check doesn't pass.
+  late final Timer _giveUp;
+
+  @override
+  void initState() {
+    super.initState();
+    _giveUp = Timer(const Duration(minutes: 3), () => widget.v.finish(null));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _web.requestFocus();
+      if (_web.focusedChild == null) _web.nextFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _giveUp.cancel();
+    _web.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: AppColors.bg,
+        child: Column(children: [
+          const Padding(
+            padding: EdgeInsets.all(20),
+            child: Text('Сайт проверяет, что ты не робот. Обычно это проходит само за несколько секунд.\n'
+                'Если просит отметку, выбери её стрелками и нажми ОК. «Назад» закроет проверку.',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 16)),
+          ),
+          Expanded(child: FocusScope(node: _web, child: VerificationScreen(v: widget.v))),
+        ]),
+      );
 }

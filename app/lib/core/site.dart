@@ -14,6 +14,8 @@ import 'net.dart';
 import 'site_relay.dart';
 import 'parser.dart';
 import 'posters.dart';
+import 'tizen.dart';
+import 'tizen_tabs.dart';
 
 /// A Cloudflare check the user has to pass in a visible browser.
 class Verification {
@@ -35,8 +37,15 @@ class SiteClient {
   static const base = 'https://kinogo-films.vip';
 
   /// In-app web views (flutter_inappwebview) exist on all targets except Linux; there the site's
-  /// pages go through vzor-web ([LinuxWeb]).
-  static bool get hasWebView => !kIsWeb && !Platform.isLinux;
+  /// pages go through vzor-web ([LinuxWeb]). Samsung TVs have them too, but only on the screen
+  /// ([TizenTabs]).
+  static bool get hasWebView => !kIsWeb && (Tizen.on || !Platform.isLinux);
+
+  /// A web view with no place on the screen (ACDN lives in one).
+  static bool get hasHiddenWebView => hasWebView && !Tizen.on;
+
+  /// The site sorts by a cookie, and a Samsung TV's web view lets the app set none.
+  static bool get canSort => hasWebView && !Tizen.on;
 
   final verification = ValueNotifier<Verification?>(null);
 
@@ -52,7 +61,7 @@ class SiteClient {
   final _idle = <_Loader>[];
   final _waiters = Queue<Completer<_Loader>>();
   int _created = 0;
-  static const _poolSize = 3;
+  static final _poolSize = Tizen.on ? 2 : 3;
 
   /// Loads of the title a person has just opened: they go before the home screen's rows and
   /// covers. In one line with those a title waited for up to 15 of them, half a minute on a weak
@@ -310,7 +319,7 @@ class SiteClient {
   /// thousand rated on KinoPoisk ([SectionPages] reads on when that leaves little).
   Future<PageData> category(String path, int n, {SiteSort sort = SiteSort.date}) async {
     final url = '$base$path${n > 1 ? 'page/$n/' : ''}';
-    if (sort == SiteSort.date || !hasWebView) return page(url);
+    if (sort == SiteSort.date || !canSort) return page(url);
     final r = await _sorted(url, sort);
     if (!sort.byRating) return r;
     return PageData(cards: [for (final c in r.cards) if (c.kpVotes >= 1000) c], carousel: const [], next: r.next);
@@ -364,11 +373,32 @@ class SiteClient {
 class _Loader {
   HeadlessInAppWebView? _view;
   InAppWebViewController? _web;
+
+  /// A script's answer. A TV's view with no page yet may never give one.
+  Future<dynamic> _js(String source) {
+    final r = _web!.evaluateJavascript(source: source);
+    return Tizen.on ? r.timeout(const Duration(seconds: 6)) : r;
+  }
   Completer<void>? _loaded;
   String? userAgent;
 
   Future<void> start() async {
     final ready = Completer<void>();
+    if (Tizen.on) {
+      TizenTabs.open(
+        onCreated: (c) async {
+          _web = c;
+          if (!ready.isCompleted) ready.complete();
+          try {
+            final ua = await InAppWebViewController.getDefaultUserAgent();
+            if (ua.isNotEmpty) userAgent = SiteClient.shared.userAgent = ua;
+          } catch (_) {}
+        },
+        onLoadStop: _stopped,
+        onError: _failed,
+      );
+      return ready.future.timeout(const Duration(seconds: 20));
+    }
     _view = HeadlessInAppWebView(
       initialSettings: InAppWebViewSettings(
         contentBlockers: Platform.isWindows ? null : SiteClient.blockers,
@@ -382,24 +412,28 @@ class _Loader {
         } catch (_) {}
         if (!ready.isCompleted) ready.complete();
       },
-      onLoadStop: (c, url) {
-        // The end of the page before (a tab is reused at once) is not the end of this one: it
-        // gave the last page's text for a film's page ("no video for this film").
-        final was = _before, now = url?.toString();
-        if (was != null && now != null && _sameUrl(now, was) && !_sameUrl(now, _asked ?? '')) return;
-        final l = _loaded;
-        if (l != null && !l.isCompleted) l.complete();
-      },
-      onReceivedError: (c, req, err) {
-        if (req.isForMainFrame != true) return;
-        // A load called off by the next one (-999): the next one goes on.
-        if (err.type == WebResourceErrorType.CANCELLED || err.description.contains('-999')) return;
-        final l = _loaded;
-        if (l != null && !l.isCompleted) l.completeError(SiteError(err.description));
-      },
+      onLoadStop: _stopped,
+      onReceivedError: _failed,
     );
     await _view!.run();
     await ready.future.timeout(const Duration(seconds: 20));
+  }
+
+  void _stopped(InAppWebViewController c, WebUri? url) {
+    // The end of the page before (a tab is reused at once) is not the end of this one: it
+    // gave the last page's text for a film's page ("no video for this film").
+    final was = _before, now = url?.toString();
+    if (was != null && now != null && _sameUrl(now, was) && !_sameUrl(now, _asked ?? '')) return;
+    final l = _loaded;
+    if (l != null && !l.isCompleted) l.complete();
+  }
+
+  void _failed(InAppWebViewController c, WebResourceRequest req, WebResourceError err) {
+    if (req.isForMainFrame != true) return;
+    // A load called off by the next one (-999): the next one goes on.
+    if (err.type == WebResourceErrorType.CANCELLED || err.description.contains('-999')) return;
+    final l = _loaded;
+    if (l != null && !l.isCompleted) l.completeError(SiteError(err.description));
   }
 
   String? _asked, _before;
@@ -409,7 +443,7 @@ class _Loader {
     _asked = url;
     // Marked: two searches differ only in the query, and the one before was taken for this one.
     try {
-      await _web!.evaluateJavascript(source: 'window.__vzorOld = 1');
+      await _js('window.__vzorOld = 1');
     } catch (_) {}
     _loaded = Completer();
     var loaded = _loaded!;
@@ -436,7 +470,7 @@ class _Loader {
         continue;
       }
       try {
-        final state = await _web!.evaluateJavascript(source: '(window.__vzorOld ? "loading" : document.readyState) + "|" + location.href');
+        final state = await _js('(window.__vzorOld ? "loading" : document.readyState) + "|" + location.href');
         final parts = '$state'.split('|');
         ready = parts.first != 'loading' && parts.length > 1 && parts[1] != 'about:blank' && _sameUrl(parts[1], url);
       } catch (_) {}
@@ -448,7 +482,7 @@ class _Loader {
   /// The view still holds the page before the one asked for.
   Future<bool> _old() async {
     try {
-      return await _web!.evaluateJavascript(source: 'window.__vzorOld ? "old" : "new"') == 'old';
+      return await _js('window.__vzorOld ? "old" : "new"') == 'old';
     } catch (_) {
       return false;
     }
@@ -461,7 +495,7 @@ class _Loader {
   }
 
   Future<String> html() async {
-    final r = await _web!.evaluateJavascript(source: 'document.documentElement.outerHTML');
+    final r = await _js('document.documentElement.outerHTML');
     return r is String ? r : '';
   }
 }

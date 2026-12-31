@@ -12,6 +12,7 @@ import '../core/posters.dart';
 import '../core/settings.dart';
 import '../core/site.dart';
 import 'detail.dart';
+import '../core/tizen.dart';
 
 class AppColors {
   static const bg = Color(0xFF0D0D0F);
@@ -608,6 +609,10 @@ class Orientation2 {
   /// (phones start upright). Some set-top boxes claim a touchscreen and no TV mode, and were
   /// locked upright on the TV (18.12).
   static Future<void> detect() async {
+    if (Tizen.on) {
+      tv = true;
+      return;
+    }
     if (!Platform.isAndroid) return;
     var native = false;
     try {
@@ -656,7 +661,7 @@ class _SectionScreenState extends State<SectionScreen> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
-          if (SiteClient.hasWebView)
+          if (SiteClient.canSort)
             PopupMenuButton<SiteSort>(
               tooltip: 'Сортировка',
               initialValue: sort,

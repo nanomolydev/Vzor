@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/diag.dart';
 import '../core/settings.dart';
+import '../core/tizen.dart';
 
 /// The empty bars around the picture lit with its own colours: the blurred edge of
 /// the video, so that each place goes on with the colour next to it. Computers only. Black bars
@@ -26,7 +27,7 @@ class Glow extends StatelessWidget {
   final FileBars bars;
   final BoxFit fit;
 
-  static final supported = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  static final supported = !Tizen.on && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
   /// This computer can't keep up with the video itself: no extra work for it.
   static final tooSlow = ValueNotifier(false);

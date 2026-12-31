@@ -9,6 +9,7 @@ import 'align_math.dart';
 import 'diag.dart';
 import 'library.dart' show DiskStore;
 import 'media_proxy.dart';
+import 'tizen.dart';
 
 /// One stream to compare: its link and the headers it plays with.
 class AlignSource {
@@ -158,6 +159,7 @@ class Aligner {
   /// as fast as the stream downloads) and the loudness is counted here. Not from ffmpeg's log: mpv
   /// gives ffmpeg's messages to the first player of the app only, never to these.
   static Future<List<double>> _loudness(AlignSource s, double from, double secs) async {
+    if (Tizen.on) return const []; // needs mpv
     final p = Player(configuration: const PlayerConfiguration(title: 'Vzor align'));
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/vzor-align-${DateTime.now().microsecondsSinceEpoch}-${_n++}.wav');

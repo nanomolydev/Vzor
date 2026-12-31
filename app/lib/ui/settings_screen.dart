@@ -24,6 +24,7 @@ import '../core/party.dart';
 import 'widgets.dart';
 import '../main.dart' show restartForPatch;
 import '../core/build_info.dart';
+import '../core/tizen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -286,7 +287,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   items: [
                     const DropdownMenuItem(value: null, child: Text('Авто')),
                     const DropdownMenuItem(value: Provider.collaps, child: Text('CCDN')),
-                    const DropdownMenuItem(value: Provider.alloha, child: Text('ACDN')),
+                    if (!Tizen.on) const DropdownMenuItem(value: Provider.alloha, child: Text('ACDN')),
                     const DropdownMenuItem(value: Provider.kinoton, child: Text('KINOGO')),
                     const DropdownMenuItem(value: Provider.veon, child: Text('VEON')),
                     if (Torrents.supported) const DropdownMenuItem(value: Provider.torrent, child: Text('TORRENT')),
@@ -368,7 +369,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ]),
             if (Voice.available) _section('Голос в комнате', const [Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: VoiceSettings())]),
-            _section('Передача видео', [
+            if (!Tizen.on) _section('Передача видео', [
               ListTile(
                 leading: _icon(CupertinoIcons.device_phone_portrait, Colors.indigo),
                 title: const Text('Имя устройства'),

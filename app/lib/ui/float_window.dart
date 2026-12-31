@@ -69,6 +69,8 @@ class FloatWindow {
     if (!await _whole('leave')) await defaultExitNativeFullscreen();
   }
 
+  static void closeWindow() => _whole('close');
+  static void minimizeWindow() => _whole('minimize');
   static void switchFull() => whole.value > 0 ? leaveFull() : enterFull();
 
   static Future<void> playerOpen(bool open) async {
@@ -135,6 +137,50 @@ class FloatWindow {
   }
 }
 
+/// The window's three buttons where the Mac's own full screen of the app has none: close, minimize,
+/// leave the full screen. Their signs show under the pointer, as the system's do.
+class MacLights extends StatefulWidget {
+  const MacLights({super.key});
+
+  @override
+  State<MacLights> createState() => _MacLightsState();
+}
+
+class _MacLightsState extends State<MacLights> {
+  bool _over = false;
+
+  Widget _light(String label, Color color, IconData sign, VoidCallback tap) => Semantics(
+        button: true,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: tap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: _over ? Icon(sign, size: 10, color: Colors.black87) : null,
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+        // Not opaque: the player under it must not think the pointer left, or its buttons go.
+        opaque: false,
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _light('Закрыть', const Color(0xFFFF5F57), Icons.close, FloatWindow.closeWindow),
+          _light('Свернуть в Dock', const Color(0xFFFEBC2E), Icons.remove, FloatWindow.minimizeWindow),
+          _light('Выйти из полного экрана', const Color(0xFF28C840), Icons.close_fullscreen, () => (FloatWindow.onToggle ?? FloatWindow.switchFull)()),
+        ]),
+      );
+}
+
 /// The app (not the player) kept below the camera notch in the Mac's whole-screen window.
 class NotchStrip extends StatelessWidget {
   const NotchStrip({super.key, required this.child});
@@ -155,17 +201,7 @@ class NotchStrip extends StatelessWidget {
               left: 12,
               top: 0,
               height: strip,
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  onTap: FloatWindow.leaveFull,
-                  child: Semantics(
-                    button: true,
-                    label: 'Выйти из полного экрана',
-                    child: const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Icon(Icons.fullscreen_exit, size: 20)),
-                  ),
-                ),
-              ),
+              child: const MacLights(),
             ),
         ]),
       ),

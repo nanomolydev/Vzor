@@ -69,18 +69,13 @@ class _Option {
 }
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.media, required this.episodes, required this.start, this.party, this.picked, this.torrentDub});
+  const PlayerScreen({super.key, required this.media, required this.episodes, required this.start, this.party});
   final MediaItem media;
   final List<Episode> episodes;
   final int start;
 
   /// Joined a room: start where the room is, not where this device stopped.
   final PartyState? party;
-
-  /// The quality chosen by hand before the film was opened, and the torrent dub: the line's speed
-  /// doesn't move them, as with a pick in the player's own menu.
-  final int? picked;
-  final String? torrentDub;
 
   /// The self-check (AutoTest) works the player on screen through these.
   static _PlayerScreenState? _test;
@@ -1841,10 +1836,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       preferred = saved.provider ?? preferred;
       savedDub = saved.dub;
     }
-    if (widget.picked != null) {
-      _acdnPicked = _kinotonPicked = true;
-      if (preferred == Provider.torrent) _torrentQ = widget.picked;
-    }
     if (AutoTest.provider != null) preferred = AutoTest.provider;
     // Streams with several voices in one file (CCDN): switch to the remembered one when it shows up.
     subs.add(player.stream.tracks.listen((_) {
@@ -2764,7 +2755,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           TorrentAuto.status.addListener(say);
           final ({String url, int stream, String hash}) t;
           try {
-            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ ?? (preferredHeight == 1080 ? null : preferredHeight), dub: widget.torrentDub, line: _slowLine,
+            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ ?? (preferredHeight == 1080 ? null : preferredHeight), line: _slowLine,
                 gone: () => !mounted || ep != episode || current != o);
           } finally {
             TorrentAuto.status.removeListener(say);
@@ -3655,6 +3646,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  /// The pointer is by the buttons (the top or the bottom of the picture): they stay longer, or they
+  /// went from under it while one was being aimed at.
+  bool _atButtons = false;
+  void _hovered(PointerHoverEvent e) {
+    final at = e.position.dy < 130 || e.position.dy > MediaQuery.sizeOf(context).height - 110;
+    if (at != _atButtons) setState(() => _atButtons = at);
+  }
+
   List<Widget> _topBar() {
     final o = current;
     // Portrait phone: no room for everything, so smaller buttons and the episode arrows go
@@ -3668,6 +3667,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           )
         : null;
     return [
+      if (Platform.isMacOS)
+        ValueListenableBuilder<double>(
+          valueListenable: FloatWindow.whole,
+          builder: (_, strip, _) => strip > 0 ? const Padding(padding: EdgeInsets.only(right: 8), child: MacLights()) : const SizedBox.shrink(),
+        ),
       IconButton(style: dense, tooltip: 'Свернуть', icon: const Icon(CupertinoIcons.chevron_down, color: Colors.white), onPressed: PlayerHost.minimize),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -3856,6 +3860,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
       // The pointer goes away with the controls (3 s without moving) and comes back on a move.
       hideMouseOnControlsRemoval: true,
+      controlsHoverDuration: Duration(seconds: _atButtons ? 10 : 3),
     );
     return Scaffold(
       backgroundColor: Colors.black,
@@ -3879,6 +3884,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: FloatDrag(
                   child: Listener(
                     behavior: HitTestBehavior.translucent,
+                    onPointerHover: FloatWindow.supported ? _hovered : null,
                     onPointerDown: _pinchDown,
                     onPointerMove: _pinchMove,
                     onPointerUp: _pinchUp,

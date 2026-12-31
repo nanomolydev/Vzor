@@ -28,6 +28,15 @@ class MainFlutterWindow: NSWindow {
         result(self.enterWhole())
       case "leave":
         result(self.leaveWhole())
+      case "close":
+        result(true)
+        self.leaveWhole()
+        self.performClose(nil)
+      case "minimize":
+        result(true)
+        // As an ordinary window, for the Dock to be there; back from it whole again.
+        self.minimized = self.leaveWhole(quiet: true)
+        self.miniaturize(nil)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -35,7 +44,7 @@ class MainFlutterWindow: NSWindow {
     self.channel = channel
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self = self, self.before != nil, let screen = self.screen else { return }
-      self.setFrame(screen.frame, display: true)
+      self.setFrame(Self.cover(screen), display: true)
       self.tell()
     }
     // The system's full screen all the same (macOS brings it back at launch): out of it and into ours.
@@ -50,10 +59,23 @@ class MainFlutterWindow: NSWindow {
       DispatchQueue.main.async { _ = self.enterWhole() }
     }
 
+    NotificationCenter.default.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: self, queue: .main) { [weak self] _ in
+      guard let self = self, self.minimized else { return }
+      self.minimized = false
+      if !self.enterWhole() { self.tell() }
+    }
+
     super.awakeFromNib()
   }
 
   private var converting = false
+  private var minimized = false
+
+  /// The screen and a point above it: pushed to the very top, the pointer counted as outside the
+  /// window, and the player's buttons and the pointer came and went.
+  private static func cover(_ s: NSScreen) -> NSRect {
+    NSRect(x: s.frame.minX, y: s.frame.minY, width: s.frame.width, height: s.frame.height + 1)
+  }
 
   private func leaveSystem() {
     if styleMask.contains(.fullScreen) { super.toggleFullScreen(nil) }
@@ -84,7 +106,7 @@ class MainFlutterWindow: NSWindow {
     bars()
     styleMask.remove(.titled)
     hasShadow = false
-    setFrame(screen.frame, display: true)
+    setFrame(Self.cover(screen), display: true)
     makeKeyAndOrderFront(nil)
     makeFirstResponder(focused)
     tell()
@@ -92,7 +114,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   @discardableResult
-  private func leaveWhole() -> Bool {
+  private func leaveWhole(quiet: Bool = false) -> Bool {
     guard let was = before else { return false }
     let focused = firstResponder
     before = nil
@@ -102,7 +124,7 @@ class MainFlutterWindow: NSWindow {
     setFrame(was.frame, display: true)
     makeKeyAndOrderFront(nil)
     makeFirstResponder(focused)
-    tell()
+    if !quiet { tell() }
     return true
   }
 

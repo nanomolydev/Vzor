@@ -1,0 +1,71 @@
+# The Samsung TV app (Tizen 6.0+, app/tizen): a .tpk with a throwaway signature, as a check that it
+# builds. A real TV takes only one signed with a Samsung certificate made for it, so the .tpk is
+# signed again before it is installed. Nothing is published.
+# Run: push the "samsung" branch, or gh workflow run tizen-test.yml [-f ref=branch]
+name: Samsung TV test build
+
+on:
+  push:
+    branches: [samsung]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit (empty: the one picked above)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tizen-test
+  cancel-in-progress: true
+
+env:
+  FLUTTER_TIZEN: 3.50.1-tizen.1.0.2
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.inputs.ref }}' }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - name: Tizen SDK
+        run: |
+          sudo add-apt-repository -y ppa:deadsnakes/ppa
+          sudo apt-get update -q
+          sudo apt-get install -yq libncurses5 python3.8 libpython3.8 gettext \
+            libkf5itemmodels5 libkf5kiowidgets5 libkchart2 dbus-x11 gnome-keyring >/dev/null
+          curl -fsSL --retry 3 https://download.tizen.org/sdk/Installer/tizen-sdk_10.0/web-cli_Tizen_SDK_10.0_ubuntu-64.bin -o /tmp/install.bin
+          chmod a+x /tmp/install.bin
+          /tmp/install.bin --accept-license $HOME/tizen-studio
+          $HOME/tizen-studio/package-manager/package-manager-cli.bin install \
+            NativeToolchain-Gcc-9.2 IOT-Headed-6.0-NativeAppDevelopment-CLI
+      - name: Throwaway certificate
+        run: |
+          export PATH=$PATH:$HOME/tizen-studio/tools/ide/bin
+          dbus-run-session -- bash -c "
+          echo tizen | gnome-keyring-daemon --unlock &&
+          tizen certificate -a tizen -p tizen -f tizen &&
+          tizen security-profiles add -n tizen -a $HOME/tizen-studio-data/keystore/author/tizen.p12 -p tizen"
+      - name: flutter-tizen
+        run: |
+          git clone -q --depth 1 -b "$FLUTTER_TIZEN" https://github.com/flutter-tizen/flutter-tizen.git $HOME/flutter-tizen
+          echo "$HOME/flutter-tizen/bin" >> $GITHUB_PATH
+          $HOME/flutter-tizen/bin/flutter-tizen doctor -v
+      - name: Build
+        working-directory: app
+        run: |
+          flutter-tizen pub get
+          dbus-run-session -- bash -c "
+          echo tizen | gnome-keyring-daemon --unlock &&
+          flutter-tizen build tpk --device-profile tv --release"
+          find build/tizen -name '*.tpk' -exec ls -la {} +
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vzor-samsung-tv
+          path: app/build/tizen/tpk/*.tpk
+          if-no-files-found: error

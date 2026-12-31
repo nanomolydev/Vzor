@@ -330,6 +330,8 @@ class _Dlna extends _Remote {
   /// Where a joined stream begins in the film: the set counts from its own zero.
   Duration _from = Duration.zero;
   String? _list;
+  DateTime _loaded = DateTime.now();
+  static const _stuck = 'Телевизор долго не начинает видео. Попробуй другой плеер.';
 
   Future<String> _call(String service, String action, [Map<String, String> args = const {}]) async {
     final to = service == 'AVTransport' ? c.device.av! : c.device.volume!;
@@ -365,6 +367,7 @@ class _Dlna extends _Remote {
         'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1">'
         '<dc:title>${_xml(c.film.title)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class>'
         '<res protocolInfo="http-get:*:${f.mime}:${CastServer.dlna(seek: seek)}">${_xml(url)}</res></item></DIDL-Lite>';
+    _loaded = DateTime.now();
     // Some sets take no new film while one plays.
     await _call('AVTransport', 'Stop').then((_) {}, onError: (Object _) {});
     await _call('AVTransport', 'SetAVTransportURI', {'CurrentURI': url, 'CurrentURIMetaData': about});
@@ -405,6 +408,12 @@ class _Dlna extends _Remote {
     final pos = _parse(_tag(where, 'RelTime')), len = _parse(_tag(where, 'TrackDuration'));
     final stopped = state == 'STOPPED' || state == 'NO_MEDIA_PRESENT';
     if (stopped && c._began && c.duration > Duration.zero && c.position > c.duration - const Duration(seconds: 60)) c.ended = true;
+    // Some sets never say they can't play a film: they go on "loading" it.
+    if (c._began) {
+      if (c.error == _stuck) c.error = null;
+    } else if (state == 'TRANSITIONING' && DateTime.now().difference(_loaded) > const Duration(seconds: 45)) {
+      c.error = _stuck;
+    }
     if (stopped && !c._began && !c._server.asked) c.error = 'Телевизор не взял видео. Выбери другой плеер и попробуй снова.';
     c
       ..playing = state == 'PLAYING'

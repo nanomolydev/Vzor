@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
 import 'diag.dart';
+import 'fmp4_ts.dart';
 
 enum CastFormat {
   hls('application/x-mpegurl', 'm3u8'),
@@ -224,10 +226,18 @@ class CastServer {
     if (req.method == 'HEAD') return res.close();
     final pieces = await joinable(list);
     if (pieces == null) throw const FormatException('not joinable');
+    final head = _heads[list];
+    // A new one for every answer: it counts its packets from the first.
+    final made = head == null ? null : Fmp4Ts.of(head);
     var t = Duration.zero;
     for (final (len, url) in pieces) {
       t += len;
       if (t <= from) continue;
+      if (made != null) {
+        res.add(made.piece(await _whole(url)));
+        await res.flush(); // no further ahead than the TV takes
+        continue;
+      }
       final up = await _get(Uri.parse(url));
       if (up.statusCode != 200) throw HttpException('${up.statusCode}');
       await res.addStream(up);
@@ -235,8 +245,27 @@ class CastServer {
     await res.close();
   }
 
-  /// The pieces of [list] when they make one file put together (MPEG-TS with the sound inside), of its
-  /// best quality; null when they don't.
+  /// A piece as a whole; a failed one is asked for again, as the TV can't.
+  Future<Uint8List> _whole(String url) async {
+    for (var tries = 1;; tries++) {
+      try {
+        final r = await _get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+        if (r.statusCode != 200) throw HttpException('${r.statusCode}');
+        final out = BytesBuilder(copy: false);
+        await r.timeout(const Duration(seconds: 20)).forEach(out.add);
+        return out.takeBytes();
+      } catch (_) {
+        if (tries == 4) rethrow;
+        await Future<void>.delayed(Duration(seconds: tries));
+      }
+    }
+  }
+
+  /// The header pieces of the lists whose pieces are MP4 (see [Fmp4Ts]).
+  final _heads = <String, Uint8List>{};
+
+  /// The pieces of [list] when they make one file put together (MPEG-TS with the sound inside, or MP4
+  /// that is made into it), of its best quality; null when they don't.
   Future<List<(Duration, String)>?> joinable(String list) async {
     var at = Uri.parse(list);
     Future<String> read() async {
@@ -251,6 +280,12 @@ class CastServer {
       if (best == null) return null;
       at = at.resolve(best);
       text = await read();
+    }
+    final head = RegExp(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"').allMatches(text).map((m) => m.group(1)!).toSet();
+    if (head.length == 1 && !text.contains('BYTERANGE')) {
+      final init = _heads[list] ??= await _whole('${at.resolve(head.first)}');
+      if (Fmp4Ts.of(init) == null) return null;
+      text = text.replaceAll(RegExp(r'#EXT-X-MAP:[^\n]*'), '');
     }
     return piecesOf(text, at);
   }

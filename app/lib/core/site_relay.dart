@@ -362,7 +362,7 @@ r8+L
     var dropped = false;
     Socket? s;
     Future<Socket> go() async {
-      final raw = s = await connect(uri.host, uri.port);
+      final raw = s = await connect(uri.host, uri.port == 0 ? 443 : uri.port);
       if (dropped) raw.destroy();
       return SecureSocket.secure(raw, host: uri.host).timeout(const Duration(seconds: 10), onTimeout: () {
         raw.destroy();
@@ -551,9 +551,10 @@ class RelayHttpOverrides extends HttpOverrides {
     // proxy, so every picture past the sixth hung for good (01.01.2027).
     c.findProxy = (_) => 'DIRECT';
     c.connectionFactory = (uri, _, _) async {
-      if (uri.scheme != 'https') return Socket.startConnect(uri.host, uri.port);
+      // A WebSocket's address comes here with port 0.
+      if (uri.scheme != 'https') return Socket.startConnect(uri.host, uri.port == 0 ? 80 : uri.port);
       if (SiteRelay.shared.routes(uri.host)) return SiteRelay.shared.open(uri);
-      return SecureSocket.startConnect(uri.host, uri.port, context: context);
+      return SecureSocket.startConnect(uri.host, uri.port == 0 ? 443 : uri.port, context: context);
     };
     // Kept-alive connections instead of one per image (each a tunnel while the relay is on).
     c.maxConnectionsPerHost = 6;

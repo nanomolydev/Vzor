@@ -15,6 +15,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export HOME=/Users/emil
 unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY all_proxy ALL_PROXY
+# The Mac's own gh wrapper (a function from BASH_ENV) isn't written for "set -eu": called without it.
+if declare -F gh >/dev/null; then eval "_$(declare -f gh)"; gh() { ( set +eu; _gh "$@" ); }; fi
 REPO=nanomolydev/Vzor
 T0=$(date +%s)
 # Uploads from here break off now and then: a few tries each.

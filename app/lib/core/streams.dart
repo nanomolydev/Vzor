@@ -11,6 +11,42 @@ import 'torrents.dart';
 import 'models.dart';
 import 'net.dart';
 
+/// The subtitles players name beside a video.
+class SubsList {
+  /// CCDN: `[{"url": "…vtt", "name": "Рус. полные"}, …]`.
+  static List<Subs> ccdn(Object? list) => _named([
+        if (list is List)
+          for (final x in list)
+            if (x is Map && '${x['url'] ?? ''}'.startsWith('http')) (name: '${x['name'] ?? ''}'.trim(), url: '${x['url']}'),
+      ]);
+
+  /// KINOGO: `[rus]https://…srt,[eng]https://…srt`.
+  static List<Subs> tagged(Object? text) => _named([
+        if (text is String)
+          for (final m in RegExp(r'\[([^\]]+)\](https?://[^,\s]+)').allMatches(text))
+            (name: _languages[m.group(1)!.toLowerCase()] ?? m.group(1)!.trim(), url: m.group(2)!),
+      ]);
+
+  static const _languages = {
+    'rus': 'Русские', 'ru': 'Русские', 'eng': 'Английские', 'en': 'Английские', 'ukr': 'Украинские', 'uk': 'Украинские',
+    'kaz': 'Казахские', 'jpn': 'Японские', 'kor': 'Корейские', 'ger': 'Немецкие', 'deu': 'Немецкие',
+    'fre': 'Французские', 'fra': 'Французские', 'spa': 'Испанские', 'ita': 'Итальянские', 'chi': 'Китайские', 'tur': 'Турецкие',
+  };
+
+  /// Same names get a number, so each can be picked.
+  static List<Subs> _named(List<Subs> all) {
+    final seen = <String, int>{};
+    return [
+      for (final s in all)
+        () {
+          final name = s.name.isEmpty ? 'Субтитры' : s.name;
+          final n = seen[name] = (seen[name] ?? 0) + 1;
+          return (name: n > 1 ? '$name $n' : name, url: s.url);
+        }(),
+    ];
+  }
+}
+
 class Text2 {
   /// The balanced `{...}` / `[...]` that follows [key], skipping brackets inside double-quoted strings.
   static String? block(String s, String key, String open, String close) {
@@ -208,6 +244,7 @@ class CollapsClient {
                   dash: (e['dash'] as String?).let((d) => _withToken(d, token)),
                   download: (e['download'] as String?).let((d) => downloadWithToken(d, token)),
                   audioNames: audio,
+                  subs: SubsList.ccdn(e['cc']),
                 )
               ],
             ));
@@ -229,6 +266,10 @@ class CollapsClient {
       } catch (_) {}
     }
     final title = Text2.first(r'title:\s*"([^"]*)"', call);
+    Object? cc;
+    try {
+      cc = jsonDecode(Text2.block(src, 'cc:', '[', ']') ?? '[]');
+    } catch (_) {}
     return [
       Episode(season: 0, number: '1', title: title == null ? '' : Text2.unescapeJSON(title), sources: [
         EpisodeSource(
@@ -238,6 +279,7 @@ class CollapsClient {
           dash: dash == null ? null : _withToken(Text2.unescapeJSON(dash), token),
           download: Text2.first(r'download:\s*"([^"]+)"', page).let((d) => downloadWithToken(Text2.unescapeJSON(d), token)),
           audioNames: audio,
+          subs: SubsList.ccdn(cc),
         )
       ])
     ];
@@ -521,7 +563,7 @@ class KinotonClient {
         variants.add(StreamVariant(height: h, hls: hls, mp4: urls.where((u) => !u.contains('.m3u8')).firstOrNull));
       }
       variants.sort((a, b) => b.height.compareTo(a.height));
-      if (variants.isNotEmpty) out.add(Dub(name: name, variants: variants, key: item['download'] is String ? item['download'] as String : null));
+      if (variants.isNotEmpty) out.add(Dub(name: name, variants: variants, key: item['download'] is String ? item['download'] as String : null, subs: SubsList.tagged(item['subtitle'])));
     }
     return out;
   }

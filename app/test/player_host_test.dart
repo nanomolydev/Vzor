@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vzor/main.dart' show navKey;
 import 'package:vzor/ui/player_host.dart';
@@ -42,4 +45,33 @@ void main() {
     expect(find.text('mini'), findsNothing);
     expect(find.text('APP'), findsOneWidget);
   });
+
+  testWidgets('Esc closes a sheet over the player, then makes the player small', (t) async {
+    await t.pumpWidget(MaterialApp(
+      navigatorKey: navKey,
+      builder: (c, child) => PlayerHost(key: PlayerHost.hostKey, child: child!),
+      home: const Scaffold(body: Text('APP')),
+    ));
+    late BuildContext inside;
+    PlayerHost.open(Builder(builder: (c) {
+      inside = c;
+      return Scaffold(body: Text(PlayerHost.miniOf(c) ? 'mini' : 'PLAYER'));
+    }));
+    await t.pumpAndSettle();
+    showModalBottomSheet<void>(context: inside, builder: (_) => const Text('SHEET'));
+    await t.pumpAndSettle();
+    expect(find.text('SHEET'), findsOneWidget);
+
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.text('SHEET'), findsNothing);
+    expect(find.text('PLAYER'), findsOneWidget);
+
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.text('mini'), findsOneWidget);
+
+    PlayerHost.close();
+    await t.pumpAndSettle();
+  }, skip: !(Platform.isMacOS || Platform.isWindows || Platform.isLinux));
 }

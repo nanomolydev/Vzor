@@ -206,8 +206,14 @@ class StreamVariant {
   final String? mp4;
 }
 
+/// Subtitles in a file of their own beside the video (SRT or WebVTT).
+typedef Subs = ({String name, String url});
+
 class Dub {
-  Dub({required this.name, required this.variants, this.key, this.uhd = false});
+  Dub({required this.name, required this.variants, this.key, this.uhd = false, this.subs = const []});
+
+  /// The subtitles this dub comes with.
+  final List<Subs> subs;
   final String name;
   final List<StreamVariant> variants;
 
@@ -229,6 +235,7 @@ class EpisodeSource {
     this.audioNames = const [],
     this.dubs = const [],
     this.files = const [],
+    this.subs = const [],
     this.failed = false,
     this.missing = false,
   });
@@ -248,6 +255,9 @@ class EpisodeSource {
   final String? download;
   final List<String> audioNames;
   final List<Dub> dubs;
+
+  /// CCDN: the episode's subtitles, the same for every voice.
+  final List<Subs> subs;
 
   /// VEON: copies of the same file (plain MP4), some of them dead; tried in order.
   final List<String> files;

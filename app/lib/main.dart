@@ -21,6 +21,7 @@ import 'core/profile.dart';
 import 'core/torrent_check.dart';
 import 'core/diag.dart';
 import 'core/pip.dart';
+import 'core/download_note.dart';
 import 'core/downloads.dart';
 import 'core/library.dart';
 import 'core/site.dart';
@@ -92,6 +93,7 @@ Future<void> main(List<String> args) async {
   await Realtime.shared.init();
   await Account.shared.load();
   await DownloadCenter.shared.load();
+  DownloadNote.init();
   await TransferServer.shared.init();
   await Settings.shared.load();
   await Profile.shared.load(); // after Settings (the nick) and Account (the session)

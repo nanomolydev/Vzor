@@ -294,6 +294,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: st.setProvider,
                 ),
               ),
+              ListTile(
+                leading: _icon(CupertinoIcons.slider_horizontal_3, Colors.blueAccent),
+                title: const Text('Качество по умолчанию'),
+                subtitle: const Text('Если такого нет, включится ближайшее ниже. Меняется и когда выбираешь качество в плеере',
+                    style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                trailing: DropdownButton<int?>(
+                  value: st.quality,
+                  underline: const SizedBox.shrink(),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('Авто')),
+                    for (final h in {2160, 1080, 720, 480, 360, ?st.quality}.toList()..sort((a, b) => b.compareTo(a)))
+                      DropdownMenuItem(value: h, child: Text(h == 2160 ? '4K' : '${h}p')),
+                  ],
+                  onChanged: st.setQuality,
+                ),
+              ),
               SwitchListTile(
                 secondary: _icon(CupertinoIcons.forward_end_fill, Colors.teal),
                 title: const Text('Следующая серия автоматически'),

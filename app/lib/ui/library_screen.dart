@@ -283,6 +283,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
+/// Takes one title out of the history, after asking.
+Future<void> forgetTitle(BuildContext context, WatchEntry e) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Убрать из истории?'),
+      content: Text('«${e.media.title}» пропадёт из «Продолжить просмотр» и истории на всех устройствах'
+          '${e.episode.isMovie ? ', вместе с местом, где ты остановился.' : ', вместе с отметками о просмотренных сериях.'}'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Отмена')),
+        TextButton(autofocus: true, onPressed: () => Navigator.pop(c, true), child: const Text('Убрать')),
+      ],
+    ),
+  );
+  if (ok == true) WatchHistory.shared.remove(e);
+}
+
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key});
 
@@ -348,6 +365,11 @@ class HistoryScreen extends StatelessWidget {
                               LinearProgressIndicator(
                                   value: e.progress, color: AppColors.accent, backgroundColor: AppColors.card, minHeight: 3),
                             ]),
+                          ),
+                          IconButton(
+                            tooltip: 'Убрать из истории',
+                            icon: const Icon(CupertinoIcons.trash, size: 20, color: AppColors.secondary),
+                            onPressed: () => forgetTitle(context, e),
                           ),
                         ]),
                       ),

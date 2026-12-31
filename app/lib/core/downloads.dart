@@ -124,6 +124,9 @@ class DownloadCenter extends ChangeNotifier {
 
   int get activeCount => items.where((i) => i.state == DownloadState.downloading || i.state == DownloadState.queued).length;
 
+  /// Those downloading at this moment.
+  List<DownloadItem> get running => [for (final i in items) if (_running.containsKey(i.id)) i];
+
   int get usedBytes => items.where((i) => i.state == DownloadState.done).fold(0, (a, i) => a + i.total);
 
   static String makeID(String mediaUrl, String episodeId) => '$mediaUrl#$episodeId';

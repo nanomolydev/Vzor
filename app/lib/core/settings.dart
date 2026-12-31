@@ -167,6 +167,7 @@ class Settings extends ChangeNotifier {
     } else {
       _p?.setInt('settings.quality', h);
     }
+    notifyListeners();
   }
 
   void setPlainVideo(bool v) {

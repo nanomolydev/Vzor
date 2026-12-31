@@ -142,6 +142,22 @@ class MainActivity : FlutterActivity() {
             } else if (call.method == "leave") {
                 // To the background, as Android itself does with Back on an app's first screen.
                 result.success(moveTaskToBack(true))
+            } else if (call.method == "downloads") {
+                // The notification of running downloads, which keeps the app at work in the background.
+                val title = call.argument<String>("title")
+                if (title == null) {
+                    DownloadService.stop()
+                    result.success(true)
+                } else {
+                    result.success(DownloadService.show(this, title, call.argument<String>("text") ?: "",
+                        call.argument<Int>("percent") ?: -1))
+                }
+            } else if (call.method == "askNotifications") {
+                if (!isTv && Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7302)
+                }
+                result.success(null)
             } else if (call.method == "isTv") {
                 result.success(isTv)
             } else if (call.method == "hasVoice") {

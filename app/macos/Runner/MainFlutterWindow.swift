@@ -22,6 +22,7 @@ class MainFlutterWindow: NSWindow {
       switch call.method {
       case "player":
         self.playerOpen = call.arguments as? Bool ?? false
+        self.bars()
         result(nil)
       case "enter":
         result(self.enterWhole())
@@ -68,12 +69,19 @@ class MainFlutterWindow: NSWindow {
 
   private static func notched(_ s: NSScreen?) -> Bool { (s?.safeAreaInsets.top ?? 0) > 0 }
 
+  /// Over a film the menu bar stays away: it slid down over the player's buttons when the pointer
+  /// went to them, and the way out was under it. While browsing it comes at the top edge.
+  private func bars() {
+    guard before != nil else { return }
+    NSApp.presentationOptions = playerOpen ? [.hideDock, .hideMenuBar] : [.autoHideDock, .autoHideMenuBar]
+  }
+
   private func enterWhole() -> Bool {
     if before != nil { return true }
     guard !styleMask.contains(.fullScreen), let screen = self.screen, Self.notched(screen) else { return false }
     let focused = firstResponder
     before = (frame, styleMask, hasShadow)
-    NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+    bars()
     styleMask.remove(.titled)
     hasShadow = false
     setFrame(screen.frame, display: true)

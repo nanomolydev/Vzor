@@ -61,10 +61,37 @@ class PlayerHostState extends State<PlayerHost> {
     super.initState();
     Pip.on.addListener(_pipChanged);
     FocusManager.instance.addListener(_focusChanged);
+    if (FloatWindow.supported) FocusManager.instance.addEarlyKeyEventHandler(_escape);
     // Someone in the room switched the film while no player is open here: follow them.
     WatchParty.shared.onIdleRemote = (s, who) {
       if (who.isNotEmpty && _page == null) _open(PartyLoader(state: s));
     };
+  }
+
+  /// Esc on a computer goes one step back: out of a text field, a sheet, the full screen, then the
+  /// player itself gets small. The video's own Esc knew only the full screen it had opened, so with
+  /// a window that was full screen before the film it did nothing (31.12).
+  KeyEventResult _escape(KeyEvent e) {
+    if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+    if (_page == null || _mini) {
+      // The app itself in the Mac's own full screen; dialogs and pictures close on Esc themselves.
+      Route<void>? top;
+      navKey.currentState?.popUntil((r) {
+        top = r;
+        return true;
+      });
+      if (FloatWindow.whole.value == 0 || focusedField() != null || top is! MaterialPageRoute) return KeyEventResult.ignored;
+      FloatWindow.leaveFull();
+      return KeyEventResult.handled;
+    }
+    if (focusedField() != null) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    } else if (!(_nav.currentState?.canPop() ?? false) && FloatWindow.on.value) {
+      FloatWindow.toggle();
+    } else {
+      _back();
+    }
+    return KeyEventResult.handled;
   }
 
   FocusNode? _focused;
@@ -184,6 +211,7 @@ class PlayerHostState extends State<PlayerHost> {
   void dispose() {
     Pip.on.removeListener(_pipChanged);
     FocusManager.instance.removeListener(_focusChanged);
+    if (FloatWindow.supported) FocusManager.instance.removeEarlyKeyEventHandler(_escape);
     super.dispose();
   }
 

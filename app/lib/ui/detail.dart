@@ -167,16 +167,19 @@ class _DetailScreenState extends State<DetailScreen> {
   /// The page's age mark (0: none or not loaded yet).
   int get _ageMark => detail?.age ?? 0;
 
-  Future<void> _play(Episode e) async {
+  Future<void> _play(Episode e, {int? picked, String? torrentDub}) async {
     if (!await ageCheck(context, _ageMark) || !mounted) return;
     final all = content!.episodes;
-    PlayerHost.open(PlayerScreen(media: media, episodes: all, start: all.indexOf(e)));
+    PlayerHost.open(PlayerScreen(media: media, episodes: all, start: all.indexOf(e), picked: picked, torrentDub: torrentDub));
   }
 
   Future<void> _download({Episode? initial}) async {
     if (!await ageCheck(context, _ageMark) || !mounted || content == null) return;
     showDownloadSheet(context, media, content!, initial: initial);
   }
+
+  /// The player, voice and quality chosen before the video loads.
+  void _playWith(Episode e) => showDownloadSheet(context, media, content!, initial: e, watch: (height, torrentDub) => _play(e, picked: height, torrentDub: torrentDub));
 
   Episode? get _resumeEpisode {
     final c = content;
@@ -508,6 +511,14 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
         ],
       ]),
+      if (resume != null && content != null) ...[
+        const SizedBox(height: 4),
+        TextButton.icon(
+          onPressed: () => _playWith(resume),
+          icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 18),
+          label: const Text('Озвучка и качество'),
+        ),
+      ],
       if (streamError != null && content == null) ...[
         const SizedBox(height: 8),
         Text('$streamError${web.isNotEmpty ? '. Можно открыть другой плеер через «…»' : ''}',
@@ -596,6 +607,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 WatchHistory.shared.setWatched(media, [e], false);
                 _play(e);
               }),
+            if (content != null) item(CupertinoIcons.slider_horizontal_3, 'Выбрать озвучку и качество', () => _playWith(e)),
             if (dl == null && content != null)
               item(CupertinoIcons.arrow_down_to_line, 'Скачать', () => _download(initial: e)),
             if (dl != null && dl.state == DownloadState.done)
@@ -699,22 +711,25 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 }
 
-/// Choose source, voice, quality and (for series) episodes, then queue the download.
-void showDownloadSheet(BuildContext context, MediaItem media, StreamContent content, {Episode? initial}) {
+/// Choose source, voice, quality and (for series) episodes, then queue the download. With [watch]
+/// the same choice for playing [initial]: it is remembered and [watch] opens the player.
+void showDownloadSheet(BuildContext context, MediaItem media, StreamContent content,
+    {Episode? initial, void Function(int? height, String? torrentDub)? watch}) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: AppColors.card,
     builder: (_) => DraggableScrollableSheet(
       expand: false,
-      initialChildSize: content.movie != null ? 0.5 : 0.85,
-      builder: (c, scroll) => _DownloadSheet(media: media, content: content, scroll: scroll, initial: initial),
+      initialChildSize: content.movie != null || watch != null ? 0.5 : 0.85,
+      builder: (c, scroll) => _DownloadSheet(media: media, content: content, scroll: scroll, initial: initial, watch: watch),
     ),
   );
 }
 
 class _DownloadSheet extends StatefulWidget {
-  const _DownloadSheet({required this.media, required this.content, required this.scroll, this.initial});
+  const _DownloadSheet({required this.media, required this.content, required this.scroll, this.initial, this.watch});
+  final void Function(int? height, String? torrentDub)? watch;
   final Episode? initial;
   final MediaItem media;
   final StreamContent content;
@@ -725,11 +740,13 @@ class _DownloadSheet extends StatefulWidget {
 }
 
 class _DownloadSheetState extends State<_DownloadSheet> {
+  bool get _watch => widget.watch != null;
+
   late final providers = {
-    for (final e in widget.content.episodes)
+    for (final e in _watch ? [widget.initial!] : widget.content.episodes)
       for (final s in e.sources)
         if ((s.provider == Provider.collaps && (s.hls != null || s.download != null || s.dubs.isNotEmpty)) ||
-            (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => v.mp4 != null))) ||
+            (s.provider == Provider.kinoton && s.dubs.any((d) => d.variants.any((v) => _watch || v.mp4 != null))) ||
             (s.provider == Provider.veon && s.files.isNotEmpty) ||
             (s.provider == Provider.alloha && s.dubs.isNotEmpty) ||
             (s.provider == Provider.torrent && !s.missing))
@@ -743,6 +760,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     if (providers.contains(p)) return null;
     if (p == Provider.torrent) return 'TORRENT на этом устройстве пока не работает, скоро добавлю.';
     final onSite = widget.content.episodes.any((e) => e.sources.any((s) => s.provider == p && s.embed.isNotEmpty));
+    if (_watch && onSite) return '${p.title} сейчас не отдаёт это видео.';
     return onSite ? '${p.title} не даёт скачать это видео.' : 'У этого фильма на сайте нет ${p.title}.';
   }
 
@@ -803,10 +821,20 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         for (final p in const [Provider.kinoton, Provider.collaps, Provider.torrent]) if (providers.contains(p)) p.title,
       ];
 
-  late Provider? provider = providers.contains(Provider.kinoton) ? Provider.kinoton : providers.firstOrNull;
+  late Provider? provider = _watch ? _usual : providers.contains(Provider.kinoton) ? Provider.kinoton : providers.firstOrNull;
+
+  /// The player this title would open in.
+  Provider? get _usual {
+    final want = Settings.shared.choiceFor(widget.media.url)?.provider ?? Settings.shared.provider;
+    return providers.contains(want) ? want : _all.where(providers.contains).firstOrNull;
+  }
+
   /// The voice picked; until then the one this title was last watched in, else the first.
   String? voice;
-  int? height;
+  late int? height = _watch ? Settings.shared.quality : null;
+
+  /// Tapped, not lowered to what this video has: only then is it the quality for other titles too.
+  bool heightPicked = false;
   final selected = <String>{};
 
   /// The qualities torrent releases come in, for the season shown (found when TORRENT is picked).
@@ -893,21 +921,21 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     final heights = provider == Provider.torrent
         ? (torrentHeights ?? const <int>[])
         : reads
-        ? (_read[s.hls ?? s.files.firstOrNull] ?? const <int>[])
+        ? <int>{if (_watch && s.dash != null) 1080, ...?_read[s.hls ?? s.files.firstOrNull]}.toList()
         : provider == Provider.alloha
         ? [if (d?.uhd ?? false) 2160, ..._acdnHeights]
         : provider == Provider.collaps
         ? HdvbClient.heights
-        : [for (final v in d?.variants ?? const <StreamVariant>[]) if (v.mp4 != null) v.height];
-    if (heights.isNotEmpty && !heights.contains(height)) {
+        : [for (final v in d?.variants ?? const <StreamVariant>[]) if (_watch || v.mp4 != null) v.height];
+    if (heights.isNotEmpty && !asking && !heights.contains(height)) {
       height = heights.where((h) => h <= (height ?? 1080)).firstOrNull ?? heights.last;
     }
     final seasons = widget.content.seasons;
     return ListView(controller: widget.scroll, padding: const EdgeInsets.all(16), children: [
-      Text('Скачать «${widget.media.title}»', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      Text(_watch ? [widget.media.title, if (!widget.initial!.isMovie) widget.initial!.longLabel].join(', ') : 'Скачать «${widget.media.title}»', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
       const SizedBox(height: 14),
       ...[
-        const Text('Источник', style: TextStyle(color: AppColors.secondary)),
+        Text(_watch ? 'Плеер' : 'Источник', style: const TextStyle(color: AppColors.secondary)),
         const SizedBox(height: 6),
         Wrap(spacing: 8, children: [
           for (final p in _all)
@@ -967,7 +995,10 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                 selected: h == height,
                 showCheckmark: false,
                 selectedColor: AppColors.accent,
-                onSelected: (_) => setState(() => height = h),
+                onSelected: (_) => setState(() {
+                  height = h;
+                  heightPicked = true;
+                }),
               ),
           ]),
         ],
@@ -976,7 +1007,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             padding: EdgeInsets.only(top: 10),
             child: Text('Узнаю, какие есть качества…', style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
-        if (provider == Provider.collaps && reads && !asking)
+        if (!_watch && provider == Provider.collaps && reads && !asking)
           const Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('1080p CCDN отдаёт только для просмотра, скачать можно до 720p.',
@@ -985,7 +1016,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         if (provider == Provider.torrent && providers.contains(Provider.torrent))
           const Padding(
             padding: EdgeInsets.only(top: 10),
-            child: Text('Раздача найдётся сама, в выбранном качестве и с выбранной озвучкой, если такая есть; в файле все её озвучки. Качает сам торрент, со всех раздающих сразу.',
+            child: Text('Раздача найдётся сама, в выбранном качестве и с выбранной озвучкой, если такая есть; в файле все её озвучки.',
                 style: TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
         if (provider == Provider.torrent && providers.contains(Provider.torrent) && torrentHeights == null)
@@ -993,14 +1024,14 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(torrentError ?? 'Ищу раздачи…', style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
-        if (provider == Provider.alloha && providers.contains(Provider.alloha))
+        if (!_watch && provider == Provider.alloha && providers.contains(Provider.alloha))
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
                 'Если у серии нет такого качества, ACDN даст ближайшее ниже. Качает он со скоростью просмотра: фильм на два часа займёт около двух часов.${_faster.isEmpty ? '' : ' Быстрее: ${_faster.join(', ')}.'}',
                 style: const TextStyle(color: AppColors.secondary, fontSize: 12)),
           ),
-        if (seasons.isNotEmpty) ...[
+        if (!_watch && seasons.isNotEmpty) ...[
           const SizedBox(height: 16),
           SizedBox(
             height: 40,
@@ -1055,6 +1086,15 @@ class _DownloadSheetState extends State<_DownloadSheet> {
           onPressed: selected.isEmpty || provider == null || _why(provider!) != null
               ? null
               : () {
+                  if (_watch) {
+                    final torrent = provider == Provider.torrent;
+                    final h = heights.isEmpty ? null : height;
+                    Settings.shared.setChoice(widget.media.url, provider!, torrent ? null : name);
+                    if (h != null && heightPicked) Settings.shared.setQuality(h);
+                    Navigator.pop(context);
+                    widget.watch!(heightPicked ? h : null, torrent && torrentDub > 0 && torrentDub <= torrentDubs.length ? torrentDubs[torrentDub - 1] : null);
+                    return;
+                  }
                   final added = DownloadCenter.shared.enqueue(
                     widget.media,
                     widget.content.episodes.where((e) => selected.contains(e.id)).toList(),
@@ -1072,7 +1112,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                               ? 'Добавлено в загрузки: $added, остальное там уже есть'
                               : 'Добавлено в загрузки: $added')));
                 },
-          child: Text(selected.length > 1 ? 'Скачать ${selected.length} серий' : 'Скачать'),
+          child: Text(_watch ? 'Смотреть' : selected.length > 1 ? 'Скачать ${selected.length} серий' : 'Скачать'),
         ),
       ],
     ]);

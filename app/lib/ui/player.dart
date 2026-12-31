@@ -69,13 +69,18 @@ class _Option {
 }
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.media, required this.episodes, required this.start, this.party});
+  const PlayerScreen({super.key, required this.media, required this.episodes, required this.start, this.party, this.picked, this.torrentDub});
   final MediaItem media;
   final List<Episode> episodes;
   final int start;
 
   /// Joined a room: start where the room is, not where this device stopped.
   final PartyState? party;
+
+  /// The quality chosen by hand before the film was opened, and the torrent dub: the line's speed
+  /// doesn't move them, as with a pick in the player's own menu.
+  final int? picked;
+  final String? torrentDub;
 
   /// The self-check (AutoTest) works the player on screen through these.
   static _PlayerScreenState? _test;
@@ -1836,6 +1841,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       preferred = saved.provider ?? preferred;
       savedDub = saved.dub;
     }
+    if (widget.picked != null) {
+      _acdnPicked = _kinotonPicked = true;
+      if (preferred == Provider.torrent) _torrentQ = widget.picked;
+    }
     if (AutoTest.provider != null) preferred = AutoTest.provider;
     // Streams with several voices in one file (CCDN): switch to the remembered one when it shows up.
     subs.add(player.stream.tracks.listen((_) {
@@ -1922,6 +1931,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // Releases with subtitles had them on by themselves, with no way to turn them off: off
         // until chosen in the settings.
         if (current?.provider == Provider.torrent) player.setSubtitleTrack(SubtitleTrack.no());
+        _videoAsPicked();
+        if (_subsName != null) unawaited(_showSubs(_subsName, quiet: true));
         Timer(const Duration(seconds: 3), () {
           if (!mounted) return;
           _tellWatching();
@@ -2463,7 +2474,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
           final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!, height: 1080);
           final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!, height: 720);
-          final hlsFirst = Platform.isIOS || Platform.isAndroid;
+          final want = preferredHeight;
+          final hlsFirst = want == null ? Platform.isIOS || Platform.isAndroid : want < 1080;
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.veon:
           // Several files per episode, unnamed in the catalog: each is read to show its quality and
@@ -2479,7 +2491,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final v = VeonClient.info(f);
             if (seen.add(v == null ? f : '${v.quality}|${(v.seconds / 60).round()}')) picked.add((f, v));
           }
-          picked.sort((a, b) => (b.$2?.quality ?? 0).compareTo(a.$2?.quality ?? 0));
+          // The chosen quality or the nearest below it first, heavier ones last.
+          int place(VeonFile? v) => v != null && preferredHeight != null && v.quality > preferredHeight! ? -v.quality : v?.quality ?? 0;
+          picked.sort((a, b) => place(b.$2).compareTo(place(a.$2)));
           final lengths = picked.map((p) => p.$2 == null ? -1 : (p.$2!.seconds / 60).round()).toSet();
           for (final (i, (f, v)) in picked.indexed) {
             final q = v == null || v.quality == 0 ? '' : ' ${v.quality}p';
@@ -2750,7 +2764,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           TorrentAuto.status.addListener(say);
           final ({String url, int stream, String hash}) t;
           try {
-            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ, line: _slowLine,
+            t = await TorrentAuto.open(widget.media, ep.season, ep.number, quality: _torrentQ ?? (preferredHeight == 1080 ? null : preferredHeight), dub: widget.torrentDub, line: _slowLine,
                 gone: () => !mounted || ep != episode || current != o);
           } finally {
             TorrentAuto.status.removeListener(say);
@@ -3225,6 +3239,46 @@ class _PlayerScreenState extends State<PlayerScreen> {
   List<VideoTrack> get _videoTracks =>
       player.state.tracks.video.where((t) => t.id != 'auto' && t.id != 'no' && (t.h ?? 0) > 0).toList();
 
+  /// A stream with several qualities in it (CCDN) starts with the best: down to the one chosen.
+  void _videoAsPicked() {
+    final want = preferredHeight, all = _videoTracks;
+    if (want == null || current?.provider != Provider.collaps || all.length < 2) return;
+    int h(VideoTrack t) => HLS.nominalHeight(t.w ?? 0, t.h ?? 0);
+    all.sort((a, b) => h(b).compareTo(h(a)));
+    if (h(all.first) <= want) return;
+    player.setVideoTrack(all.firstWhere((t) => h(t) <= want, orElse: () => all.last));
+  }
+
+  /// The subtitles in files of their own that this video has (CCDN, KINOGO).
+  List<Subs> get _subs {
+    final o = current;
+    if (o == null || o.offline || o.progressive) return const [];
+    return [...o.source.subs, if (o.dub < o.source.dubs.length) ...o.source.dubs[o.dub].subs];
+  }
+
+  /// The subtitles picked, by name: on again after another quality, dub or episode opens.
+  String? _subsName;
+
+  Future<void> _showSubs(String? name, {bool quiet = false}) async {
+    _subsName = name;
+    final go = _openings, o = current;
+    if (name == null) return player.setSubtitleTrack(SubtitleTrack.no());
+    final s = _subs.where((x) => x.name == name).firstOrNull;
+    if (s == null || o == null) return;
+    try {
+      final r = await Net.get(s.url, headers: Net.headers(o.provider), ipv4: o.provider == Provider.kinoton);
+      if (r.status != 200 || !r.body.contains('-->')) throw Exception('${r.status}');
+      if (!mounted || go != _openings || _subsName != name) return;
+      await player.setSubtitleTrack(SubtitleTrack.data(r.body, title: name));
+      Diag.log('player', 'subs', {'name': name, 'provider': o.provider.name});
+    } catch (e) {
+      Diag.log('player', 'subs-failed', {'name': name, 'provider': o.provider.name, 'error': '$e'});
+      if (!mounted || go != _openings || _subsName != name) return;
+      _subsName = null;
+      _notice('Субтитры сейчас не загрузились');
+    }
+  }
+
   String _audioName(AudioTrack t, int i, List<AudioTrack> all) {
     final names = current?.source.audioNames ?? const [];
     if (names.length == all.length) {
@@ -3438,6 +3492,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
           }
           // Subtitles inside the file (torrent releases carry them): off or any of them.
+          if (_subs.isEmpty) {
           final subs = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
           if (subs.isNotEmpty) {
             final sel = player.state.track.subtitle;
@@ -3454,6 +3509,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 refresh(() {});
               }));
             }
+          }
           }
           final sourceVariants = o == null || o.offline || o.progressive
               ? <_Option>[]
@@ -3473,10 +3529,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final sorted = [...video]..sort((a, b) => (b.h ?? 0).compareTo(a.h ?? 0));
             final seen = <String>{};
             children.add(title('КАЧЕСТВО'));
-            children.add(item('Авто', sel.id == 'auto', () => player.setVideoTrack(VideoTrack.auto())));
+            children.add(item('Авто', sel.id == 'auto', () {
+              preferredHeight = null;
+              player.setVideoTrack(VideoTrack.auto());
+            }));
             for (final t in sorted.where((t) => seen.add(name(t)))) {
-              children.add(item(name(t), t.id == sel.id, () => player.setVideoTrack(t)));
+              children.add(item(name(t), t.id == sel.id, () {
+                preferredHeight = HLS.nominalHeight(t.w ?? 0, t.h ?? 0);
+                player.setVideoTrack(t);
+              }));
             }
+          }
+        }
+        final files = _subs;
+        if (files.isNotEmpty) {
+          children.add(title('СУБТИТРЫ'));
+          children.add(item('Выкл', _subsName == null || !files.any((x) => x.name == _subsName), () => _showSubs(null)));
+          for (final x in files) {
+            children.add(item(x.name, x.name == _subsName, () => _showSubs(x.name)));
           }
         }
         children.add(title('КАРТИНКА'));

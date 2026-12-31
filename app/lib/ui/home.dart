@@ -327,8 +327,12 @@ class ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final left = (entry.duration - entry.position).clamp(0, double.infinity).toDouble();
-    return TapCard(
+    void forget() => forgetTitle(context, entry);
+    return GestureDetector(
+      onSecondaryTap: forget,
+      child: TapCard(
       onTap: () => openMedia(context, entry.media),
+      onLongPress: forget,
       builder: (context, focused) => SizedBox(
         width: 220,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -366,6 +370,24 @@ class ContinueCard extends StatelessWidget {
                   bottom: 0,
                   child: LinearProgressIndicator(value: entry.progress, minHeight: 3, color: AppColors.accent, backgroundColor: Colors.white24),
                 ),
+                // With a remote it is the menu key or a long OK.
+                if (!Orientation2.tv)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: Semantics(
+                      button: true,
+                      label: 'Убрать из истории',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: forget,
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: CircleAvatar(radius: 12, backgroundColor: Color(0x99000000), child: Icon(CupertinoIcons.xmark, size: 12, color: Colors.white)),
+                        ),
+                      ),
+                    ),
+                  ),
               ]),
             ),
           ),
@@ -373,6 +395,7 @@ class ContinueCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(entry.media.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
         ]),
+      ),
       ),
     );
   }

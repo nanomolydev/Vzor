@@ -60,6 +60,7 @@ r8+L
   static Future<bool> _downloads(String url, {Map<String, String> headers = const {}}) async {
     final c = HttpClient()
       ..findProxy = ((_) => 'DIRECT')
+      ..connectionFactory = null // never the relay: this asks whether the straight way is open
       ..connectionTimeout = const Duration(seconds: 4);
     // 5 s for all of it: a stopped connection is not waited for long (the check took 9 s).
     final until = DateTime.now().add(const Duration(seconds: 5));
@@ -350,6 +351,33 @@ r8+L
   /// For a connectionFactory: a socket already tunnelled to [host]:[port] (TLS still to be put on
   /// it by the caller, with the site's own name).
   Future<Socket> connect(String host, int port) async {
+    final (from, to) = await _tunnel(host, port);
+    // The tunnel as a plain Socket the caller can put TLS on: a local pair, one end piped to it.
+    return _pair(from, to);
+  }
+
+  /// For a connectionFactory: an https connection to [uri]'s host through the relay. A cancelled one
+  /// is closed even when it opens only later.
+  ConnectionTask<Socket> open(Uri uri) {
+    var dropped = false;
+    Socket? s;
+    Future<Socket> go() async {
+      final raw = s = await connect(uri.host, uri.port);
+      if (dropped) raw.destroy();
+      return SecureSocket.secure(raw, host: uri.host).timeout(const Duration(seconds: 10), onTimeout: () {
+        raw.destroy();
+        throw SocketException('TLS handshake timed out: ${uri.host}');
+      });
+    }
+
+    return ConnectionTask.fromSocket(go(), () {
+      dropped = true;
+      s?.destroy();
+    });
+  }
+
+  /// A tunnel to [host]:[port] through the relay: what comes from it, and the socket to write into.
+  Future<(Stream<List<int>>, Socket)> _tunnel(String host, int port) async {
     final mine = _in(own, host);
     final SecureSocket r;
     try {
@@ -396,9 +424,7 @@ r8+L
       r.destroy();
       rethrow;
     }
-    // The tunnel as a plain Socket the caller can put TLS on: a local pair, one end piped to it.
-    final local = await _pair(rest.stream, r);
-    return local;
+    return (rest.stream, r);
   }
 
   /// A connected local socket whose other end reads [from] and writes into [to].
@@ -485,12 +511,15 @@ r8+L
       }
       final host = m.group(1)!, port = int.parse(m.group(2)!);
       final extra = head.length > end + 4 ? head.sublist(end + 4) : const <int>[];
-      Socket up;
+      final Stream<List<int>> from;
+      final Socket up;
       try {
         if (routes(host)) {
-          up = await connect(host, port);
+          // Not [connect]: its local pair is two more open files for every tunnel.
+          (from, up) = await _tunnel(host, port);
         } else {
           up = await Socket.connect(host, port, timeout: const Duration(seconds: 12));
+          from = up;
         }
       } catch (e) {
         Diag.log('relay', 'tunnel-failed', {'host': host, 'error': '$e'.split('\n').first});
@@ -504,7 +533,7 @@ r8+L
       _quiet(up);
       client.write('HTTP/1.1 200 Connection established\r\n\r\n');
       if (extra.isNotEmpty) up.add(extra);
-      up.listen(client.add, onDone: () => client.destroy(), onError: (_) => client.destroy());
+      from.listen(client.add, onDone: () => client.destroy(), onError: (_) => client.destroy());
       sub.onData(up.add);
       sub.onDone(() => up.destroy());
       sub.onError((_) => up.destroy());
@@ -513,12 +542,19 @@ r8+L
   }
 }
 
-/// Every HttpClient made after start (images included) asks [SiteRelay] for the site's proxy.
+/// Every HttpClient made after start (images included) goes to the site through [SiteRelay].
 class RelayHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final c = super.createHttpClient(context);
-    c.findProxy = (uri) => SiteRelay.shared.findProxy(uri);
+    // Not by findProxy: Dart never lets the requests waiting for a free connection go on through a
+    // proxy, so every picture past the sixth hung for good (01.01.2027).
+    c.findProxy = (_) => 'DIRECT';
+    c.connectionFactory = (uri, _, _) async {
+      if (uri.scheme != 'https') return Socket.startConnect(uri.host, uri.port);
+      if (SiteRelay.shared.routes(uri.host)) return SiteRelay.shared.open(uri);
+      return SecureSocket.startConnect(uri.host, uri.port, context: context);
+    };
     // Kept-alive connections instead of one per image (each a tunnel while the relay is on).
     c.maxConnectionsPerHost = 6;
     // The system waits 75 s for a connection that hangs; six such held every picture (25.12).

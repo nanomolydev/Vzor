@@ -30,6 +30,7 @@ import 'core/party.dart';
 import 'core/posters.dart';
 import 'core/settings.dart';
 import 'core/old_id.dart';
+import 'core/open_files.dart';
 import 'core/updater.dart';
 import 'ui/catalog.dart';
 import 'ui/downloads_screen.dart';
@@ -70,8 +71,10 @@ Future<void> main(List<String> args) async {
     await AiSelfCheck.run(aiTest);
     exit(0);
   }
+  final files = OpenFiles.raise();
   await FloatWindow.init();
   await Diag.start();
+  if (files != null) Diag.log('app', 'open-files', {'limit': files});
   Pip.init();
   KeyNav.init();
   if (OldId.result != null) Diag.log('app', 'old-id', OldId.result!);

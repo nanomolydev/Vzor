@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart' as tv;
@@ -45,9 +46,19 @@ class FakeTv extends tv.VideoPlayerPlatform {
     calls.add('speed $s');
   }
 
+  /// As on a real TV: a jump takes its time, and another one meanwhile is refused.
+  Duration jumpTakes = Duration.zero;
+  bool _jumping = false, refuseAll = false;
+
   @override
   Future<void> seekTo(int id, Duration position) async {
     if (speed != 1) throw PlatformException(code: 'seek at speed $speed');
+    if (_jumping || refuseAll) throw PlatformException(code: 'Seek operation failure');
+    if (jumpTakes > Duration.zero) {
+      _jumping = true;
+      await Future<void>.delayed(jumpTakes);
+      _jumping = false;
+    }
     at = position;
     calls.add('seek ${position.inSeconds}');
   }
@@ -124,6 +135,32 @@ void main() {
     expect(fake.calls, ['speed 1.0', 'seek 30', 'speed 1.5']);
   });
 
+  test('jumps asked for fast go one by one, the last one wins', () async {
+    await player.open(Media('http://127.0.0.1:1/a.mp4'));
+    fake.ready();
+    await settle();
+    fake.calls.clear();
+    fake.jumpTakes = const Duration(milliseconds: 40);
+    await Future.wait([for (var i = 1; i <= 8; i++) player.seek(Duration(seconds: i * 10))]);
+    expect(fake.calls, ['seek 10', 'seek 80']);
+    expect(player.state.position, const Duration(seconds: 80));
+  });
+
+  test('a jump refused again and again: the film is opened there, once', () async {
+    await player.open(Media('http://127.0.0.1:1/a.mp4'));
+    fake.ready();
+    await settle();
+    fake.refuseAll = true;
+    fake.calls.clear();
+    await player.seek(const Duration(seconds: 90));
+    await settle();
+    expect(fake.calls, ['dispose 1', 'create 2']);
+    fake.refuseAll = false;
+    fake.ready();
+    await settle();
+    expect(fake.calls.sublist(2), ['volume 1.0', 'seek 90', 'play 2']);
+  });
+
   test('tracks are numbered as in mpv', () async {
     await player.open(Media('http://127.0.0.1:1/a.mp4'));
     fake.ready();
@@ -149,6 +186,67 @@ void main() {
     fake.events[1]!.addError(PlatformException(code: 'Player error', message: 'gone'));
     await settle();
     expect(errors, ['Tizen: Player error: gone']);
+  });
+
+  group('another app in front', () {
+    void go(List<AppLifecycleState> states) => states.forEach(TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged);
+    void away() => go([AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
+    void back() => go([AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    setUp(() => go([AppLifecycleState.resumed]));
+    tearDown(() {
+      if (TestWidgetsFlutterBinding.instance.lifecycleState != AppLifecycleState.resumed) back();
+    });
+
+    test('the decoder is let go of, the film opens again at its place, paused', () async {
+      final errors = <String>[];
+      player.stream.error.listen(errors.add);
+      await player.open(Media('http://127.0.0.1:1/a.mp4'));
+      fake.ready();
+      await settle();
+      await player.seek(const Duration(seconds: 50));
+      await player.setAudioTrack(player.state.tracks.audio.last);
+      fake.calls.clear();
+      away();
+      await settle();
+      expect(fake.calls, ['dispose 1']);
+      expect(player.state.playing, false);
+      fake.events[1]!.addError(PlatformException(code: 'Interrupted error', message: 'x'));
+      await settle();
+      expect(errors, isEmpty);
+      fake.calls.clear();
+      back();
+      await settle();
+      fake.ready();
+      await settle();
+      expect(fake.calls, ['create 2', 'volume 1.0', 'audio 1', 'seek 50']);
+      expect(player.state.position, const Duration(seconds: 50));
+      await player.play();
+      expect(fake.calls.last, 'play 2');
+    });
+
+    test('nothing is opened from behind, only on coming back', () async {
+      away();
+      await player.open(Media('http://127.0.0.1:1/b.mp4', start: const Duration(seconds: 9)));
+      await settle();
+      expect(fake.calls, isEmpty);
+      back();
+      await settle();
+      fake.ready();
+      await settle();
+      expect(fake.calls, ['create 1', 'volume 1.0', 'seek 9', 'play 1']);
+    });
+
+    test('a film closed meanwhile stays closed', () async {
+      await player.open(Media('http://127.0.0.1:1/a.mp4'));
+      fake.ready();
+      await settle();
+      away();
+      await player.stop();
+      fake.calls.clear();
+      back();
+      await settle();
+      expect(fake.calls, isEmpty);
+    });
   });
 
   test('subtitles: SRT and WebVTT', () {

@@ -1115,10 +1115,9 @@ packages:
   video_player_tizen:
     dependency: "direct main"
     description:
-      name: video_player_tizen
-      sha256: "73475004d82813e197db00b77c5d6cfa06357abcd4855c1f0d2445821aefed10"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/video_player_tizen"
+      relative: true
+    source: path
     version: "2.7.0"
   vm_service:
     dependency: transitive

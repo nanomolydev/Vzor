@@ -68,6 +68,10 @@ dependency_overrides:
   # its 10.14: presentationAnchor needs 10.15). The app itself requires macOS 12.
   flutter_inappwebview_macos:
     path: packages/flutter_inappwebview_macos
+  # Our copy of video_player_tizen 2.7.0: the film goes to the TV's own video plane instead of
+  # through Flutter frame by frame, which made it jerk.
+  video_player_tizen:
+    path: packages/video_player_tizen
   # Our copy of flutter_inappwebview_tizen 0.3.2: one parameter's type as flutter_inappwebview
   # 6.2.0-beta has it (addJavaScriptHandler), else it doesn't compile.
   flutter_inappwebview_tizen:

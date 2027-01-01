@@ -343,6 +343,24 @@ class TizenPlayer extends PlatformPlayer {
 
   Duration? _want;
   bool _openedToJump = false;
+
+  /// After this long a newer jump is not kept waiting, and after that one the TV has lost it. A
+  /// place of a 1080p film took 15-20 s to come (1.1): opened again at 12 s, it began to load anew.
+  @visibleForTesting
+  static Duration jumpYields = const Duration(seconds: 12), jumpLost = const Duration(seconds: 45);
+
+  Future<void> _jumpTo(int id, Duration to) async {
+    final end = DateTime.now().add(jumpLost);
+    final jump = _tv.seekTo(id, to);
+    for (;;) {
+      try {
+        return await jump.timeout(jumpYields);
+      } on TimeoutException {
+        if (_want != null || id != _id || DateTime.now().isAfter(end)) rethrow;
+      }
+    }
+  }
+
   Future<void>? _jumping;
 
   /// The TV takes one jump at a time: a second one is refused, and with it the plugin forgets the
@@ -358,7 +376,7 @@ class TizenPlayer extends PlatformPlayer {
       final to = _want!;
       _want = null;
       try {
-        await _tv.seekTo(id, to).timeout(const Duration(seconds: 12));
+        await _jumpTo(id, to);
         refused = 0;
         _openedToJump = false;
       } catch (e) {

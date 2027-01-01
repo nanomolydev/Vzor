@@ -161,6 +161,22 @@ void main() {
     expect(fake.calls.sublist(2), ['volume 1.0', 'seek 90', 'play 2']);
   });
 
+  test('a jump that loads long is waited for, the film is not opened anew', () async {
+    final was = TizenPlayer.jumpYields;
+    TizenPlayer.jumpYields = const Duration(milliseconds: 50);
+    addTearDown(() => TizenPlayer.jumpYields = was);
+    await player.open(Media('http://127.0.0.1:1/a.mp4'));
+    fake.ready();
+    await settle();
+    fake
+      ..jumpTakes = const Duration(milliseconds: 300)
+      ..calls.clear();
+    await player.seek(const Duration(seconds: 90));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(fake.calls.where((c) => c.startsWith('create')), isEmpty);
+    expect(fake.calls.where((c) => c == 'seek 90'), hasLength(1));
+  });
+
   test('tracks are numbered as in mpv', () async {
     await player.open(Media('http://127.0.0.1:1/a.mp4'));
     fake.ready();

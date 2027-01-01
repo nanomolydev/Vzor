@@ -11,6 +11,7 @@ import 'loopback.dart';
 import 'models.dart';
 import 'net.dart';
 import 'site_relay.dart';
+import 'tizen.dart';
 
 /// KINOGO's video, read over connections that are held on to.
 ///
@@ -192,16 +193,35 @@ class KinotonLine {
   /// The pieces of each list opened, in their order, by its link.
   final _pieces = <String, List<String>>{};
 
-  /// Pieces on their way or just come, and which one is read ahead for each list.
+  /// Pieces on their way or just come, and which ones are read ahead for each list.
   final _coming = <String, _Piece>{};
-  final _next = <String, String>{};
+  final _next = <String, List<String>>{};
+  bool _isNext(String url) => _next.values.any((l) => l.contains(url));
+
+  /// How many pieces are kept ready ahead, read one by one: a TV's own player keeps little in
+  /// reserve, and the storage now and then lets a piece wait. Several at once came no faster on a
+  /// TV, and the one waited for came later (1.1). mpv has a reserve of its own.
+  @visibleForTesting
+  static int ahead = Tizen.on ? 5 : 1;
+
+  /// The pieces after the one the player is at, nearest first.
+  void _fill(String of) {
+    final l = _next[of] ?? const <String>[];
+    if (l.any((u) => _coming[u]?.done == false)) return;
+    for (final u in l) {
+      if (_coming.containsKey(u)) continue;
+      // One that failed is asked for again by the player itself.
+      _pieceFor(u).bytes.then((_) => _fill(of), onError: (Object _) {}).ignore();
+      return;
+    }
+  }
 
   _Piece _pieceFor(String url, {bool wait = false}) {
     final had = _coming[url];
     if (had != null) return had..waiting += wait ? 1 : 0;
     final p = _coming[url] = _Piece()..waiting = wait ? 1 : 0;
         // Let go when nobody waits for it and it is no longer the next one (the player jumped).
-        p.bytes = _read(_File(url), 0, null, () => p.waiting == 0 && !_next.containsValue(url)).then((x) => x.$1);
+        p.bytes = _read(_File(url), 0, null, () => p.waiting == 0 && !_isNext(url)).then((x) => x.$1);
         p.bytes.then((_) => p.done = true, onError: (Object _) {
           if (identical(_coming[url], p)) _coming.remove(url);
           return true;
@@ -235,13 +255,16 @@ class KinotonLine {
     }
     final all = _pieces.entries.where((e) => '${e.key.hashCode}' == of).firstOrNull?.value ?? const <String>[];
     final i = all.indexOf(url);
-    final next = i >= 0 && i + 1 < all.length ? all[i + 1] : null;
-    if (next == null) {
+    final next = i < 0 ? const <String>[] : all.skip(i + 1).take(ahead).toList();
+    if (next.isEmpty) {
       _next.remove(of);
     } else {
       _next[of] = next;
     }
     final p = _pieceFor(url, wait: true);
+    void onward() {
+      if (identical(_next[of], next)) _fill(of);
+    }
     // Its own connection from here on, to know when the player has gone (it jumped).
     // ffmpeg asks "from byte 0", and after a break from where it stood.
     final from = int.tryParse(RegExp(r'bytes=(\d+)-').firstMatch(req.headers.value(HttpHeaders.rangeHeader) ?? '')?.group(1) ?? '') ?? 0;
@@ -257,7 +280,7 @@ class KinotonLine {
       sock.done.then((_) => done(), onError: (Object _) => done()).ignore();
       try {
         final bytes = await p.bytes;
-        if (next != null && _next[of] == next) _pieceFor(next);
+        onward();
         final part = from > 0 && from < bytes.length ? Uint8List.sublistView(bytes, from) : bytes;
         final head = part.length == bytes.length
             ? 'HTTP/1.1 200 OK\r\n'
@@ -276,8 +299,8 @@ class KinotonLine {
       }
     } finally {
       done();
-      // Two or three pieces stay in memory: what is waited for, and what comes next.
-      _coming.removeWhere((u, x) => x.done && x.waiting == 0 && u != url && !_next.containsValue(u));
+      // Only what is waited for and what comes next stays in memory.
+      _coming.removeWhere((u, x) => x.done && x.waiting == 0 && u != url && !_isNext(u));
     }
   }
 

@@ -22,6 +22,7 @@ import '../core/library.dart';
 import '../core/media_proxy.dart';
 import '../core/party.dart';
 import '../core/pip.dart';
+import '../core/site.dart' show SiteClient;
 import '../core/voice.dart';
 import '../core/settings.dart';
 import '../core/streams.dart';
@@ -1053,9 +1054,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// One choice per player; the voice and the quality are kept apart from it.
   List<TvChoice> get _playerChoices => [
-        // Those that don't have this film are left out: picking one only stopped it.
+        // Those that don't have this film, and ACDN where it can't play, are left out: picking one
+        // only stopped the film.
         for (final x in _playerRows)
-          if (x == current || !x.source.missing) (label: _playerLabel(x), on: x == current, pick: () => _choose(x)),
+          if (x == current || !x.source.missing && (x.provider != Provider.alloha || SiteClient.hasHiddenWebView)) (label: _playerLabel(x), on: x == current, pick: () => _choose(x)),
       ];
 
   /// The languages and voices of the player in use.

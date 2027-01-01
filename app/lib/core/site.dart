@@ -156,7 +156,7 @@ class SiteClient {
       await _updateCookies();
       return page;
     } finally {
-      _release(l);
+      unawaited(l.rest().whenComplete(() => _release(l)));
     }
   }
 
@@ -438,12 +438,66 @@ class _Loader {
 
   String? _asked, _before;
 
+  /// A small page of the site the tab rests on (Samsung TVs). From it a page's text is asked for
+  /// alone: opened whole, each page ran its scripts and ads inside the app (the TV's browser lives
+  /// in the app's own process) and held all four cores for 10 s on the home screen (01.01.2027).
+  static const _rest = '${SiteClient.base}/robots.txt';
+  bool _resting = false;
+  int _texts = 0;
+
   Future<String> load(String url) async {
+    if (!Tizen.on) return _open(url);
+    if (url.startsWith('${SiteClient.base}/')) {
+      try {
+        await rest();
+        final page = _resting ? await _text(url) : null;
+        if (page != null) return page;
+      } catch (e) {
+        Diag.log('site', 'text-failed', {'path': Uri.parse(url).path, 'error': '$e'});
+      }
+    }
+    _resting = false;
+    return _open(url);
+  }
+
+  /// After a page opened whole the tab goes back to the small one: nothing runs on behind the app.
+  Future<void> rest() async {
+    if (!Tizen.on || _resting) return;
+    try {
+      // A check here passes by itself or not at all; the page asked for, opened whole, shows it.
+      _resting = !SiteParser.isChallenge(await _open(_rest));
+    } catch (_) {}
+  }
+
+  /// The text of the site's page [url], asked for by the tab itself, with its cookies; null when the
+  /// site answers with anything but the page (a "not a robot" check: that one has to be opened).
+  Future<String?> _text(String url) async {
+    final n = ++_texts;
+    await _js('window.__vzorText = null;'
+        'fetch(${jsonEncode(url)}, {credentials: "include"})'
+        '.then(function (r) { return r.text().then(function (t) { window.__vzorText = {n: $n, ok: r.ok, t: t}; }); })'
+        '.catch(function (e) { window.__vzorText = {n: $n, ok: false, t: ""}; }); 0');
+    final until = DateTime.now().add(const Duration(seconds: 20));
+    while (DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final r = await _js('(function () { var v = window.__vzorText; if (!v || v.n !== $n) return "";'
+          ' window.__vzorText = null; return (v.ok ? "+" : "-") + v.t; })()');
+      if (r is! String || r.isEmpty) continue;
+      final page = r.substring(1);
+      return r[0] == '+' && page.isNotEmpty && !SiteParser.isChallenge(page) ? page : null;
+    }
+    return null;
+  }
+
+  /// Opens [url] in the tab, as a browser does.
+  Future<String> _open(String url) async {
     _before = _asked;
     _asked = url;
+    // A TV's view answers no script before its first page: each one was 6 s waited for nothing.
+    final mute = Tizen.on && _before == null;
     // Marked: two searches differ only in the query, and the one before was taken for this one.
     try {
-      await _js('window.__vzorOld = 1');
+      if (!mute) await _js('window.__vzorOld = 1');
     } catch (_) {}
     _loaded = Completer();
     var loaded = _loaded!;
@@ -469,6 +523,7 @@ class _Loader {
         loaded = _loaded = Completer();
         continue;
       }
+      if (mute) continue; // its end is told by the view
       try {
         final state = await _js('(window.__vzorOld ? "loading" : document.readyState) + "|" + location.href');
         final parts = '$state'.split('|');

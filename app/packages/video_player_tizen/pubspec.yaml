@@ -1,0 +1,27 @@
+name: video_player_tizen
+description: Tizen implementation of the video_player plugin.
+homepage: https://github.com/flutter-tizen/plugins
+repository: https://github.com/flutter-tizen/plugins/tree/main/packages/video_player
+version: 2.7.0
+
+environment:
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
+
+flutter:
+  plugin:
+    implements: video_player
+    platforms:
+      tizen:
+        pluginClass: VideoPlayerTizenPlugin
+        fileName: video_player_tizen_plugin.h
+        dartPluginClass: VideoPlayerTizen
+
+dependencies:
+  flutter:
+    sdk: flutter
+  meta: ^1.8.0
+  video_player_platform_interface: ^6.9.0
+
+dev_dependencies:
+  pigeon: ^29.0.4

@@ -40,6 +40,7 @@ import '../core/film_tap.dart';
 import '../core/progressive.dart';
 import 'avatar.dart';
 import 'cast_ui.dart';
+import 'tv_bar.dart';
 import 'widgets.dart';
 import '../core/tizen.dart';
 import 'film_view.dart';
@@ -981,9 +982,257 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _osdTimer?.cancel();
     if (!_osd) setState(() => _osd = true);
     _osdTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _osd = false);
+      if (!mounted) return;
+      // On a Samsung TV the bar stays while the film is paused or a jump goes on.
+      if (Tizen.on && (!player.state.playing || _jumpTo != null)) return _showOsd();
+      setState(() {
+        _osd = false;
+        _button = null;
+      });
     });
   }
+
+  /// Back with the bar on screen only hides it.
+  bool _hideBar() {
+    if (!mounted || !_osd) return false;
+    _osdTimer?.cancel();
+    setState(() {
+      _osd = false;
+      _button = null;
+    });
+    return true;
+  }
+
+  // ---- The Samsung TV's bar (TvBar): presses of the arrows add up to one jump, made when they
+  // stop; Down goes to the buttons.
+
+  Duration? _jumpTo;
+  Timer? _jumpTimer;
+  int _inARow = 0, _jumpSide = 0;
+  DateTime _pressedAt = DateTime(2000);
+
+  /// The button of the bar the remote is on.
+  int? _button;
+
+  void _tvJump(int side) {
+    final now = DateTime.now(), d = player.state.duration;
+    // Still opening: its place isn't reached yet, and a jump counted from 0:00 would lose it.
+    if (!started || d <= Duration.zero) return _showOsd();
+    _inARow = side == _jumpSide && now.difference(_pressedAt) < const Duration(milliseconds: 600) ? _inARow + 1 : 0;
+    _jumpSide = side;
+    _pressedAt = now;
+    final to = (_jumpTo ?? player.state.position) + Duration(seconds: side * tvStep(_inARow));
+    // Not onto the very end: that is the next episode.
+    final last = d - const Duration(seconds: 5);
+    setState(() => _jumpTo = to < Duration.zero || last < Duration.zero ? Duration.zero : to > last ? last : to);
+    _showOsd();
+    _jumpTimer?.cancel();
+    _jumpTimer = Timer(const Duration(milliseconds: 450), () async {
+      final at = _jumpTo;
+      if (at == null || !mounted) return;
+      await player.seek(at);
+      if (mounted && _jumpTo == at) setState(() => _jumpTo = null);
+    });
+  }
+
+  List<TvBarButton> get _tvButtons => [
+        player.state.playing
+            ? TvBarButton(CupertinoIcons.pause_fill, 'Пауза', player.pause)
+            : TvBarButton(CupertinoIcons.play_fill, 'Смотреть', player.play),
+        TvBarButton(CupertinoIcons.gobackward, 'С начала', () => player.seek(Duration.zero)),
+        if (index > 0) TvBarButton(CupertinoIcons.backward_end_fill, 'Предыдущая', () => _go(index - 1)),
+        if (index + 1 < widget.episodes.length) TvBarButton(CupertinoIcons.forward_end_fill, 'Следующая', () => _go(index + 1)),
+        TvBarButton(CupertinoIcons.tv, 'Плеер', () => _tvPick('Плеер', _playerChoices, 'Других плееров нет')),
+        TvBarButton(CupertinoIcons.globe, 'Озвучка', () => _tvPick('Озвучка и язык', _voiceChoices, 'У этого плеера одна озвучка')),
+        TvBarButton(CupertinoIcons.slider_horizontal_3, 'Качество', () => _tvPick('Качество', _qualityChoices, 'Здесь одно качество')),
+        TvBarButton(CupertinoIcons.captions_bubble, 'Субтитры', () => _tvPick('Субтитры', _subtitleChoices, 'Здесь нет субтитров')),
+      ];
+
+  void _tvPick(String title, List<TvChoice> choices, String none) =>
+      showTvPicker(context, title: title, choices: choices, none: none);
+
+  /// One choice per player; the voice and the quality are kept apart from it.
+  List<TvChoice> get _playerChoices => [
+        // Those that don't have this film are left out: picking one only stopped it.
+        for (final x in _playerRows)
+          if (x == current || !x.source.missing) (label: _playerLabel(x), on: x == current, pick: () => _choose(x)),
+      ];
+
+  /// The languages and voices of the player in use.
+  List<TvChoice> get _voiceChoices {
+    final o = current;
+    if (o == null) return const [];
+    final dubs = o.source.dubs;
+    if (!o.offline && !o.source.placeholder && dubs.length > 1) {
+      final take = switch (o.provider) {
+        Provider.alloha => _acdn,
+        Provider.collaps => _ccdn,
+        Provider.kinoton => (int i) => _kinoton(dub: i),
+        _ => null,
+      };
+      if (take != null) {
+        return [for (final (i, d) in dubs.indexed) (label: d.name, on: i == o.dub, pick: () => take(i))];
+      }
+    }
+    final audio = _audioTracks;
+    if (audio.length < 2) return const [];
+    final sel = player.state.track.audio;
+    return [
+      for (final (i, t) in audio.indexed)
+        // A dub CCDN took away but left in the file under this name.
+        if (t.id == sel.id || _audioName(t, i, audio).trim().toLowerCase() != 'delete')
+          (
+            label: _audioName(t, i, audio),
+            on: t.id == sel.id,
+            pick: () {
+              player.setAudioTrack(t).then((_) => _tellWatching());
+              _remember(current?.provider ?? Provider.collaps, _audioName(t, i, audio));
+            },
+          ),
+    ];
+  }
+
+  List<TvChoice> get _qualityChoices {
+    final o = current;
+    if (o == null || o.offline || o.progressive || o.source.placeholder) return const [];
+    if (o.provider == Provider.alloha && _acdnHeights.length > 1) {
+      return [for (final h in _acdnHeights) (label: '${h}p', on: h == _acdnHeight, pick: () => _acdnQuality(h))];
+    }
+    if (o.provider == Provider.torrent) {
+      final now = _torrent == null ? null : TorrentAuto.qualityOf[_torrent!.hash];
+      final qs = TorrentAuto.qualities(widget.media, episode.season);
+      if (qs.length > 1) {
+        return [for (final q in qs) (label: q >= 2160 ? '4K (${q}p)' : '${q}p', on: q == now, pick: () => _torrentQuality(q))];
+      }
+    }
+    if (o.provider == Provider.kinoton && o.dub < o.source.dubs.length) {
+      // From the source itself: the options hold only the picked quality and those below it, and
+      // after 480p there was no way back up.
+      final all = {for (final v in o.source.dubs[o.dub].variants) v.height}.toList()..sort((a, b) => b.compareTo(a));
+      if (all.length < 2) return const [];
+      return [for (final h in all) (label: '${h}p', on: h == o.height, pick: () => _kinoton(height: h))];
+    }
+    final seen = <int>{};
+    final links = [
+      for (final x in options)
+        if (x.provider == o.provider && !x.offline && !x.progressive && !x.source.placeholder && x.height != null && seen.add(x.height!)) x,
+    ];
+    if (links.length > 1) {
+      return [
+        for (final x in links)
+          (
+            label: '${x.height}p',
+            on: x.height == o.height,
+            pick: () => _choose(x),
+          ),
+      ];
+    }
+    final video = [..._videoTracks]..sort((a, b) => (b.h ?? 0).compareTo(a.h ?? 0));
+    if (video.length < 2) return const [];
+    final sel = player.state.track.video, heights = <int>{};
+    return [
+      (
+        label: 'Авто',
+        on: sel.id == 'auto',
+        pick: () {
+          preferredHeight = null;
+          player.setVideoTrack(VideoTrack.auto());
+        },
+      ),
+      for (final t in video)
+        if (heights.add(HLS.nominalHeight(t.w ?? 0, t.h ?? 0)))
+          (
+            label: '${HLS.nominalHeight(t.w ?? 0, t.h ?? 0)}p',
+            on: t.id == sel.id,
+            pick: () {
+              preferredHeight = HLS.nominalHeight(t.w ?? 0, t.h ?? 0);
+              player.setVideoTrack(t);
+            },
+          ),
+    ];
+  }
+
+  List<TvChoice> get _subtitleChoices {
+    final files = _subs;
+    if (files.isNotEmpty) {
+      return [
+        (label: 'Выкл', on: !files.any((x) => x.name == _subsName), pick: () => _showSubs(null)),
+        for (final x in files) (label: x.name, on: x.name == _subsName, pick: () => _showSubs(x.name)),
+      ];
+    }
+    final inside = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    if (inside.isEmpty) return const [];
+    final sel = player.state.track.subtitle;
+    return [
+      (label: 'Выкл', on: !inside.any((t) => t.id == sel.id), pick: () => player.setSubtitleTrack(SubtitleTrack.no())),
+      for (final (i, t) in inside.indexed)
+        (
+          label: [t.title, t.language].whereType<String>().where((x) => x.isNotEmpty).join(' · ').ifEmpty('Субтитры ${i + 1}'),
+          on: t.id == sel.id,
+          pick: () => player.setSubtitleTrack(t),
+        ),
+    ];
+  }
+
+  /// The keys that differ from Android's on a Samsung TV; null: as there.
+  KeyEventResult? _tvKey(LogicalKeyboardKey k, bool again) {
+    final on = _button, all = _tvButtons;
+    final ok = k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+    if (k == LogicalKeyboardKey.arrowDown) {
+      if (_osd && on == null) setState(() => _button = 0);
+      _showOsd();
+      return KeyEventResult.handled;
+    }
+    if (on != null) {
+      if (k == LogicalKeyboardKey.arrowUp) {
+        setState(() => _button = null);
+      } else if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
+        setState(() => _button = (on + (k == LogicalKeyboardKey.arrowLeft ? -1 : 1)).clamp(0, all.length - 1));
+      } else if (ok) {
+        if (!again) all[on.clamp(0, all.length - 1)].press();
+      } else {
+        return null;
+      }
+      _showOsd();
+      return KeyEventResult.handled;
+    }
+    // Up opens nothing here: it was pressed by accident, and the buttons are under Down.
+    if (k == LogicalKeyboardKey.arrowUp) return KeyEventResult.handled;
+    if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.mediaRewind) {
+      _tvJump(-1);
+    } else if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.mediaFastForward) {
+      _tvJump(1);
+    } else {
+      return null;
+    }
+    return KeyEventResult.handled;
+  }
+
+  Widget _tvBar() => IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _osd ? 1 : 0,
+          duration: const Duration(milliseconds: 200),
+          child: !_osd
+              ? const SizedBox.expand()
+              : StreamBuilder<Duration>(
+                  stream: player.stream.position,
+                  builder: (_, _) {
+                    final s = player.state;
+                    return TvBar(
+                      title: widget.media.title,
+                      subtitle: widget.episodes.length > 1 ? episode.longLabel : '',
+                      position: s.position,
+                      duration: s.duration,
+                      buffered: s.buffer,
+                      target: _jumpTo,
+                      playing: s.playing,
+                      buttons: _tvButtons,
+                      selected: _button,
+                    );
+                  },
+                ),
+        ),
+      );
 
   void _seekBy(int seconds) {
     final d = player.state.duration, p = player.state.position + Duration(seconds: seconds);
@@ -995,6 +1244,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!Tizen.remote || e is KeyUpEvent) return KeyEventResult.ignored;
     final k = e.logicalKey, again = e is KeyRepeatEvent;
     if (_rating && _rateKey(k, again)) return KeyEventResult.handled;
+    final tv = Tizen.on ? _tvKey(k, again) : null;
+    if (tv != null) return tv;
     if (k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.enter ||
         k == LogicalKeyboardKey.numpadEnter ||
@@ -1825,6 +2076,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     Diag.log('player', 'screen', {'media': widget.media.title, 'room': widget.party != null});
     _latest = this;
+    if (Tizen.on) PlayerHost.backTaken = _hideBar;
     FloatWindow.onToggle = () {
       final v = _latest == this ? _video.currentState : null;
       if (v == null) return FloatWindow.switchFull();
@@ -1979,6 +2231,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _osdTimer?.cancel();
+    _jumpTimer?.cancel();
+    // Another film may have its own by now.
+    if (PlayerHost.backTaken == _hideBar) PlayerHost.backTaken = null;
     _fileBars?.dispose();
     _osdTimer?.cancel();
     Pip.allow(false);
@@ -2646,6 +2902,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final light = _kinotonLight();
     final o = current;
     if (o?.provider != Provider.torrent) _closeTorrent();
+    _jumpTimer?.cancel();
+    _jumpTo = null;
     _placeNow = at ?? Duration.zero;
     started = false;
     _opening = true;
@@ -2996,6 +3254,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     var asked = false;
     var had = total0;
     void wait(int s) => startTimer = Timer(Duration(seconds: s), () {
+          // A Samsung TV opens nothing while another app is in front (see TizenPlayer).
+          if (Tizen.on && WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return wait(s);
           final now = have(), came = now - had;
           had = now;
           if (o.provider != Provider.torrent && came > 60000 && DateTime.now().difference(began).inSeconds < 75) {
@@ -3291,6 +3551,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return [t.title, t.language].whereType<String>().where((s) => s.isNotEmpty).join(' · ').ifEmpty('Дорожка ${i + 1}');
   }
 
+  /// A player gets one row; its variants are listed under quality.
+  List<_Option> get _playerRows {
+    final o = current, rows = <_Option>[], seen = <String>{};
+    for (final x in options) {
+      // The downloaded file and the one still downloading are rows of their own.
+      final key = x.offline ? 'download' : x.progressive ? 'progressive' : x.provider.name;
+      final same = o != null && !o.offline && !o.progressive && !x.offline && !x.progressive && x.provider == o.provider;
+      if (seen.add(key)) rows.add(same ? o : x);
+    }
+    return rows;
+  }
+
+  String _playerLabel(_Option x) => x.offline || x.progressive
+      ? x.label
+      : x.source.failed
+          ? '${x.provider.title} (повторить)'
+          : x.source.missing
+              ? '${x.provider.title} (${_missingWhy(x.source)})'
+              : x.provider.title;
+
   /// Player, voice and quality in one sheet: easier to hit than small menus over the video.
   void _settings() {
     showModalBottomSheet(
@@ -3404,24 +3684,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         if (options.length > 1) {
           children.add(title('ПЛЕЕР'));
-          // A player gets one row; its variants are listed under quality below.
-          final players = <_Option>[];
-          final seen = <String>{};
-          for (final x in options) {
-            // The downloaded file and the one still downloading are rows of their own.
-            final key = x.offline ? 'download' : x.progressive ? 'progressive' : x.provider.name;
-            final same = o != null && !o.offline && !o.progressive && !x.offline && !x.progressive && x.provider == o.provider;
-            if (seen.add(key)) players.add(same ? o : x);
-          }
-          for (final x in players) {
-            final label = x.offline || x.progressive
-                ? x.label
-                : x.source.failed
-                    ? '${x.provider.title} (повторить)'
-                    : x.source.missing
-                        ? '${x.provider.title} (${_missingWhy(x.source)})'
-                        : x.provider.title;
-            children.add(item(label, x == o, () => _choose(x), player: x.offline || x.progressive ? null : x.provider.title));
+          for (final x in _playerRows) {
+            children.add(item(_playerLabel(x), x == o, () => _choose(x), player: x.offline || x.progressive ? null : x.provider.title));
           }
         }
         if (o != null && o.provider == Provider.alloha && !o.offline && !o.source.placeholder) {
@@ -3940,7 +4204,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ),
             ),
-            if (Tizen.remote) Positioned.fill(child: _remoteBar()),
+            if (Tizen.remote) Positioned.fill(child: Tizen.on ? _tvBar() : _remoteBar()),
             if ((status != null || buffering) && error == null)
               IgnorePointer(
                 child: Center(

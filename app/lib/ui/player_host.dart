@@ -16,6 +16,9 @@ import 'widgets.dart' show Orientation2;
 /// playing while you browse. Leaving the player makes it small; the cross on the window closes it.
 class PlayerHost extends StatefulWidget {
   const PlayerHost({super.key, required this.child});
+
+  /// The player's own use of Back on a TV (its bar on screen goes first); false: nothing to hide.
+  static bool Function()? backTaken;
   final Widget child;
 
   static final hostKey = GlobalKey<PlayerHostState>();
@@ -198,6 +201,8 @@ class PlayerHostState extends State<PlayerHost> {
     final n = _nav.currentState;
     if (n != null && n.canPop()) {
       n.maybePop();
+    } else if (PlayerHost.backTaken?.call() ?? false) {
+      // The bar is hidden, the film goes on: the next Back closes it.
     } else if (Orientation2.tv) {
       // A TV has no small window to come back to (it stayed black over the screens and the next
       // Back left the app): Back closes the player.

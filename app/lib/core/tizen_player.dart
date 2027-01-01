@@ -14,10 +14,7 @@ import 'subtitle_lines.dart';
 /// asks for them, since this is not one.
 class TizenPlayer extends PlatformPlayer {
   TizenPlayer({required super.configuration}) {
-    _life = AppLifecycleListener(onHide: () {
-      // The Home button: the TV takes the decoder away from an app that is not in front.
-      if (state.playing) pause();
-    });
+    _life = AppLifecycleListener(onHide: _hide, onShow: _show);
     completer.complete();
   }
 
@@ -36,13 +33,19 @@ class TizenPlayer extends PlatformPlayer {
   final view = ValueNotifier<int?>(null);
 
   late final AppLifecycleListener _life;
+
+  /// Another app is in front (the Home button). The TV takes the decoder away then; asked for it
+  /// again from behind, it froze the whole app for over a minute, and it did not open (Tizen 10,
+  /// 01.01.2027). So the film is let go of first and opened again, paused, on coming back.
+  bool _hidden = false, _asleep = false;
+  Media? _media;
+  (AudioTrack, VideoTrack)? _picked;
   int? _id;
   int _opens = 0;
   bool _ready = false, _gone = false;
   StreamSubscription<tv.VideoEvent>? _events;
   Timer? _clock;
   bool _asking = false;
-  int _seeks = 0;
   Duration? _startAt;
   SubtitleLines? _subs;
   Map<String, tv.VideoTrack> _pictures = const {};
@@ -104,6 +107,9 @@ class TizenPlayer extends PlatformPlayer {
       _ => throw ArgumentError('$playable'),
     };
     final mine = ++_opens;
+    _media = media;
+    _picked = null;
+    _openedToJump = false;
     _startAt = media.start != null && media.start! > Duration.zero ? media.start : null;
     _subs = null;
     _pictures = const {};
@@ -117,6 +123,37 @@ class TizenPlayer extends PlatformPlayer {
     _tell(playlistController, Playlist([media]));
     _playing(play);
     _buffering(true);
+    if (_hidden) {
+      _asleep = true;
+      return;
+    }
+    await _load(media, mine);
+  }
+
+  void _hide() {
+    _hidden = true;
+    if (_gone || _media == null) return;
+    Diag.log('tizen', 'hidden', {'at': state.position.inSeconds, 'ready': _ready});
+    _asleep = true;
+    if (_ready) {
+      _startAt = state.completed ? null : _want ?? state.position;
+      _picked = (state.track.audio, state.track.video);
+    }
+    _opens++;
+    _playing(false);
+    unawaited(_inTurn(_letGo));
+  }
+
+  void _show() {
+    _hidden = false;
+    final media = _media;
+    if (_gone || !_asleep || media == null) return;
+    _asleep = false;
+    _buffering(true);
+    unawaited(_load(media, ++_opens));
+  }
+
+  Future<void> _load(Media media, int mine) async {
     await _inTurn(() async {
       await _letGo();
       if (_gone || mine != _opens) return;
@@ -189,6 +226,13 @@ class TizenPlayer extends PlatformPlayer {
     if (other()) return;
     await _readTracks(id);
     if (other()) return;
+    final was = _picked;
+    _picked = null;
+    if (was != null) {
+      if (was.$1.id != state.track.audio.id) await setAudioTrack(was.$1);
+      if (was.$2.id != 'auto') await setVideoTrack(was.$2);
+      if (other()) return;
+    }
     final at = _startAt;
     _startAt = null;
     if (at != null) await seek(at);
@@ -208,12 +252,12 @@ class TizenPlayer extends PlatformPlayer {
 
   Future<void> _ask() async {
     final id = _id, mine = _opens;
-    if (id == null || !_ready || _asking || _seeks > 0 || !state.playing) return;
+    if (id == null || !_ready || _asking || _jumping != null || !state.playing) return;
     _asking = true;
     try {
       final p = await _tv.getPosition(id);
       // Asked before a jump, answered after it: that is the old place.
-      if (mine == _opens && !_gone && _seeks == 0 && state.playing) _position(p);
+      if (mine == _opens && !_gone && _jumping == null && state.playing) _position(p);
     } catch (_) {
       // Between states the player has no place to tell.
     } finally {
@@ -222,6 +266,8 @@ class TizenPlayer extends PlatformPlayer {
   }
 
   Future<void> _letGo() async {
+    _want = null;
+    _jumping = null;
     _clock?.cancel();
     _clock = null;
     _ready = false;
@@ -265,6 +311,8 @@ class TizenPlayer extends PlatformPlayer {
   Future<void> stop() async {
     if (_gone) return;
     _opens++;
+    _media = null;
+    _asleep = false;
     _playing(false);
     _buffering(false);
     await _inTurn(_letGo);
@@ -283,16 +331,63 @@ class TizenPlayer extends PlatformPlayer {
       _tick();
     }
     _position(duration);
-    final n = ++_seeks;
-    try {
-      // The TV jumps only at the usual speed.
-      if (state.rate != 1) await _try('rate', () => _tv.setPlaybackSpeed(id, 1));
-      await _try('seek', () => _tv.seekTo(id, duration).timeout(const Duration(seconds: 20)));
-      if (state.rate != 1 && mine == _opens) await _try('rate', () => _tv.setPlaybackSpeed(id, state.rate));
-    } finally {
-      // Held, the arrow sends jumps one after another: the place is asked again after the last.
-      if (n == _seeks) _seeks = 0;
+    _want = duration;
+    final now = _jumping;
+    if (now != null) return now;
+    late final Future<void> mineOwn;
+    mineOwn = _jump(id, mine).whenComplete(() {
+      if (identical(_jumping, mineOwn)) _jumping = null;
+    });
+    return _jumping = mineOwn;
+  }
+
+  Duration? _want;
+  bool _openedToJump = false;
+  Future<void>? _jumping;
+
+  /// The TV takes one jump at a time: a second one is refused, and with it the plugin forgets the
+  /// first, whose end is then never told (the arrows pressed fast stopped the film's line for 20 s,
+  /// 01.01.2027). So they go one by one, and of those asked for meanwhile only the last.
+  Future<void> _jump(int id, int mine) async {
+    bool other() => _gone || mine != _opens;
+    var refused = 0;
+    _buffering(true); // the jump takes seconds on a slow source, and the TV tells nothing of it
+    // The TV jumps only at the usual speed.
+    if (state.rate != 1) await _try('rate', () => _tv.setPlaybackSpeed(id, 1));
+    while (_want != null && !other()) {
+      final to = _want!;
+      _want = null;
+      try {
+        await _tv.seekTo(id, to).timeout(const Duration(seconds: 12));
+        refused = 0;
+        _openedToJump = false;
+      } catch (e) {
+        if (other()) break;
+        Diag.log('tizen', 'refused', {'what': 'seek', 'to': to.inSeconds, 'error': '$e'});
+        _want ??= to;
+        // Not ready for it yet, as a rule: a moment later it is. If not, the film is opened there.
+        if (e is! TimeoutException && ++refused < 6) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          continue;
+        }
+        // Opened for it already, and refused again: played from where it is.
+        if (_openedToJump) {
+          _want = null;
+          break;
+        }
+        _openedToJump = true;
+        _startAt = _want;
+        _want = null;
+        Diag.log('tizen', 'opened-to-jump', {'to': _startAt!.inSeconds});
+        _picked = (state.track.audio, state.track.video);
+        _buffering(true);
+        unawaited(_load(_media!, ++_opens));
+        return;
+      }
     }
+    if (other()) return;
+    _buffering(false);
+    if (state.rate != 1) await _try('rate', () => _tv.setPlaybackSpeed(id, state.rate));
   }
 
   @override
@@ -312,7 +407,7 @@ class TizenPlayer extends PlatformPlayer {
     state = state.copyWith(rate: rate);
     _tell(rateController, rate);
     final id = _id;
-    if (id != null && _ready && was != rate && _seeks == 0) {
+    if (id != null && _ready && was != rate && _jumping == null) {
       await _try('rate', () => _tv.setPlaybackSpeed(id, rate));
     }
   }

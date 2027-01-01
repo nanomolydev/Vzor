@@ -182,6 +182,8 @@ sdb connect АДРЕС_ТЕЛЕВИЗОРА
 flutter-tizen install
 ```
 
+- Проверено на Samsung QE65QN70F (2025, Tizen 10). На других моделях ещё не пробовали.
+- Пульт во время фильма: ◀ ▶ перемотка (несколько нажатий подряд складываются в один прыжок), ОК пауза, ▼ кнопки: плеер, озвучка, качество, субтитры. «Назад» сначала скрывает кнопки, потом закрывает фильм.
 - Видео играет плеер самого телевизора (`lib/core/tizen_player.dart`), не mpv.
 - Нет: ACDN, TORRENT, загрузок, передачи по Wi-Fi, голоса, сравнения и распознавания звука, сортировки разделов.
 - Mac на Apple Silicon: сборка падает с `unable to load libxcrun`. В файлах `tools/smart-build-interface/plugins/*.xml` внутри Tizen SDK замени `/usr/bin/make` на `/Library/Developer/CommandLineTools/usr/bin/make`.

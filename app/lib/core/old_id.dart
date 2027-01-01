@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'tizen.dart';
 
 /// Up to 2.9.17 the app was "com.kinogo.kinogo" to every system (the name of the site it began
 /// with); from 2.9.18 it is "com.nanomolydev.vzor". To a system that is another app, with its own
@@ -65,6 +66,7 @@ class OldId {
   }
 
   static Directory? _oldFolder(String base) {
+    if (Tizen.on) return null; // never had the old id
     if (Platform.isLinux) return Directory(base.replaceAll(now, old));
     if (Platform.isMacOS) {
       // ~/Library/Containers/com.nanomolydev.vzor/Data/Library/Application Support/com.nanomolydev.vzor

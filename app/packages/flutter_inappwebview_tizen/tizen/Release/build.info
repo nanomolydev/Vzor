@@ -1,0 +1,9 @@
+#Build information
+#Thu Dec 31 19:35:10 AZT 2026
+project-path=/Users/rustam/projects/Vzor-Tizen/app/packages/flutter_inappwebview_tizen/tizen
+toolchain=LLVM-10.0
+architecture=armel
+config=Release
+type=staticLib
+profile=Iot-headed
+profile-version=6.0

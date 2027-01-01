@@ -41,6 +41,8 @@ import '../core/progressive.dart';
 import 'avatar.dart';
 import 'cast_ui.dart';
 import 'widgets.dart';
+import '../core/tizen.dart';
+import 'film_view.dart';
 
 /// One way to play an episode: a provider plus the exact stream.
 class _Option {
@@ -135,7 +137,7 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final player = Player(configuration: const PlayerConfiguration(title: 'Vzor', bufferSize: 64 << 20, logLevel: MPVLogLevel.warn));
+  late final player = Tizen.player(const PlayerConfiguration(title: 'Vzor', bufferSize: 64 << 20, logLevel: MPVLogLevel.warn));
 
   /// mpv's own warnings for the stream being opened (why a link didn't open), a few per open.
   int _mpvLogLeft = 0;
@@ -990,7 +992,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   KeyEventResult _onRemote(FocusNode node, KeyEvent e) {
-    if (!Platform.isAndroid || e is KeyUpEvent) return KeyEventResult.ignored;
+    if (!Tizen.remote || e is KeyUpEvent) return KeyEventResult.ignored;
     final k = e.logicalKey, again = e is KeyRepeatEvent;
     if (_rating && _rateKey(k, again)) return KeyEventResult.handled;
     if (k == LogicalKeyboardKey.select ||
@@ -1004,7 +1006,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (k == LogicalKeyboardKey.mediaPlay) {
       player.play();
       _showOsd();
-    } else if (k == LogicalKeyboardKey.mediaPause) {
+    } else if (k == LogicalKeyboardKey.mediaPause || k == LogicalKeyboardKey.mediaStop) {
       player.pause();
       _showOsd();
     } else if (k == LogicalKeyboardKey.arrowLeft) {
@@ -1081,6 +1083,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ),
       );
+
+  /// The picture with nothing over it (the small windows).
+  Widget _plainPicture() =>
+      Tizen.on ? FilmView(player) : Video(controller: controller, controls: NoVideoControls);
 
   // ---- Two fingers: the picture larger or smaller, freely (50% to 300%).
   double _zoom = 1;
@@ -2466,7 +2472,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           final dash = s.dash == null ? null : _Option(source: s, label: 'CCDN 1080p', url: s.dash!, height: 1080);
           final hls = s.hls == null ? null : _Option(source: s, label: 'CCDN 720p', url: s.hls!, height: 720);
           final want = preferredHeight;
-          final hlsFirst = want == null ? Platform.isIOS || Platform.isAndroid : want < 1080;
+          final hlsFirst = want == null ? Platform.isIOS || Tizen.remote : want < 1080;
           out.addAll([if (hlsFirst) ?hls, ?dash, if (!hlsFirst) ?hls]);
         case Provider.veon:
           // Several files per episode, unnamed in the catalog: each is read to show its quality and
@@ -3624,7 +3630,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return Material(
       color: Colors.black,
       child: Stack(children: [
-        Positioned.fill(child: Video(controller: controller, controls: NoVideoControls)),
+        Positioned.fill(child: _plainPicture()),
         Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: PlayerHost.expand)),
         if (buffering || status != null)
           const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
@@ -3801,7 +3807,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     if (PlayerHost.pipOf(context)) {
-      return ColoredBox(color: Colors.black, child: Video(controller: controller, controls: NoVideoControls));
+      return ColoredBox(color: Colors.black, child: _plainPicture());
     }
     if (PlayerHost.miniOf(context)) return _mini();
     final top = _topBar();
@@ -3879,7 +3885,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Stack(children: [
             Positioned.fill(
               child: Focus(
-                autofocus: Platform.isAndroid,
+                autofocus: Tizen.remote,
                 onKeyEvent: _onRemote,
                 child: FloatDrag(
                   child: Listener(
@@ -3896,7 +3902,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       scale: _zoom,
                       child: Padding(
                       padding: inset,
-                      child: Video(
+                      child: Tizen.on ? FilmView(player, fit: boxFit) : Video(
                         key: _video,
                         controller: controller,
                         onEnterFullscreen: Platform.isMacOS ? FloatWindow.enterFull : defaultEnterNativeFullscreen,
@@ -3934,7 +3940,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ),
             ),
-            if (Platform.isAndroid) Positioned.fill(child: _remoteBar()),
+            if (Tizen.remote) Positioned.fill(child: _remoteBar()),
             if ((status != null || buffering) && error == null)
               IgnorePointer(
                 child: Center(

@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'diag.dart';
+import 'tizen.dart';
 
 /// Short voice sounds: someone turned the mic off or on, joined or left the voice.
 enum Chime {
@@ -22,6 +23,7 @@ enum Chime {
   static final _files = <Chime, String>{};
 
   Future<void> play() async {
+    if (Tizen.on) return; // a second player would take the decoder from the film
     // iPhone: a second video player would switch the phone's audio to playback-only and silence the
     // microphone; the system click doesn't touch it.
     if (Platform.isIOS) {

@@ -599,7 +599,7 @@ class AllohaClient {
   /// Opens the player in an iframe of a page on the site's address (it plays only framed there),
   /// returns the body of its links request and keeps the WebView alive for MediaProxy to use.
   static Future<String> _fromPlayer(String url) async {
-    if (!SiteClient.hasWebView) throw SiteError.noStream;
+    if (!SiteClient.hasHiddenWebView) throw SiteError.noStream;
     while (_busy != null) {
       await _busy;
     }

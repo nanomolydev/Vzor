@@ -12,6 +12,7 @@ import '../core/models.dart' show SiteError;
 import '../core/site.dart' show SiteClient;
 import '../core/soundtrack.dart';
 import 'widgets.dart';
+import '../core/tizen.dart';
 
 /// One line on the title's page: the album's cover, its name and how many tracks; the list opens
 /// in a sheet, so the page itself stays as it was.
@@ -94,7 +95,7 @@ class _SoundtrackSheetState extends State<_SoundtrackSheet> {
       return;
     }
     if (t.preview == null && !SiteClient.hasWebView) return;
-    final p = _player ??= Player()
+    final p = _player ??= Tizen.player()
       ..stream.completed.listen((done) {
         if (done && mounted) {
           setState(() => _playing = null);

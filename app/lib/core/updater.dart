@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'diag.dart';
 import 'voice.dart';
+import 'tizen.dart';
 
 class Update {
   Update(this.version, this.notes);
@@ -80,6 +81,11 @@ class Updater extends ChangeNotifier {
   }
 
   Future<void> check({bool force = false}) async {
+    if (Tizen.on) {
+      // Installed from a computer: there is no build to offer. Only the version, for the settings.
+      if (current.isEmpty) current = (await PackageInfo.fromPlatform()).version;
+      return notifyListeners();
+    }
     if (!force && DateTime.now().difference(_lastCheck).inMinutes < 10) return;
     _lastCheck = DateTime.now();
     try {

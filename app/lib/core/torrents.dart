@@ -11,6 +11,7 @@ import 'diag.dart';
 import 'models.dart';
 import 'torrent/engine.dart';
 import 'torrent/models.dart';
+import 'tizen.dart';
 
 export 'torrent/models.dart' show FileInfo, TorrentInfo, StreamInfo, TorrentState, StreamState;
 
@@ -191,6 +192,7 @@ class Torrents extends ChangeNotifier {
   /// Tests: as if this build had the engine.
   static set supportedInTest(bool v) => _supported = v;
   static bool get supported => _supported ??= () {
+        if (Tizen.on) return false;
         try {
           final exe = File(Platform.resolvedExecutable).parent.path;
           if (Platform.isMacOS) return File('${File(exe).parent.path}/Frameworks/libvzortorrent.dylib').existsSync();

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'aligner.dart' show AlignSource;
 import 'diag.dart';
+import 'tizen.dart';
 
 /// The film taken out of the microphone in a call: friends heard the film from this device's
 /// speakers along with the voice (19.12). A hidden player decodes the same film's sound into a file
@@ -243,6 +244,7 @@ class _Tap {
   }
 
   Future<void> _open(AlignSource src) async {
+    if (Tizen.on) return _ready.complete(false); // needs mpv
     try {
       final dir = await getTemporaryDirectory();
       final f = File('${dir.path}/vzor-film-${DateTime.now().microsecondsSinceEpoch}.pcm');

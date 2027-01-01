@@ -22,6 +22,7 @@ import 'player_host.dart';
 import 'soundtrack_ui.dart';
 import 'web_player.dart';
 import 'widgets.dart';
+import '../core/tizen.dart';
 
 class DetailScreen extends StatefulWidget {
   const DetailScreen({super.key, required this.item});
@@ -476,8 +477,8 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        square(
+        if (!Tizen.on) const SizedBox(width: 8),
+        if (!Tizen.on) square(
           dl == null
               ? const Icon(CupertinoIcons.arrow_down_to_line)
               : dl.state == DownloadState.done
@@ -596,7 +597,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 WatchHistory.shared.setWatched(media, [e], false);
                 _play(e);
               }),
-            if (dl == null && content != null)
+            if (dl == null && content != null && !Tizen.on)
               item(CupertinoIcons.arrow_down_to_line, 'Скачать', () => _download(initial: e)),
             if (dl != null && dl.state == DownloadState.done)
               item(CupertinoIcons.checkmark_circle_fill, 'Уже скачано', () {}, color: Colors.greenAccent),

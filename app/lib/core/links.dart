@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'diag.dart';
 import 'party.dart';
+import 'tizen.dart';
 
 /// Invite links: https://nanomolydev.github.io/Vzor/join/?c=CODE (a page that opens the app) and
 /// vzor://join/CODE (the app itself). Opening one joins the room.
@@ -19,6 +20,7 @@ class Links {
   static String? _pending;
 
   static Future<void> init(List<String> args) async {
+    if (Tizen.on) return; // nothing on a TV opens links; a room is joined by its code
     if (Platform.isWindows || Platform.isLinux) {
       // Desktop: the system starts the app with the link as an argument (registered below).
       for (final a in args) {
